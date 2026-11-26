@@ -3,18 +3,31 @@ import { Volume2 } from 'lucide-react';
 
 interface RemoteAudioPlayerProps {
   stream: MediaStream | undefined | null;
+  suppressRawAudio?: boolean;
 }
 
 /**
  * Dedicated low-latency, stall-resistant remote peer audio player.
  * - Avoids re-binding srcObject when only video tracks change (prevents audio dropouts).
  * - Automatically resumes if mobile OS / WebView pauses or stalls audio.
- * - Ducks volume smoothly while a translated voice dubbing utterance is playing.
+ * - Mutes original foreign-language audio cleanly when listener uses simultaneous translation,
+ *   and ducks volume smoothly while a translated voice dubbing utterance is playing.
  */
-export const RemoteAudioPlayer: React.FC<RemoteAudioPlayerProps> = ({ stream }) => {
+export const RemoteAudioPlayer: React.FC<RemoteAudioPlayerProps> = ({ stream, suppressRawAudio = false }) => {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const lastAudioSigRef = useRef<string>('');
+  const suppressRef = useRef<boolean>(suppressRawAudio);
+  const dubbingDuckedRef = useRef<boolean>(false);
   const [autoplayBlocked, setAutoplayBlocked] = useState(false);
+
+  suppressRef.current = suppressRawAudio;
+
+  useEffect(() => {
+    const target = audioRef.current;
+    if (!target) return;
+    target.muted = suppressRawAudio;
+    target.volume = suppressRawAudio ? 0 : (dubbingDuckedRef.current ? 0.12 : 1.0);
+  }, [suppressRawAudio]);
 
   useEffect(() => {
     const el = audioRef.current;
@@ -36,6 +49,9 @@ export const RemoteAudioPlayer: React.FC<RemoteAudioPlayerProps> = ({ stream }) 
         lastAudioSigRef.current = sig;
         target.srcObject = stream;
       }
+
+      target.muted = suppressRef.current;
+      target.volume = suppressRef.current ? 0 : (dubbingDuckedRef.current ? 0.12 : 1.0);
 
       if (target.paused) {
         const playPromise = target.play();
@@ -60,9 +76,11 @@ export const RemoteAudioPlayer: React.FC<RemoteAudioPlayerProps> = ({ stream }) 
 
     const handleDubbingState = (ev: Event) => {
       const target = audioRef.current;
-      if (!target) return;
       const custom = ev as CustomEvent<{ active: boolean }>;
-      target.volume = custom.detail?.active ? 0.15 : 1.0;
+      dubbingDuckedRef.current = !!custom.detail?.active;
+      if (!target) return;
+      target.muted = suppressRef.current;
+      target.volume = suppressRef.current ? 0 : (dubbingDuckedRef.current ? 0.12 : 1.0);
     };
 
     const handleTrackAdd = (ev: MediaStreamTrackEvent) => {

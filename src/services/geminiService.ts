@@ -147,7 +147,7 @@ export async function synthesizeSpeechWithGemini(
     });
 
     if (res.status === 429) {
-      ttsCooldownUntil = Date.now() + 10000;
+      ttsCooldownUntil = Date.now() + 120000;
       return null;
     }
     if (!res.ok) return null;
@@ -172,25 +172,39 @@ export async function synthesizeSpeechWithGemini(
 }
 
 /**
- * Server-side Audio Transcription fallback (/api/transcribe) via gemini-3.5-transcribe
+ * Server-side Audio Transcription + Immediate Translation (/api/transcribe) via gemini-3.5-transcribe
  */
 export async function transcribeAudioWithGemini(
   audioBase64: string,
   mimeType: string,
-  sourceLang: LanguageCode
-): Promise<string> {
-  if (!audioBase64) return '';
+  sourceLang: LanguageCode,
+  targetLangs?: LanguageCode[]
+): Promise<{ transcript: string; translations?: Partial<Record<LanguageCode, string>> }> {
+  if (!audioBase64) return { transcript: '' };
   try {
     const res = await fetch(getApiUrl('/api/transcribe'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ audioBase64, mimeType, sourceLang })
+      body: JSON.stringify({ audioBase64, mimeType, sourceLang, targetLangs })
     });
-    if (!res.ok) return '';
+    if (!res.ok) return { transcript: '' };
     const data = await res.json().catch(() => null);
-    return typeof data?.transcript === 'string' ? data.transcript.trim() : '';
+    const transcript = typeof data?.transcript === 'string' ? data.transcript.trim() : '';
+    const translations =
+      data?.translations && typeof data.translations === 'object'
+        ? (data.translations as Partial<Record<LanguageCode, string>>)
+        : undefined;
+
+    if (transcript && translations) {
+      for (const [code, val] of Object.entries(translations)) {
+        if (typeof val === 'string' && val.trim()) {
+          clientTranslationCache.set(`${sourceLang}=>${code}:${transcript}`, val.trim());
+        }
+      }
+    }
+    return { transcript, translations };
   } catch {
-    return '';
+    return { transcript: '' };
   }
 }
 

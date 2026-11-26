@@ -8,6 +8,7 @@ import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, Type, ThinkingLevel } from '@google/genai';
+import { AccessToken } from 'livekit-server-sdk';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -571,6 +572,44 @@ wss.on('connection', (ws: WebSocket) => {
               type: 'chat-message',
               message
             }, ws);
+
+            // Active Server-Side Auto-Translation: translate immediately for every connected listener's language in this room
+            const originalText = typeof message.originalText === 'string' ? message.originalText.trim() : '';
+            const srcLang = typeof message.sourceLang === 'string' ? message.sourceLang : 'am';
+            const existingTranslations: Record<string, string> = message.translations || {};
+            const targetLangSet = new Set<string>();
+            const roomSockets = rooms.get(roomId);
+            if (roomSockets) {
+              for (const memberWs of roomSockets) {
+                const peerLang = clients.get(memberWs)?.userMeta?.preferredLang;
+                if (peerLang && peerLang !== srcLang && LANG_NAMES[peerLang] && !existingTranslations[peerLang]) {
+                  targetLangSet.add(peerLang);
+                }
+              }
+            }
+
+            if (originalText && targetLangSet.size > 0 && geminiClient) {
+              const targetList = Array.from(targetLangSet);
+              void translateBatchCore(originalText, srcLang, targetList)
+                .then((translatedMap) => {
+                  const freshKeys = Object.keys(translatedMap).filter((k) => k !== srcLang && translatedMap[k]);
+                  if (freshKeys.length === 0) return;
+                  const roomMsgs = store.messagesByRoom[roomId];
+                  if (roomMsgs) {
+                    const targetMsg = roomMsgs.find((m) => m.id === message.id);
+                    if (targetMsg) {
+                      targetMsg.translations = { ...(targetMsg.translations || {}), ...translatedMap };
+                      schedulePersist();
+                    }
+                  }
+                  broadcastToRoom(roomId, {
+                    type: 'chat-translation-update',
+                    messageId: message.id,
+                    translations: translatedMap
+                  });
+                })
+                .catch(() => {});
+            }
           }
           break;
         }
@@ -1227,8 +1266,77 @@ app.get('/api/rtc-config', async (_req: Request, res: Response) => {
     iceServers,
     turnConfigured,
     wsMediaRelay: true,
-    sfuConfigured: !!(process.env.LIVEKIT_URL && !process.env.LIVEKIT_URL.includes('your-livekit-cluster'))
+    sfuConfigured: !!(
+      process.env.LIVEKIT_URL &&
+      !process.env.LIVEKIT_URL.includes('your-livekit-cluster') &&
+      process.env.LIVEKIT_API_KEY &&
+      process.env.LIVEKIT_API_SECRET
+    )
   });
+});
+
+// ---------------------------------------------------------------------------
+// LiveKit SFU Token Issuance (Reads LIVEKIT_URL, LIVEKIT_API_KEY, LIVEKIT_API_SECRET)
+// ---------------------------------------------------------------------------
+app.post('/api/livekit/token', async (req: Request, res: Response) => {
+  const { roomId, participantId, participantName } = req.body || {};
+
+  if (
+    typeof roomId !== 'string' ||
+    !roomId.trim() ||
+    typeof participantId !== 'string' ||
+    !participantId.trim()
+  ) {
+    return res.status(400).json({ error: 'Valid roomId and participantId are required.' });
+  }
+
+  const livekitUrl = (process.env.LIVEKIT_URL || '').trim();
+  const apiKey = (process.env.LIVEKIT_API_KEY || '').trim();
+  const apiSecret = (process.env.LIVEKIT_API_SECRET || '').trim();
+
+  if (
+    !livekitUrl ||
+    livekitUrl.includes('your-livekit-cluster') ||
+    !apiKey ||
+    !apiSecret
+  ) {
+    return res.status(200).json({
+      configured: false,
+      token: null,
+      url: null
+    });
+  }
+
+  try {
+    const safeRoom = roomId.trim().slice(0, 128);
+    const safeIdentity = participantId.trim().slice(0, 128);
+    const safeName =
+      typeof participantName === 'string' && participantName.trim()
+        ? participantName.trim().slice(0, 128)
+        : 'Oneworld Member';
+
+    const at = new AccessToken(apiKey, apiSecret, {
+      identity: safeIdentity,
+      name: safeName,
+      ttl: '6h'
+    });
+    at.addGrant({
+      roomJoin: true,
+      room: safeRoom,
+      canPublish: true,
+      canSubscribe: true
+    });
+
+    const token = await at.toJwt();
+    return res.json({
+      configured: true,
+      token,
+      url: livekitUrl
+    });
+  } catch (err: any) {
+    console.error('[LiveKit Token Error]', err?.message || err);
+    return res.status(500).json({ error: 'Failed to generate LiveKit room token.' });
+  }
 });
 
 // ---------------------------------------------------------------------------
@@ -1331,6 +1439,64 @@ app.post('/api/translate', async (req: Request, res: Response) => {
   }
 });
 
+async function translateBatchCore(
+  cleanText: string,
+  sourceLang: string | undefined,
+  requestedLangs: string[]
+): Promise<Record<string, string>> {
+  const resolved: Record<string, string> = {};
+  if (sourceLang) resolved[sourceLang] = cleanText;
+
+  const requested = requestedLangs.filter((l) => typeof l === 'string' && l !== sourceLang && LANG_NAMES[l]);
+  if (requested.length === 0) return resolved;
+
+  const missing: string[] = [];
+  for (const tgt of requested) {
+    const cacheKey = `${sourceLang || 'auto'}=>${tgt}:${cleanText}`;
+    const cached = translationCache.get(cacheKey);
+    if (cached) {
+      resolved[tgt] = cached;
+    } else {
+      missing.push(tgt);
+    }
+  }
+
+  if (missing.length === 0 || !geminiClient) {
+    return resolved;
+  }
+
+  const srcName = LANG_NAMES[sourceLang || ''] || sourceLang || 'the spoken language';
+  const targetList = missing.map((code) => `"${code}": ${LANG_NAMES[code]}`).join(', ');
+  const schemaProperties: Record<string, any> = {};
+  for (const code of missing) {
+    schemaProperties[code] = { type: Type.STRING, description: `Accurate natural translation in ${LANG_NAMES[code]}` };
+  }
+
+  const response = await generateLowLatencyTranslation(
+    `Translate the following spoken/chat utterance accurately from ${srcName} into each of these target languages (${targetList}).\nReturn a JSON object mapping each language code key cleanly to its natural translation in its native script.\n\nText:\n${cleanText}`,
+    {
+      systemInstruction: 'You are an expert simultaneous live interpreter across 9 global languages. Produce clear, natural, accurate translations for every requested language key.',
+      responseMimeType: 'application/json',
+      responseSchema: {
+        type: Type.OBJECT,
+        properties: schemaProperties,
+        required: missing
+      }
+    }
+  );
+
+  const parsed = JSON.parse((response.text || '{}').trim());
+  for (const code of missing) {
+    const val = typeof parsed[code] === 'string' ? parsed[code].trim() : '';
+    if (val) {
+      resolved[code] = val;
+      setBoundedCache(translationCache, MAX_TRANSLATION_CACHE, `${sourceLang || 'auto'}=>${code}:${cleanText}`, val);
+    }
+  }
+
+  return resolved;
+}
+
 // Batch multi-language translation: translates into ALL active target languages in ONE Gemini call
 app.post('/api/translate-batch', async (req: Request, res: Response) => {
   const { text, sourceLang, targetLangs } = req.body || {};
@@ -1346,64 +1512,18 @@ app.post('/api/translate-batch', async (req: Request, res: Response) => {
     return res.json({ translations: { ...(sourceLang ? { [sourceLang]: cleanText } : {}) }, cached: true });
   }
 
-  const resolved: Record<string, string> = {};
-  if (sourceLang) resolved[sourceLang] = cleanText;
-
-  const missing: string[] = [];
-  for (const tgt of requested) {
-    const cacheKey = `${sourceLang || 'auto'}=>${tgt}:${cleanText}`;
-    const cached = translationCache.get(cacheKey);
-    if (cached) {
-      resolved[tgt] = cached;
-    } else {
-      missing.push(tgt);
-    }
-  }
-
-  if (missing.length === 0) {
-    return res.json({ translations: resolved, cached: true });
-  }
-
   if (!geminiClient) {
     return res.status(503).json({ error: 'GEMINI_API_KEY is not configured on the server.' });
   }
 
   try {
-    const srcName = LANG_NAMES[sourceLang] || sourceLang || 'the spoken language';
-    const targetList = missing.map((code) => `"${code}": ${LANG_NAMES[code]}`).join(', ');
-    const schemaProperties: Record<string, any> = {};
-    for (const code of missing) {
-      schemaProperties[code] = { type: Type.STRING, description: `Accurate natural translation in ${LANG_NAMES[code]}` };
-    }
-
-    const response = await generateLowLatencyTranslation(
-      `Translate the following spoken/chat utterance accurately from ${srcName} into each of these target languages (${targetList}).\nReturn a JSON object mapping each language code key cleanly to its natural translation in its native script.\n\nText:\n${cleanText}`,
-      {
-        systemInstruction: 'You are an expert simultaneous live interpreter across 9 global languages. Produce clear, natural, accurate translations for every requested language key.',
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: schemaProperties,
-          required: missing
-        }
-      }
-    );
-
-    const parsed = JSON.parse((response.text || '{}').trim());
-    for (const code of missing) {
-      const val = typeof parsed[code] === 'string' ? parsed[code].trim() : '';
-      if (val) {
-        resolved[code] = val;
-        setBoundedCache(translationCache, MAX_TRANSLATION_CACHE, `${sourceLang || 'auto'}=>${code}:${cleanText}`, val);
-      }
-    }
-
+    const resolved = await translateBatchCore(cleanText, sourceLang, requested);
     return res.json({ translations: resolved, cached: false });
   } catch (err: any) {
     const errMsg = err?.message || String(err);
     const status = errMsg.includes('429') || errMsg.includes('RESOURCE_EXHAUSTED') ? 429 : 502;
     console.error('[Gemini Batch Translate Error]', errMsg);
-    return res.status(status).json({ error: errMsg, partialTranslations: resolved });
+    return res.status(status).json({ error: errMsg });
   }
 });
 
@@ -1426,30 +1546,43 @@ app.post('/api/tts', async (req: Request, res: Response) => {
 
   try {
     const langLabel = LANG_NAMES[lang] || lang;
-    const response = await geminiClient.models.generateContent({
-      model: 'gemini-3.8-flash-lite-tts',
-      contents: [
-        {
-          role: 'user',
-          parts: [
-            {
-              text: cleanText,
-              speechMetadata: {
-                style: `Speak clearly, naturally, and fluently in ${langLabel} as a live real-time translator.`
+    const callTtsModel = async (modelName: string) =>
+      await geminiClient.models.generateContent({
+        model: modelName,
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              {
+                text: cleanText,
+                speechMetadata: {
+                  style: `Speak clearly, naturally, and fluently in ${langLabel} as a live real-time translator.`
+                }
               }
+            ]
+          }
+        ],
+        config: {
+          responseModalities: ['AUDIO'],
+          speechConfig: {
+            voiceConfig: {
+              prebuiltVoiceConfig: { voiceName: 'Kore' }
             }
-          ]
-        }
-      ],
-      config: {
-        responseModalities: ['AUDIO'],
-        speechConfig: {
-          voiceConfig: {
-            prebuiltVoiceConfig: { voiceName: 'Kore' }
           }
         }
+      });
+
+    let response;
+    try {
+      response = await callTtsModel('gemini-3.8-flash-lite-tts');
+    } catch (primaryTtsErr: any) {
+      const msg = String(primaryTtsErr?.message || primaryTtsErr);
+      if (msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED') || msg.includes('404')) {
+        response = await callTtsModel('gemini-3.8-flash-tts');
+      } else {
+        throw primaryTtsErr;
       }
-    });
+    }
 
     const base64Audio = response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
     if (!base64Audio) {
@@ -1466,9 +1599,9 @@ app.post('/api/tts', async (req: Request, res: Response) => {
   }
 });
 
-// Server-side Speech Transcription fallback (gemini-3.5-transcribe) for browsers/WebViews lacking Web Speech API
+// Server-side Speech Transcription + Simultaneous Translation (/api/transcribe) via gemini-3.5-transcribe
 app.post('/api/transcribe', async (req: Request, res: Response) => {
-  const { audioBase64, mimeType = 'audio/webm', sourceLang = 'am' } = req.body || {};
+  const { audioBase64, mimeType = 'audio/wav', sourceLang = 'am', targetLangs } = req.body || {};
   if (!audioBase64 || typeof audioBase64 !== 'string') {
     return res.status(400).json({ error: 'audioBase64 is required' });
   }
@@ -1490,14 +1623,27 @@ app.post('/api/transcribe', async (req: Request, res: Response) => {
             }
           },
           {
-            text: `Transcribe the spoken speech accurately in ${srcName}. Output ONLY the transcribed words with punctuation, or an empty string if there is only silence or background noise.`
+            text: `Transcribe the spoken speech accurately in ${srcName} using its native script. Output ONLY the exact spoken words, or return empty string "" if there is only silence, breathing, or background noise.`
           }
         ]
       }
     });
 
-    const transcript = (response.text || '').trim();
-    return res.json({ transcript });
+    let transcript = (response.text || '').trim();
+    if (/^(\[?(silence|noise|inaudible|no speech|music|applause)\]?|""|''|\.+)$/i.test(transcript)) {
+      transcript = '';
+    }
+
+    let translations: Record<string, string> | undefined;
+    if (transcript && Array.isArray(targetLangs) && targetLangs.length > 0) {
+      try {
+        translations = await translateBatchCore(transcript, sourceLang, targetLangs);
+      } catch {
+        // Fallback silently; client/WS can still translate separately
+      }
+    }
+
+    return res.json({ transcript, ...(translations ? { translations } : {}) });
   } catch (err: any) {
     const errMsg = err?.message || String(err);
     const status = errMsg.includes('429') || errMsg.includes('RESOURCE_EXHAUSTED') ? 429 : 502;
@@ -1598,9 +1744,56 @@ app.post('/api/ai/ask', async (req: Request, res: Response) => {
 });
 
 // ---------------------------------------------------------------------------
-// Live Audit & Telemetry Endpoint (Zero Fake Numbers)
+// Builder Vault & Admin Audit PIN Security Gate (Server-Side Verification)
 // ---------------------------------------------------------------------------
-app.get('/api/audit/summary', (_req: Request, res: Response) => {
+const vaultSessions = new Map<string, number>();
+const VAULT_SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+
+function verifyVaultPinConstantTime(submittedPin: string): boolean {
+  const expectedPin = (process.env.VAULT_PIN || '2026').trim();
+  const submittedDigest = crypto.createHash('sha256').update(submittedPin).digest();
+  const expectedDigest = crypto.createHash('sha256').update(expectedPin).digest();
+  return crypto.timingSafeEqual(submittedDigest, expectedDigest);
+}
+
+function requireVaultAuth(req: Request, res: Response, next: NextFunction) {
+  const authHeader = String(req.headers.authorization || '');
+  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  if (!token) {
+    return res.status(401).json({ error: 'PIN verification required to access Vault or Audit records.' });
+  }
+  const expiresAt = vaultSessions.get(token);
+  if (!expiresAt || Date.now() > expiresAt) {
+    if (expiresAt) vaultSessions.delete(token);
+    return res.status(401).json({ error: 'Vault session expired. Please verify your PIN again.' });
+  }
+  return next();
+}
+
+app.post('/api/vault/verify-pin', (req: Request, res: Response) => {
+  const { pin } = req.body || {};
+  if (typeof pin !== 'string' || !pin.trim() || pin.length > 32) {
+    return res.status(400).json({ verified: false, error: 'Please enter a valid PIN.' });
+  }
+
+  if (!verifyVaultPinConstantTime(pin.trim())) {
+    return res.status(401).json({ verified: false, error: 'የተሳሳተ የይለፍ ቁጥር (Invalid PIN).' });
+  }
+
+  const now = Date.now();
+  for (const [k, exp] of vaultSessions.entries()) {
+    if (now > exp) vaultSessions.delete(k);
+  }
+
+  const token = crypto.randomBytes(32).toString('hex');
+  vaultSessions.set(token, now + VAULT_SESSION_TTL_MS);
+  return res.json({ verified: true, token });
+});
+
+// ---------------------------------------------------------------------------
+// Live Audit & Telemetry Endpoint (Zero Fake Numbers, PIN-Protected)
+// ---------------------------------------------------------------------------
+app.get('/api/audit/summary', requireVaultAuth, (_req: Request, res: Response) => {
   const houseBreakdown: Record<string, { activeUsers: number; streamsActive: number }> = {};
   for (let i = 1; i <= 16; i++) {
     const hKey = `h${i}`;
@@ -1625,6 +1818,12 @@ app.get('/api/audit/summary', (_req: Request, res: Response) => {
     houseBreakdown,
     transactions: store.auditTransactions.slice(0, 100),
     turnConfigured: !!(process.env.TURN_URL && !process.env.TURN_URL.includes('turn.example.com')),
+    sfuConfigured: !!(
+      process.env.LIVEKIT_URL &&
+      !process.env.LIVEKIT_URL.includes('your-livekit-cluster') &&
+      process.env.LIVEKIT_API_KEY &&
+      process.env.LIVEKIT_API_SECRET
+    ),
     aiConfigured: !!geminiClient
   });
 });
@@ -1652,9 +1851,9 @@ app.post('/api/audit/transaction', (req: Request, res: Response) => {
 });
 
 // ---------------------------------------------------------------------------
-// Production Payment Gateways (Real API Calls Only)
+// Production Payment Gateways (Real API Calls Only, PIN-Protected)
 // ---------------------------------------------------------------------------
-app.post('/api/payments/chapa/initialize', async (req: Request, res: Response) => {
+app.post('/api/payments/chapa/initialize', requireVaultAuth, async (req: Request, res: Response) => {
   const { amount, currency = 'ETB', email = 'member@oneworld.org', firstName = 'Oneworld', lastName = 'Member', txRef } = req.body || {};
   const reference = txRef || `chapa-ow-${Date.now()}-${Math.floor(1000 + Math.random() * 9000)}`;
   const chapaSecretKey = process.env.CHAPA_SECRET_KEY;
@@ -1733,7 +1932,7 @@ app.post('/api/payments/chapa/webhook', (req: Request, res: Response) => {
   }
 });
 
-app.post('/api/payments/stripe/create-intent', async (req: Request, res: Response) => {
+app.post('/api/payments/stripe/create-intent', requireVaultAuth, async (req: Request, res: Response) => {
   const { amount, currency = 'usd' } = req.body || {};
   const stripeKey = process.env.STRIPE_SECRET_KEY;
   if (!stripeKey) {
@@ -1760,7 +1959,7 @@ app.post('/api/payments/stripe/create-intent', async (req: Request, res: Respons
   }
 });
 
-app.post('/api/payments/paypal/create-order', async (req: Request, res: Response) => {
+app.post('/api/payments/paypal/create-order', requireVaultAuth, async (req: Request, res: Response) => {
   const { amount, currency = 'USD' } = req.body || {};
   const clientId = process.env.PAYPAL_CLIENT_ID;
   const clientSecret = process.env.PAYPAL_CLIENT_SECRET;
@@ -1809,12 +2008,31 @@ app.get('/api/health', (_req: Request, res: Response) => {
     registeredUsers: Object.keys(store.users).length,
     aiReady: !!geminiClient,
     wsMediaRelay: true,
+    sfuConfigured: !!(
+      process.env.LIVEKIT_URL &&
+      !process.env.LIVEKIT_URL.includes('your-livekit-cluster') &&
+      process.env.LIVEKIT_API_KEY &&
+      process.env.LIVEKIT_API_SECRET
+    ),
     turnConfigured: !!(
       (process.env.TURN_URL && !process.env.TURN_URL.includes('turn.example.com')) ||
       (process.env.CLOUDFLARE_TURN_TOKEN_ID && process.env.CLOUDFLARE_TURN_API_TOKEN)
     ),
     timestamp: new Date().toISOString()
   });
+});
+
+app.get(['/Word.docx', '/word.docx'], (_req: Request, res: Response) => {
+  const wordPath = path.resolve(process.cwd(), 'Word.docx');
+  if (!fs.existsSync(wordPath)) {
+    return res.status(404).type('text/plain').send('Word.docx not found');
+  }
+  res.setHeader(
+    'Content-Type',
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+  );
+  res.setHeader('Content-Disposition', 'attachment; filename="Word.docx"');
+  return res.sendFile(wordPath);
 });
 
 // Pre-compressed static gzip cache so weak mobile & Telegram/IMO networks load 5x faster

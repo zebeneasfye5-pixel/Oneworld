@@ -590,7 +590,11 @@ export const HouseStageMedia: React.FC<HouseStageMediaProps> = ({
 
       {/* Always-active remote peer audio playback regardless of spotlight view */}
       {liveRemotePeers.map((peer) => (
-        <RemoteAudioPlayer key={`audio-${peer.id}`} stream={peer.stream} />
+        <RemoteAudioPlayer
+          key={`audio-${peer.id}`}
+          stream={peer.stream}
+          suppressRawAudio={Boolean(autoDubEnabled && peer.preferredLang && peer.preferredLang !== currentLang)}
+        />
       ))}
 
       {/* Live Single-Image Enlarged Fixed Video Player Frame */}

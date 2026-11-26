@@ -441,7 +441,11 @@ export const RoomStage: React.FC<RoomStageProps> = ({
 
             {/* Always-active remote peer audio playback regardless of spotlight view */}
             {remotePeersList.map((peer) => (
-              <RemoteAudioPlayer key={`audio-${peer.id}`} stream={peer.stream} />
+              <RemoteAudioPlayer
+                key={`audio-${peer.id}`}
+                stream={peer.stream}
+                suppressRawAudio={Boolean(autoDubEnabled && peer.preferredLang && peer.preferredLang !== userLang)}
+              />
             ))}
 
             {/* Large Primary Single-Image Fixed Video Player Frame */}

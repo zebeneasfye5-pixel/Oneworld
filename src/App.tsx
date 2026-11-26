@@ -26,7 +26,7 @@ import {
   stopAudioChunkTranscription,
   isSpeechRecognitionSupported
 } from './services/speechService';
-import { resumeRelayPlaybackAudio } from './services/serverAudioRelay';
+import { resumeRelayPlaybackAudio, setRelaySuppressedPeers } from './services/serverAudioRelay';
 import {
   translateBatchWithGemini,
   translateTextWithGemini
@@ -285,6 +285,7 @@ export default function App() {
   const spokenMessageKeysRef = React.useRef<Set<string>>(new Set());
   const pendingListenerTranslationTimersRef = React.useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
   const lastSpokenUtteranceRef = React.useRef<{ text: string; ts: number }>({ text: '', ts: 0 });
+  const selfPeerIdRef = React.useRef<string>('');
 
   useEffect(() => {
     currentLangRef.current = currentLang;
@@ -299,16 +300,18 @@ export default function App() {
     messagesRef.current = messages;
   }, [messages]);
 
-  // Unlock browser AudioContext & SpeechSynthesis on first user tap/click anywhere
+  // Keep mobile browser AudioContext & SpeechSynthesis unlocked across user taps
   useEffect(() => {
     const handleUnlock = () => {
       unlockAudioPlayback();
       resumeRelayPlaybackAudio();
     };
-    window.addEventListener('pointerdown', handleUnlock, { once: true, passive: true });
-    window.addEventListener('keydown', handleUnlock, { once: true, passive: true });
+    window.addEventListener('pointerdown', handleUnlock, { passive: true });
+    window.addEventListener('touchstart', handleUnlock, { passive: true });
+    window.addEventListener('keydown', handleUnlock, { passive: true });
     return () => {
       window.removeEventListener('pointerdown', handleUnlock);
+      window.removeEventListener('touchstart', handleUnlock);
       window.removeEventListener('keydown', handleUnlock);
     };
   }, []);
@@ -358,9 +361,10 @@ export default function App() {
   const handleIncomingTranslationPlayback = React.useCallback((msg: LiveSpeechMessage) => {
     const listenerLang = currentLangRef.current as LanguageCode;
     const selfId = currentUserRef.current?.idNumber;
+    const myPeerId = selfPeerIdRef.current;
     const isSelfSender = Boolean(
-      (msg.senderId && selfId && msg.senderId === selfId) ||
-      (!msg.senderId && msg.speakerName === currentUserRef.current?.fullName && msg.sourceLang === listenerLang)
+      (msg.senderPeerId && myPeerId && msg.senderPeerId === myPeerId) ||
+      (!msg.senderPeerId && msg.senderId && selfId && msg.senderId === selfId && msg.sourceLang === listenerLang)
     );
     if (isSelfSender) return;
     if (msg.sourceLang === listenerLang) return;
@@ -484,6 +488,21 @@ export default function App() {
     }
   });
 
+  selfPeerIdRef.current = realtime.selfPeerId;
+
+  // Silence raw server-relayed PCM voice from speakers using another language when auto-dubbing is ON
+  useEffect(() => {
+    const suppressed = new Set<string>();
+    if (autoDubEnabled) {
+      for (const peer of realtime.remotePeers.values()) {
+        if (peer.preferredLang && peer.preferredLang !== currentLang) {
+          suppressed.add(peer.id);
+        }
+      }
+    }
+    setRelaySuppressedPeers(suppressed);
+  }, [autoDubEnabled, currentLang, realtime.remotePeers]);
+
   // Synchronized Language Change (Switches UI text, WebRTC mesh preference & Voice Audio)
   const handleLanguageChange = (lang: AppLanguage) => {
     unlockAudioPlayback();
@@ -534,8 +553,11 @@ export default function App() {
   };
 
   const handleSendMessage = React.useCallback((msg: LiveSpeechMessage) => {
-    setMessages((prev) => (prev.some((m) => m.id === msg.id) ? prev : [...prev, msg]));
-    realtime.sendRealtimeMessage(msg);
+    const enrichedMsg: LiveSpeechMessage = msg.senderPeerId
+      ? msg
+      : { ...msg, senderPeerId: selfPeerIdRef.current };
+    setMessages((prev) => (prev.some((m) => m.id === enrichedMsg.id) ? prev : [...prev, enrichedMsg]));
+    realtime.sendRealtimeMessage(enrichedMsg);
   }, [realtime]);
 
   const handleTranslationComplete = React.useCallback((messageId: string, translations: Record<string, string>) => {
@@ -565,7 +587,10 @@ export default function App() {
   }, [handleTranslationComplete]);
 
   // Broadcast spoken sentence immediately + translate in ONE single Gemini batch call
-  const handleBroadcastSpokenUtterance = React.useCallback((rawText: string) => {
+  const handleBroadcastSpokenUtterance = React.useCallback((
+    rawText: string,
+    preTranslated?: Partial<Record<LanguageCode, string>>
+  ) => {
     const cleanText = (rawText || '').trim();
     if (!cleanText || cleanText.length < 2) return;
 
@@ -582,12 +607,14 @@ export default function App() {
     const user = currentUserRef.current;
     const msgId = `voice-${now}-${Math.floor(Math.random() * 1000)}`;
     const initialTranslations: Partial<Record<LanguageCode, string>> = {
+      ...(preTranslated || {}),
       [activeLang]: cleanText
     };
 
     const newMsg: LiveSpeechMessage = {
       id: msgId,
       senderId: user?.idNumber,
+      senderPeerId: selfPeerIdRef.current,
       speakerName: user?.fullName || 'ተጠቃሚ',
       speakerAvatar: user?.avatarUrl || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=160&q=80',
       sourceLang: activeLang,
@@ -600,11 +627,16 @@ export default function App() {
     handleSendMessage(newMsg);
     setRoyaltyPoints((prev) => prev + 25);
 
-    (async () => {
-      const targetLangs: LanguageCode[] = (
-        ['am', 'en', 'om', 'ti', 'ar', 'fr', 'es', 'zh', 'de'] as LanguageCode[]
-      ).filter((l) => l !== activeLang);
+    const targetLangs: LanguageCode[] = (
+      ['am', 'en', 'om', 'ti', 'ar', 'fr', 'es', 'zh', 'de'] as LanguageCode[]
+    ).filter((l) => l !== activeLang && !initialTranslations[l]);
 
+    if (targetLangs.length === 0) {
+      handleTranslationComplete(msgId, initialTranslations as Record<string, string>);
+      return;
+    }
+
+    (async () => {
       const { translations, error } = await translateBatchWithGemini(
         cleanText,
         activeLang,
@@ -622,7 +654,7 @@ export default function App() {
     })();
   }, [handleSendMessage, handleTranslationComplete, realtime.seatNumber]);
 
-  // Global Mic Speech Capture across ALL 16 Houses (Web Speech API + MediaRecorder Gemini Fallback)
+  // Global Mic Speech Capture across ALL 16 Houses (Server Gemini VAD WAV + Web Speech API)
   useEffect(() => {
     const shouldCaptureSpeech =
       !realtime.isMicMuted && !!currentUser && activeTarget.startsWith('h');
@@ -633,45 +665,72 @@ export default function App() {
       return;
     }
 
-    let usingChunkFallback = false;
-    const startFallbackCapture = () => {
-      if (usingChunkFallback || !realtime.localStream) return;
-      usingChunkFallback = true;
+    const activePeerLangs = (
+      ['am', 'en', 'om', 'ti', 'ar', 'fr', 'es', 'zh', 'de'] as LanguageCode[]
+    ).filter((l) => l !== (currentLang as LanguageCode));
+
+    let usingVadServerCapture = false;
+    let gotBrowserSpeechResult = false;
+    let silentWatchdog: ReturnType<typeof setTimeout> | null = null;
+
+    const startVadServerCapture = () => {
+      if (usingVadServerCapture || !realtime.localStream) return;
+      usingVadServerCapture = true;
+      stopSpeechRecognition();
+      if (silentWatchdog) {
+        clearTimeout(silentWatchdog);
+        silentWatchdog = null;
+      }
       startAudioChunkTranscription(
         realtime.localStream,
         currentLang as LanguageCode,
-        (transcript) => handleBroadcastSpokenUtterance(transcript),
-        () => {}
+        (transcript, preTranslated) => handleBroadcastSpokenUtterance(transcript, preTranslated),
+        () => {},
+        activePeerLangs
       );
     };
 
-    // Oromo (om) & Tigrinya (ti) are rarely supported by browser Web Speech API; use Gemini audio transcription directly if stream exists
-    const preferGeminiTranscription = currentLang === 'om' || currentLang === 'ti';
+    // Ethiopian languages (am, om, ti) fail/stall frequently on mobile browser SpeechRecognition while WebRTC holds the mic;
+    // route directly through Gemini 16kHz VAD WAV transcription + translation on the server.
+    const preferGeminiTranscription =
+      currentLang === 'am' || currentLang === 'om' || currentLang === 'ti';
 
     if (!preferGeminiTranscription && isSpeechRecognitionSupported()) {
       const started = startSpeechRecognition(
         currentLang as LanguageCode,
-        (finalText) => handleBroadcastSpokenUtterance(finalText),
+        (finalText) => {
+          gotBrowserSpeechResult = true;
+          handleBroadcastSpokenUtterance(finalText);
+        },
         (err) => {
           if (
             err === 'language-not-supported' ||
             err === 'service-not-allowed' ||
             err === 'SpeechRecognitionNotSupported' ||
-            err === 'network'
+            err === 'network' ||
+            err === 'audio-capture' ||
+            err === 'aborted'
           ) {
-            stopSpeechRecognition();
-            startFallbackCapture();
+            startVadServerCapture();
           }
         }
       );
       if (!started) {
-        startFallbackCapture();
+        startVadServerCapture();
+      } else {
+        // Safety watchdog: if Android/iOS browser SpeechRecognition locks silently for 4.5s, switch cleanly to Gemini VAD
+        silentWatchdog = setTimeout(() => {
+          if (!gotBrowserSpeechResult && !usingVadServerCapture) {
+            startVadServerCapture();
+          }
+        }, 4500);
       }
     } else {
-      startFallbackCapture();
+      startVadServerCapture();
     }
 
     return () => {
+      if (silentWatchdog) clearTimeout(silentWatchdog);
       stopSpeechRecognition();
       stopAudioChunkTranscription();
     };

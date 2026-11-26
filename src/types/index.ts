@@ -53,6 +53,7 @@ export interface Room {
 export interface LiveSpeechMessage {
   id: string;
   senderId?: string;
+  senderPeerId?: string;
   speakerName: string;
   speakerAvatar: string;
   sourceLang: LanguageCode;

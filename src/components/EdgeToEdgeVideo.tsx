@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
+import { attachLiveKitVideoIfRegistered } from '../services/realtimeMesh';
 
 interface EdgeToEdgeVideoProps {
   stream: MediaStream | null | undefined;
@@ -62,7 +63,8 @@ export const EdgeToEdgeVideo: React.FC<EdgeToEdgeVideoProps> = ({
     const video = videoRef.current;
     if (!video || !stream) return;
 
-    if (video.srcObject !== stream) {
+    const detachLiveKit = attachLiveKitVideoIfRegistered(stream, video);
+    if (!detachLiveKit && video.srcObject !== stream) {
       video.srcObject = stream;
     }
     video.muted = muted;
@@ -72,7 +74,9 @@ export const EdgeToEdgeVideo: React.FC<EdgeToEdgeVideoProps> = ({
 
     const handleTrackChange = () => {
       if (videoRef.current) {
-        videoRef.current.srcObject = stream;
+        if (!detachLiveKit) {
+          videoRef.current.srcObject = stream;
+        }
         videoRef.current.play().catch(() => {});
       }
       recalculateCover();
@@ -80,6 +84,7 @@ export const EdgeToEdgeVideo: React.FC<EdgeToEdgeVideoProps> = ({
     stream.addEventListener('addtrack', handleTrackChange);
     return () => {
       stream.removeEventListener('addtrack', handleTrackChange);
+      detachLiveKit?.();
     };
   }, [stream, muted, recalculateCover]);
 

@@ -2,7 +2,7 @@ import { LanguageCode } from '../types';
 import { synthesizeSpeechWithGemini, transcribeAudioWithGemini } from './geminiService';
 
 /**
- * Speech Recognition, Gemini Audio Chunk Transcription fallback,
+ * Speech Recognition, 16kHz RIFF WAV Voice-Activity-Gated Server Transcription,
  * and Sequential Low-Latency Translated Dubbing Output across all 9 languages.
  */
 
@@ -13,10 +13,12 @@ let activeRecognitionSessionId = 0;
 let interimFlushTimer: ReturnType<typeof setTimeout> | null = null;
 let pendingInterimText = '';
 
-// Chunked transcription fallback state
-let chunkRecorder: MediaRecorder | null = null;
-let chunkInterval: ReturnType<typeof setInterval> | null = null;
-let chunkActive = false;
+// VAD WAV transcription state
+let vadActive = false;
+let vadCtx: AudioContext | null = null;
+let vadSource: MediaStreamAudioSourceNode | null = null;
+let vadProcessor: ScriptProcessorNode | null = null;
+let vadSilentGain: GainNode | null = null;
 
 // Shared audio unlock state for mobile Safari / Chrome WebView
 let sharedAudioContext: AudioContext | null = null;
@@ -31,6 +33,7 @@ interface DubQueueItem {
 const dubQueue: DubQueueItem[] = [];
 let isPlayingDubQueue = false;
 let currentDubAudio: HTMLAudioElement | null = null;
+let currentDubStopFn: (() => void) | null = null;
 
 const BCP47_MAP: Record<LanguageCode, string> = {
   am: 'am-ET',
@@ -53,23 +56,43 @@ function dispatchDubbingState(active: boolean) {
   }
 }
 
-export function unlockAudioPlayback(): void {
-  if (typeof window === 'undefined') return;
+function getOrCreateSharedAudioCtx(): AudioContext | null {
+  if (typeof window === 'undefined') return null;
   try {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
-    if (AudioCtx) {
-      if (!sharedAudioContext) {
-        sharedAudioContext = new AudioCtx();
-      }
-      if (sharedAudioContext.state === 'suspended') {
-        sharedAudioContext.resume().catch(() => {});
-      }
+    if (!AudioCtx) return null;
+    if (!sharedAudioContext || sharedAudioContext.state === 'closed') {
+      sharedAudioContext = new AudioCtx();
+    }
+    if (sharedAudioContext.state === 'suspended') {
+      sharedAudioContext.resume().catch(() => {});
+    }
+    return sharedAudioContext;
+  } catch {
+    return null;
+  }
+}
+
+export function unlockAudioPlayback(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const ctx = getOrCreateSharedAudioCtx();
+    if (ctx && ctx.state === 'suspended') {
+      ctx.resume().catch(() => {});
     }
     if ('speechSynthesis' in window) {
       window.speechSynthesis.getVoices();
       if (window.speechSynthesis.paused) {
         window.speechSynthesis.resume();
+      }
+      if (!audioUnlocked) {
+        try {
+          const primer = new SpeechSynthesisUtterance(' ');
+          primer.volume = 0;
+          primer.rate = 2;
+          window.speechSynthesis.speak(primer);
+        } catch {}
       }
     }
     audioUnlocked = true;
@@ -168,7 +191,13 @@ export function startSpeechRecognition(
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       rec.onerror = (event: any) => {
         const errCode = String(event?.error || 'speech-error');
-        if (errCode === 'not-allowed' || errCode === 'service-not-allowed' || errCode === 'language-not-supported') {
+        if (
+          errCode === 'not-allowed' ||
+          errCode === 'service-not-allowed' ||
+          errCode === 'language-not-supported' ||
+          errCode === 'audio-capture' ||
+          errCode === 'aborted'
+        ) {
           shouldKeepListening = false;
         }
         if (onError) onError(errCode);
@@ -219,124 +248,307 @@ export function stopSpeechRecognition(): void {
   }
 }
 
+function downsampleFloatTo16kInt16(float32Input: Float32Array, inputSampleRate: number): Int16Array {
+  const targetRate = 16000;
+  if (inputSampleRate <= targetRate) {
+    const out = new Int16Array(float32Input.length);
+    for (let i = 0; i < float32Input.length; i++) {
+      const s = Math.max(-1, Math.min(1, float32Input[i]));
+      out[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
+    }
+    return out;
+  }
+
+  const ratio = inputSampleRate / targetRate;
+  const newLength = Math.floor(float32Input.length / ratio);
+  const out = new Int16Array(newLength);
+  let offsetResult = 0;
+  let offsetBuffer = 0;
+
+  while (offsetResult < newLength) {
+    const nextOffsetBuffer = Math.round((offsetResult + 1) * ratio);
+    let accum = 0;
+    let count = 0;
+    for (let i = offsetBuffer; i < nextOffsetBuffer && i < float32Input.length; i++) {
+      accum += float32Input[i];
+      count++;
+    }
+    const avg = count > 0 ? accum / count : 0;
+    const clamped = Math.max(-1, Math.min(1, avg));
+    out[offsetResult] = clamped < 0 ? clamped * 0x8000 : clamped * 0x7fff;
+    offsetResult++;
+    offsetBuffer = nextOffsetBuffer;
+  }
+  return out;
+}
+
+function encodeInt16ToWavBase64(samples: Int16Array, sampleRate = 16000): string {
+  const byteLength = samples.length * 2;
+  const buffer = new ArrayBuffer(44 + byteLength);
+  const view = new DataView(buffer);
+
+  const writeStr = (offset: number, str: string) => {
+    for (let i = 0; i < str.length; i++) {
+      view.setUint8(offset + i, str.charCodeAt(i));
+    }
+  };
+
+  writeStr(0, 'RIFF');
+  view.setUint32(4, 36 + byteLength, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  view.setUint32(16, 16, true); // PCM chunk size
+  view.setUint16(20, 1, true); // Linear PCM
+  view.setUint16(22, 1, true); // Mono
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true); // Byte rate
+  view.setUint16(32, 2, true); // Block align
+  view.setUint16(34, 16, true); // Bits per sample
+  writeStr(36, 'data');
+  view.setUint32(40, byteLength, true);
+
+  const outBytes = new Uint8Array(buffer);
+  outBytes.set(new Uint8Array(samples.buffer, samples.byteOffset, byteLength), 44);
+
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < outBytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...outBytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
 /**
- * Fallback live speech-to-text using MediaRecorder slices + server /api/transcribe
- * when Web Speech API is unsupported (e.g. Firefox, iOS WebViews, Oromo/Tigrinya browsers).
+ * Reliable 16kHz RIFF WAV Voice-Activity-Gated (VAD) live transcription & translation.
+ * Works identically on iOS Safari, Android Chrome, and Desktop even when WebRTC holds the mic,
+ * and avoids sending silent noise frames to Gemini.
  */
 export function startAudioChunkTranscription(
   stream: MediaStream,
   sourceLang: LanguageCode,
-  onTranscript: (text: string) => void,
-  onError?: (err: string) => void
+  onTranscript: (text: string, preTranslated?: Partial<Record<LanguageCode, string>>) => void,
+  onError?: (err: string) => void,
+  targetLangs?: LanguageCode[]
 ): boolean {
   stopAudioChunkTranscription();
-  if (typeof MediaRecorder === 'undefined' || !stream) {
-    onError?.('MediaRecorder unavailable');
+  if (typeof window === 'undefined' || !stream) {
+    onError?.('Stream unavailable');
     return false;
   }
 
-  const audioTracks = stream.getAudioTracks().filter((t) => t.readyState === 'live' && t.enabled);
+  const audioTracks = stream.getAudioTracks().filter((t) => t.readyState === 'live');
   if (audioTracks.length === 0) {
-    onError?.('No active audio track');
+    onError?.('No live audio track');
     return false;
   }
 
-  chunkActive = true;
-  const audioOnlyStream = new MediaStream([audioTracks[0]]);
-  const preferredMime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
-    ? 'audio/webm;codecs=opus'
-    : MediaRecorder.isTypeSupported('audio/webm')
-    ? 'audio/webm'
-    : 'audio/mp4';
-
-  const recordOneSlice = () => {
-    if (!chunkActive) return;
-    try {
-      const chunks: Blob[] = [];
-      const recorder = new MediaRecorder(audioOnlyStream, preferredMime ? { mimeType: preferredMime } : undefined);
-      chunkRecorder = recorder;
-
-      recorder.ondataavailable = (ev) => {
-        if (ev.data && ev.data.size > 800) {
-          chunks.push(ev.data);
-        }
-      };
-
-      recorder.onstop = async () => {
-        if (!chunkActive || chunks.length === 0) return;
-        const blob = new Blob(chunks, { type: recorder.mimeType || preferredMime || 'audio/webm' });
-        if (blob.size < 2500) return;
-
-        try {
-          const reader = new FileReader();
-          reader.onloadend = async () => {
-            if (!chunkActive || typeof reader.result !== 'string') return;
-            const base64 = reader.result.split(',')[1];
-            if (!base64) return;
-            const transcript = await transcribeAudioWithGemini(
-              base64,
-              blob.type || 'audio/webm',
-              sourceLang
-            );
-            if (transcript && transcript.length > 1) {
-              onTranscript(transcript);
-            }
-          };
-          reader.readAsDataURL(blob);
-        } catch {
-          // ignore slice failure
-        }
-      };
-
-      recorder.start();
-      setTimeout(() => {
-        if (recorder.state === 'recording') {
-          try {
-            recorder.stop();
-          } catch {
-            // ignore
-          }
-        }
-      }, 3600);
-    } catch (err) {
-      onError?.(String(err));
-      stopAudioChunkTranscription();
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+    if (!AudioCtx) {
+      onError?.('AudioContext unavailable');
+      return false;
     }
-  };
 
-  recordOneSlice();
-  chunkInterval = setInterval(recordOneSlice, 3900);
-  return true;
+    vadActive = true;
+    const audioOnlyStream = new MediaStream([audioTracks[0]]);
+    vadCtx = new AudioCtx();
+    vadSource = vadCtx.createMediaStreamSource(audioOnlyStream);
+    vadProcessor = vadCtx.createScriptProcessor(2048, 1, 1);
+    vadSilentGain = vadCtx.createGain();
+    vadSilentGain.gain.value = 0;
+
+    const PRE_ROLL_MAX = 4800; // 300ms @ 16kHz
+    const MIN_SPEECH_SAMPLES = 7200; // 450ms minimum clip
+    const MAX_SPEECH_SAMPLES = 67200; // 4.2s max phrase before forced flush
+    const SILENCE_FLUSH_SAMPLES = 10400; // 650ms pause triggers sentence completion
+
+    let preRoll: number[] = [];
+    let speechBuffer: number[] = [];
+    let inSpeech = false;
+    let silenceCount = 0;
+    let peakAmp = 0;
+    let inFlightCount = 0;
+
+    const flushSpeechSegment = () => {
+      if (speechBuffer.length < MIN_SPEECH_SAMPLES || peakAmp < 650 || inFlightCount >= 2) {
+        speechBuffer = [];
+        inSpeech = false;
+        silenceCount = 0;
+        peakAmp = 0;
+        return;
+      }
+
+      const pcm = new Int16Array(speechBuffer);
+      speechBuffer = [];
+      inSpeech = false;
+      silenceCount = 0;
+      peakAmp = 0;
+
+      const wavBase64 = encodeInt16ToWavBase64(pcm, 16000);
+      inFlightCount++;
+      void transcribeAudioWithGemini(wavBase64, 'audio/wav', sourceLang, targetLangs)
+        .then(({ transcript, translations }) => {
+          if (vadActive && transcript && transcript.trim().length > 1) {
+            onTranscript(transcript.trim(), translations);
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          inFlightCount = Math.max(0, inFlightCount - 1);
+        });
+    };
+
+    vadProcessor.onaudioprocess = (ev) => {
+      if (!vadActive) return;
+      if (vadCtx && vadCtx.state === 'suspended') {
+        vadCtx.resume().catch(() => {});
+      }
+
+      const track = audioTracks[0];
+      if (!track || track.readyState !== 'live' || !track.enabled) {
+        if (inSpeech && speechBuffer.length >= MIN_SPEECH_SAMPLES) {
+          flushSpeechSegment();
+        } else {
+          speechBuffer = [];
+          inSpeech = false;
+          silenceCount = 0;
+          peakAmp = 0;
+        }
+        return;
+      }
+
+      const input = ev.inputBuffer.getChannelData(0);
+      let sumSq = 0;
+      for (let i = 0; i < input.length; i++) {
+        sumSq += input[i] * input[i];
+      }
+      const rms = Math.sqrt(sumSq / Math.max(1, input.length));
+      const pcmChunk = downsampleFloatTo16kInt16(input, vadCtx?.sampleRate || 48000);
+
+      let chunkPeak = 0;
+      for (let i = 0; i < pcmChunk.length; i += 2) {
+        const abs = Math.abs(pcmChunk[i]);
+        if (abs > chunkPeak) chunkPeak = abs;
+      }
+
+      const hasVoiceEnergy = rms > 0.0085 || chunkPeak > 750;
+
+      if (hasVoiceEnergy) {
+        if (!inSpeech) {
+          inSpeech = true;
+          speechBuffer = preRoll.slice();
+          peakAmp = chunkPeak;
+        }
+        silenceCount = 0;
+        if (chunkPeak > peakAmp) peakAmp = chunkPeak;
+        for (let i = 0; i < pcmChunk.length; i++) {
+          speechBuffer.push(pcmChunk[i]);
+        }
+        if (speechBuffer.length >= MAX_SPEECH_SAMPLES) {
+          flushSpeechSegment();
+        }
+      } else if (inSpeech) {
+        for (let i = 0; i < pcmChunk.length; i++) {
+          speechBuffer.push(pcmChunk[i]);
+        }
+        silenceCount += pcmChunk.length;
+        if (silenceCount >= SILENCE_FLUSH_SAMPLES || speechBuffer.length >= MAX_SPEECH_SAMPLES) {
+          flushSpeechSegment();
+        }
+      } else {
+        for (let i = 0; i < pcmChunk.length; i++) {
+          preRoll.push(pcmChunk[i]);
+        }
+        if (preRoll.length > PRE_ROLL_MAX) {
+          preRoll = preRoll.slice(preRoll.length - PRE_ROLL_MAX);
+        }
+      }
+    };
+
+    vadSource.connect(vadProcessor);
+    vadProcessor.connect(vadSilentGain);
+    vadSilentGain.connect(vadCtx.destination);
+    return true;
+  } catch (err) {
+    onError?.(String(err));
+    stopAudioChunkTranscription();
+    return false;
+  }
 }
 
 export function stopAudioChunkTranscription(): void {
-  chunkActive = false;
-  if (chunkInterval) {
-    clearInterval(chunkInterval);
-    chunkInterval = null;
-  }
-  if (chunkRecorder && chunkRecorder.state === 'recording') {
-    try {
-      chunkRecorder.stop();
-    } catch {
-      // ignore
+  vadActive = false;
+  try {
+    vadProcessor?.disconnect();
+    vadSource?.disconnect();
+    vadSilentGain?.disconnect();
+    if (vadCtx && vadCtx.state !== 'closed') {
+      vadCtx.close().catch(() => {});
     }
+  } catch {
+    // ignore
   }
-  chunkRecorder = null;
+  vadProcessor = null;
+  vadSource = null;
+  vadSilentGain = null;
+  vadCtx = null;
 }
 
-function playBase64Audio(audioBase64: string, mimeType: string): Promise<boolean> {
-  return new Promise((resolve) => {
-    try {
-      const binaryStr = atob(audioBase64);
-      const len = binaryStr.length;
-      const bytes = new Uint8Array(len);
-      for (let i = 0; i < len; i++) {
-        bytes[i] = binaryStr.charCodeAt(i);
+async function playBase64Audio(audioBase64: string, mimeType: string): Promise<boolean> {
+  try {
+    const binaryStr = atob(audioBase64);
+    const len = binaryStr.length;
+    const bytes = new Uint8Array(len);
+    for (let i = 0; i < len; i++) {
+      bytes[i] = binaryStr.charCodeAt(i);
+    }
+
+    // Primary: Decode & play through the already-unlocked WebAudio AudioContext
+    // (Bypasses async HTMLAudioElement.play() autoplay blocks on Android Chrome & iOS Safari)
+    const ctx = getOrCreateSharedAudioCtx();
+    if (ctx) {
+      if (ctx.state === 'suspended') {
+        await ctx.resume().catch(() => {});
       }
+      if (ctx.state === 'running') {
+        try {
+          const decodedBuffer = await ctx.decodeAudioData(bytes.buffer.slice(0));
+          return await new Promise<boolean>((resolve) => {
+            let done = false;
+            const src = ctx.createBufferSource();
+            src.buffer = decodedBuffer;
+            src.connect(ctx.destination);
+
+            const finish = (ok: boolean) => {
+              if (done) return;
+              done = true;
+              if (currentDubStopFn === stopSrc) currentDubStopFn = null;
+              resolve(ok);
+            };
+            const stopSrc = () => {
+              try {
+                src.stop();
+                src.disconnect();
+              } catch {}
+              finish(true);
+            };
+
+            currentDubStopFn = stopSrc;
+            src.onended = () => finish(true);
+            src.start(0);
+            setTimeout(() => finish(true), Math.ceil(decodedBuffer.duration * 1000) + 1200);
+          });
+        } catch {
+          // Fallback to HTMLAudioElement below if decodeAudioData cannot parse mime
+        }
+      }
+    }
+
+    // Secondary Fallback: HTMLAudioElement Blob playback
+    return await new Promise<boolean>((resolve) => {
       const blob = new Blob([bytes], { type: mimeType || 'audio/wav' });
       const url = URL.createObjectURL(blob);
-
       const audio = new Audio(url);
       currentDubAudio = audio;
       audio.volume = 1.0;
@@ -350,10 +562,10 @@ function playBase64Audio(audioBase64: string, mimeType: string): Promise<boolean
       audio.onended = () => finish(true);
       audio.onerror = () => finish(false);
       audio.play().catch(() => finish(false));
-    } catch {
-      resolve(false);
-    }
-  });
+    });
+  } catch {
+    return false;
+  }
 }
 
 function speakWithBrowserTTS(text: string, lang: LanguageCode): Promise<void> {
@@ -376,7 +588,9 @@ function speakWithBrowserTTS(text: string, lang: LanguageCode): Promise<void> {
 
       const voices = window.speechSynthesis.getVoices();
       const shortCode = targetBcp.substring(0, 2).toLowerCase();
-      const matchedVoice = voices.find((v) => v.lang.toLowerCase().startsWith(shortCode));
+      const matchedVoice =
+        voices.find((v) => v.lang.toLowerCase() === targetBcp.toLowerCase()) ||
+        voices.find((v) => v.lang.toLowerCase().startsWith(shortCode));
       if (matchedVoice) {
         utterance.voice = matchedVoice;
       }
@@ -390,7 +604,6 @@ function speakWithBrowserTTS(text: string, lang: LanguageCode): Promise<void> {
 
       utterance.onend = finish;
       utterance.onerror = finish;
-      // Safety timeout in case mobile Chrome hangs onend
       setTimeout(finish, Math.min(14000, Math.max(3000, text.length * 110)));
 
       window.speechSynthesis.speak(utterance);
@@ -444,7 +657,6 @@ async function processDubQueue(): Promise<void> {
 export function speakTranslationQueued(text: string, lang: LanguageCode): Promise<void> {
   if (!text || !text.trim()) return Promise.resolve();
   return new Promise((resolve) => {
-    // Keep queue bounded to last 6 utterances so lag never accumulates
     if (dubQueue.length >= 6) {
       const dropped = dubQueue.shift();
       dropped?.resolve();
@@ -458,6 +670,10 @@ export function clearDubbingQueue(): void {
   while (dubQueue.length > 0) {
     const item = dubQueue.shift();
     item?.resolve();
+  }
+  if (currentDubStopFn) {
+    currentDubStopFn();
+    currentDubStopFn = null;
   }
   if (currentDubAudio) {
     try {
@@ -504,5 +720,9 @@ export function announceLanguageSwitch(lang: LanguageCode | string): void {
 
   const text = announcements[lang] || announcements.am;
   unlockAudioPlayback();
+  if (lang !== 'am' && lang !== 'om' && lang !== 'ti' && typeof window !== 'undefined' && 'speechSynthesis' in window) {
+    void speakWithBrowserTTS(text, lang as LanguageCode);
+    return;
+  }
   void speakTranslationQueued(text, lang as LanguageCode);
 }

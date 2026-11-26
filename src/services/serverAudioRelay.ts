@@ -19,7 +19,12 @@ let sharedRelayPlaybackCtx: AudioContext | null = null;
 let sharedRelayGain: GainNode | null = null;
 let sharedPlaybackProcessor: ScriptProcessorNode | null = null;
 let isDubbingDucked = false;
+let suppressedRelayPeers = new Set<string>();
 const peerRings = new Map<string, PeerRingState>();
+
+export function setRelaySuppressedPeers(peerIds: Set<string>): void {
+  suppressedRelayPeers = new Set(peerIds);
+}
 
 if (typeof window !== 'undefined') {
   window.addEventListener('oneworld:dubbing-state', (ev: Event) => {
@@ -60,7 +65,7 @@ function getOrCreatePlaybackCtx(): AudioContext | null {
         const out = ev.outputBuffer.getChannelData(0);
         out.fill(0);
 
-        for (const [, state] of peerRings.entries()) {
+        for (const [peerId, state] of peerRings.entries()) {
           if (!state.started) {
             if (state.available >= prefillTarget) {
               state.started = true;
@@ -69,6 +74,8 @@ function getOrCreatePlaybackCtx(): AudioContext | null {
             }
           }
 
+          const isSuppressed = suppressedRelayPeers.has(peerId);
+
           for (let i = 0; i < out.length; i++) {
             if (state.available > 0) {
               const sample = state.ring[state.readPos];
@@ -76,12 +83,16 @@ function getOrCreatePlaybackCtx(): AudioContext | null {
               state.available--;
               state.fade = Math.min(1, state.fade + 0.015);
               state.lastSample = sample;
-              out[i] += sample * state.fade;
+              if (!isSuppressed) {
+                out[i] += sample * state.fade;
+              }
             } else {
               // Softly decay on brief packet gap to prevent any audible click/crack
               state.fade = Math.max(0, state.fade - 0.02);
               state.lastSample *= 0.94;
-              out[i] += state.lastSample * state.fade;
+              if (!isSuppressed) {
+                out[i] += state.lastSample * state.fade;
+              }
               if (state.fade <= 0.001) {
                 state.started = false;
                 break;
