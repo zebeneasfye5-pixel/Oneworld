@@ -1599,7 +1599,7 @@ app.post('/api/tts', async (req: Request, res: Response) => {
   }
 });
 
-// Server-side Speech Transcription + Simultaneous Translation (/api/transcribe) via gemini-3.5-transcribe
+// Server-side Single-Roundtrip Speech Transcription + Simultaneous Translation (/api/transcribe) via gemini-3.1-flash-lite
 app.post('/api/transcribe', async (req: Request, res: Response) => {
   const { audioBase64, mimeType = 'audio/wav', sourceLang = 'am', targetLangs } = req.body || {};
   if (!audioBase64 || typeof audioBase64 !== 'string') {
@@ -1612,35 +1612,127 @@ app.post('/api/transcribe', async (req: Request, res: Response) => {
 
   try {
     const srcName = LANG_NAMES[sourceLang] || sourceLang;
-    const response = await geminiClient.models.generateContent({
-      model: 'gemini-3.5-transcribe',
-      contents: {
-        parts: [
-          {
-            inlineData: {
-              mimeType,
-              data: audioBase64
-            }
-          },
-          {
-            text: `Transcribe the spoken speech accurately in ${srcName} using its native script. Output ONLY the exact spoken words, or return empty string "" if there is only silence, breathing, or background noise.`
-          }
-        ]
-      }
-    });
+    const requestedTargets: string[] = Array.isArray(targetLangs)
+      ? targetLangs.filter((l: any) => typeof l === 'string' && l !== sourceLang && LANG_NAMES[l])
+      : [];
 
-    let transcript = (response.text || '').trim();
+    const audioPart = {
+      inlineData: {
+        mimeType,
+        data: audioBase64
+      }
+    };
+
+    const callTranscribeAndTranslate = async (modelName: string, useMinimalThinking: boolean) => {
+      if (requestedTargets.length > 0) {
+        const targetList = requestedTargets.map((code) => `"${code}": ${LANG_NAMES[code]}`).join(', ');
+        const translationProps: Record<string, any> = {};
+        for (const code of requestedTargets) {
+          translationProps[code] = {
+            type: Type.STRING,
+            description: `Natural accurate translation in ${LANG_NAMES[code]} native script (or empty string "" if speech is silence/noise)`
+          };
+        }
+
+        return await geminiClient.models.generateContent({
+          model: modelName,
+          contents: {
+            parts: [
+              audioPart,
+              {
+                text: `Listen carefully to the spoken ${srcName} audio. 1) Transcribe the exact spoken speech in ${srcName} using its native script (or return empty string "" if there is only silence, breathing, or background noise). 2) If speech is present, simultaneously translate it naturally and accurately into each target language (${targetList}) using each language's proper native script.`
+              }
+            ]
+          },
+          config: {
+            systemInstruction:
+              'You are an ultra-fast simultaneous speech transcriber and live interpreter. Return valid JSON matching the schema with both the exact transcript and natural idiomatic translations.',
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                transcript: {
+                  type: Type.STRING,
+                  description: `Exact spoken words in ${srcName} native script, or "" if silence/noise.`
+                },
+                translations: {
+                  type: Type.OBJECT,
+                  properties: translationProps,
+                  required: requestedTargets
+                }
+              },
+              required: ['transcript', 'translations']
+            },
+            thinkingConfig: {
+              thinkingLevel: useMinimalThinking ? ThinkingLevel.MINIMAL : ThinkingLevel.LOW
+            }
+          }
+        });
+      }
+
+      return await geminiClient.models.generateContent({
+        model: modelName,
+        contents: {
+          parts: [
+            audioPart,
+            {
+              text: `Transcribe the spoken speech accurately in ${srcName} using its native script. Return "" if there is only silence, breathing, or background noise.`
+            }
+          ]
+        },
+        config: {
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              transcript: {
+                type: Type.STRING,
+                description: `Exact spoken words in ${srcName}, or "" if silence/noise.`
+              }
+            },
+            required: ['transcript']
+          },
+          thinkingConfig: {
+            thinkingLevel: useMinimalThinking ? ThinkingLevel.MINIMAL : ThinkingLevel.LOW
+          }
+        }
+      });
+    };
+
+    let response;
+    try {
+      response = await callTranscribeAndTranslate('gemini-3.1-flash-lite', true);
+    } catch (primaryErr: any) {
+      const msg = String(primaryErr?.message || primaryErr);
+      if (msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED') || msg.includes('404') || msg.includes('NOT_FOUND')) {
+        response = await callTranscribeAndTranslate('gemini-4-hydrogen', false);
+      } else {
+        throw primaryErr;
+      }
+    }
+
+    const parsed = JSON.parse((response.text || '{}').trim());
+    let transcript = typeof parsed?.transcript === 'string' ? parsed.transcript.trim() : '';
     if (/^(\[?(silence|noise|inaudible|no speech|music|applause)\]?|""|''|\.+)$/i.test(transcript)) {
       transcript = '';
     }
 
+    if (!transcript) {
+      return res.json({ transcript: '' });
+    }
+
     let translations: Record<string, string> | undefined;
-    if (transcript && Array.isArray(targetLangs) && targetLangs.length > 0) {
-      try {
-        translations = await translateBatchCore(transcript, sourceLang, targetLangs);
-      } catch {
-        // Fallback silently; client/WS can still translate separately
+    if (requestedTargets.length > 0) {
+      const resolved: Record<string, string> = { [sourceLang]: transcript };
+      const rawMap = parsed?.translations && typeof parsed.translations === 'object' ? parsed.translations : {};
+      for (const code of requestedTargets) {
+        const val = typeof rawMap[code] === 'string' ? rawMap[code].trim() : '';
+        if (val) {
+          resolved[code] = val;
+          setBoundedCache(translationCache, MAX_TRANSLATION_CACHE, `${sourceLang || 'auto'}=>${code}:${transcript}`, val);
+        }
       }
+      translations = resolved;
     }
 
     return res.json({ transcript, ...(translations ? { translations } : {}) });

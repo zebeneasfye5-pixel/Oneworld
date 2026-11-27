@@ -629,10 +629,9 @@ export default function App() {
 
     const targetLangs: LanguageCode[] = (
       ['am', 'en', 'om', 'ti', 'ar', 'fr', 'es', 'zh', 'de'] as LanguageCode[]
-    ).filter((l) => l !== activeLang && !initialTranslations[l]);
+    ).filter((l) => l !== activeLang && !(preTranslated?.[l] && preTranslated[l]!.trim().length > 0) && !initialTranslations[l]);
 
     if (targetLangs.length === 0) {
-      handleTranslationComplete(msgId, initialTranslations as Record<string, string>);
       return;
     }
 

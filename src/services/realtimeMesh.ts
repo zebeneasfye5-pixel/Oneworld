@@ -146,13 +146,15 @@ function tuneSenderParams(sender: RTCRtpSender, kind: 'audio' | 'video', lowBand
       params.encodings = [{}];
     }
     if (kind === 'audio') {
-      params.encodings[0].maxBitrate = 24_000;
+      params.encodings[0].maxBitrate = 32_000;
       (params.encodings[0] as any).priority = 'high';
       (params.encodings[0] as any).networkPriority = 'high';
     } else {
       (params as any).degradationPreference = 'maintain-framerate';
       params.encodings[0].maxBitrate = lowBandwidth ? 140_000 : 350_000;
       params.encodings[0].maxFramerate = lowBandwidth ? 15 : 24;
+      (params.encodings[0] as any).priority = 'low';
+      (params.encodings[0] as any).networkPriority = 'low';
     }
     sender.setParameters(params).catch(() => {});
   } catch {}
@@ -794,8 +796,8 @@ export function useRealtimeRoom({
 
     const lowBw = isConstrainedNetwork();
     const canvas = document.createElement('canvas');
-    canvas.width = lowBw ? 240 : 320;
-    canvas.height = lowBw ? 180 : 240;
+    canvas.width = lowBw ? 200 : 320;
+    canvas.height = lowBw ? 150 : 240;
     const ctx = canvas.getContext('2d');
     const hiddenVideo = document.createElement('video');
     hiddenVideo.muted = true;
@@ -808,7 +810,9 @@ export function useRealtimeRoom({
 
     let captureTrackId = '';
     let imageCaptureInstance: any = null;
-    const intervalMs = lowBw ? 105 : 75;
+    const intervalMs = lowBw ? 180 : 75;
+    const maxBufferedBytes = lowBw ? 24000 : 48000;
+    const jpegQuality = lowBw ? 0.42 : 0.56;
 
     relayVideoTimerRef.current = window.setInterval(async () => {
       if (livekitActiveRef.current) return;
@@ -818,7 +822,7 @@ export function useRealtimeRoom({
         isVideoOffRef.current ||
         !localStreamRef.current ||
         sock?.readyState !== WebSocket.OPEN ||
-        sock.bufferedAmount > 48000 ||
+        sock.bufferedAmount > maxBufferedBytes ||
         !ctx
       ) {
         return;
@@ -838,7 +842,7 @@ export function useRealtimeRoom({
             const bitmap = await imageCaptureInstance.grabFrame();
             ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
             bitmap.close?.();
-            const frame = canvas.toDataURL('image/jpeg', lowBw ? 0.48 : 0.56);
+            const frame = canvas.toDataURL('image/jpeg', jpegQuality);
             if (frame && frame.length < 52000 && socketRef.current?.readyState === WebSocket.OPEN && !livekitActiveRef.current) {
               socketRef.current.send(JSON.stringify({
                 type: 'relay-media-video',
@@ -862,7 +866,7 @@ export function useRealtimeRoom({
       if (hiddenVideo.readyState >= 2 && hiddenVideo.videoWidth > 0) {
         try {
           ctx.drawImage(hiddenVideo, 0, 0, canvas.width, canvas.height);
-          const frame = canvas.toDataURL('image/jpeg', lowBw ? 0.48 : 0.56);
+          const frame = canvas.toDataURL('image/jpeg', jpegQuality);
           if (frame && frame.length < 52000 && socketRef.current?.readyState === WebSocket.OPEN && !livekitActiveRef.current) {
             socketRef.current.send(JSON.stringify({
               type: 'relay-media-video',
@@ -922,7 +926,7 @@ export function useRealtimeRoom({
             publishDefaults: {
               dtx: true,
               red: true,
-              audioPreset: { maxBitrate: 24_000 }
+              audioPreset: { maxBitrate: 32_000 }
             }
           });
 
@@ -1161,8 +1165,8 @@ export function useRealtimeRoom({
       } catch {}
     }
 
-    // 2.4-second P2P watchdog: gives native WebRTC time to establish smooth 24fps P2P;
-    // falls back to Server Relay ONLY if real UDP/ICE media packets haven't started flowing
+    // 5.5-second P2P watchdog: gives WebRTC + TURN (TCP 443/turns:) ample time on 3G/H+ mobile NATs
+    // before falling back to Server Relay if real UDP/ICE media packets haven't started flowing
     const watchdog = window.setTimeout(() => {
       if (pc.signalingState === 'closed') return;
       const counters = lastRtpCountersRef.current.get(targetPeerId);
@@ -1172,7 +1176,7 @@ export function useRealtimeRoom({
       if (!hasAnyInboundP2P) {
         activateRelayForPeer(targetPeerId);
       }
-    }, 2400);
+    }, 5500);
     p2pWatchdogTimersRef.current.set(targetPeerId, watchdog);
 
     pc.onsignalingstatechange = () => {

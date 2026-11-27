@@ -360,8 +360,8 @@ export function startAudioChunkTranscription(
 
     const PRE_ROLL_MAX = 4800; // 300ms @ 16kHz
     const MIN_SPEECH_SAMPLES = 7200; // 450ms minimum clip
-    const MAX_SPEECH_SAMPLES = 67200; // 4.2s max phrase before forced flush
-    const SILENCE_FLUSH_SAMPLES = 10400; // 650ms pause triggers sentence completion
+    const MAX_SPEECH_SAMPLES = 56000; // 3.5s max phrase before forced flush
+    const SILENCE_FLUSH_SAMPLES = 7200; // 450ms pause triggers fast sentence completion
 
     let preRoll: number[] = [];
     let speechBuffer: number[] = [];
@@ -371,7 +371,7 @@ export function startAudioChunkTranscription(
     let inFlightCount = 0;
 
     const flushSpeechSegment = () => {
-      if (speechBuffer.length < MIN_SPEECH_SAMPLES || peakAmp < 650 || inFlightCount >= 2) {
+      if (speechBuffer.length < MIN_SPEECH_SAMPLES || peakAmp < 650 || inFlightCount >= 4) {
         speechBuffer = [];
         inSpeech = false;
         silenceCount = 0;
@@ -568,10 +568,12 @@ async function playBase64Audio(audioBase64: string, mimeType: string): Promise<b
   }
 }
 
-function speakWithBrowserTTS(text: string, lang: LanguageCode): Promise<void> {
+const BROWSER_NATIVE_TTS_LANGS = new Set<LanguageCode>(['en', 'ar', 'fr', 'es', 'zh', 'de']);
+
+function speakWithBrowserTTS(text: string, lang: LanguageCode): Promise<boolean> {
   return new Promise((resolve) => {
     if (typeof window === 'undefined' || !('speechSynthesis' in window) || !text.trim()) {
-      resolve();
+      resolve(false);
       return;
     }
 
@@ -580,38 +582,43 @@ function speakWithBrowserTTS(text: string, lang: LanguageCode): Promise<void> {
         window.speechSynthesis.resume();
       }
 
-      const utterance = new SpeechSynthesisUtterance(text);
       const targetBcp = BCP47_MAP[lang] || 'en-US';
-      utterance.lang = targetBcp;
-      utterance.rate = 1.02;
-      utterance.pitch = 1.0;
-
       const voices = window.speechSynthesis.getVoices();
       const shortCode = targetBcp.substring(0, 2).toLowerCase();
       const matchedVoice =
         voices.find((v) => v.lang.toLowerCase() === targetBcp.toLowerCase()) ||
         voices.find((v) => v.lang.toLowerCase().startsWith(shortCode));
+
+      if (voices.length > 0 && !matchedVoice) {
+        resolve(false);
+        return;
+      }
+
+      const utterance = new SpeechSynthesisUtterance(text);
+      utterance.lang = targetBcp;
+      utterance.rate = 1.04;
+      utterance.pitch = 1.0;
       if (matchedVoice) {
         utterance.voice = matchedVoice;
       }
 
       let done = false;
-      const finish = () => {
+      const finish = (ok: boolean) => {
         if (done) return;
         done = true;
-        resolve();
+        resolve(ok);
       };
 
-      utterance.onend = finish;
-      utterance.onerror = finish;
-      setTimeout(finish, Math.min(14000, Math.max(3000, text.length * 110)));
+      utterance.onend = () => finish(true);
+      utterance.onerror = () => finish(false);
+      setTimeout(() => finish(true), Math.min(14000, Math.max(3000, text.length * 110)));
 
       window.speechSynthesis.speak(utterance);
       if (window.speechSynthesis.paused) {
         window.speechSynthesis.resume();
       }
     } catch {
-      resolve();
+      resolve(false);
     }
   });
 }
@@ -629,15 +636,27 @@ async function processDubQueue(): Promise<void> {
     try {
       if (!audioUnlocked) unlockAudioPlayback();
 
-      // Primary: crisp server-side Gemini TTS (guarantees Amharic, Oromo, Tigrinya, Chinese, Arabic, etc.)
-      const ttsResult = await synthesizeSpeechWithGemini(item.text, item.lang);
+      const useNativeFirst = BROWSER_NATIVE_TTS_LANGS.has(item.lang);
       let played = false;
-      if (ttsResult?.audioBase64) {
-        played = await playBase64Audio(ttsResult.audioBase64, ttsResult.mimeType);
-      }
 
-      if (!played) {
-        await speakWithBrowserTTS(item.text, item.lang);
+      if (useNativeFirst) {
+        // Instant 0ms local playback for languages with strong OS voice support
+        played = await speakWithBrowserTTS(item.text, item.lang);
+        if (!played) {
+          const ttsResult = await synthesizeSpeechWithGemini(item.text, item.lang);
+          if (ttsResult?.audioBase64) {
+            played = await playBase64Audio(ttsResult.audioBase64, ttsResult.mimeType);
+          }
+        }
+      } else {
+        // Server-side Gemini TTS (gemini-3.8-flash-lite-tts) for Amharic, Afaan Oromoo, Tigrinya
+        const ttsResult = await synthesizeSpeechWithGemini(item.text, item.lang);
+        if (ttsResult?.audioBase64) {
+          played = await playBase64Audio(ttsResult.audioBase64, ttsResult.mimeType);
+        }
+        if (!played) {
+          await speakWithBrowserTTS(item.text, item.lang);
+        }
       }
     } catch {
       await speakWithBrowserTTS(item.text, item.lang);
