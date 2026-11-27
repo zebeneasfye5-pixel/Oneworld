@@ -14,10 +14,16 @@ import {
   EyeOff,
   Edit3,
   CheckCircle2,
-  Save
+  Save,
+  ShieldCheck,
+  MessageSquareCode,
+  ArrowLeft,
+  RefreshCw,
+  Globe
 } from 'lucide-react';
 import { getApiUrl } from '../config/env';
 import { getStoredSessionToken } from '../services/authStorage';
+import { APP_LANGUAGES, AppLanguage } from '../i18n/translations';
 
 export interface UserProfile {
   phoneNumber: string; // Phone Number Only
@@ -46,6 +52,8 @@ interface AuthModalProps {
   onSaveProfile: (profile: UserProfile, sessionToken?: string) => void;
   onLogout?: () => void;
   canDismiss?: boolean;
+  currentLang?: AppLanguage;
+  onSelectLang?: (lang: AppLanguage) => void;
 }
 
 const DEFAULT_AVATAR =
@@ -57,13 +65,16 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   currentUser,
   onSaveProfile,
   onLogout,
-  canDismiss = true
+  canDismiss = true,
+  currentLang = 'am',
+  onSelectLang
 }) => {
   const isLoggedInUser = !!(currentUser && !currentUser.isGuest);
 
   const [authMode, setAuthMode] = useState<'edit' | 'signin' | 'signup'>(
     isLoggedInUser ? 'edit' : 'signup'
   );
+  const [signupStep, setSignupStep] = useState<1 | 2>(1);
   const [identifier, setIdentifier] = useState(currentUser?.phoneNumber || '');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -72,11 +83,18 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
+  // SMS OTP verification state
+  const [otpCode, setOtpCode] = useState('');
+  const [resendCooldown, setResendCooldown] = useState(0);
+  const [devOtpNotice, setDevOtpNotice] = useState<string | null>(null);
+  const [otpProviderNotice, setOtpProviderNotice] = useState<string | null>(null);
+
   // Profile fields
   const [fullName, setFullName] = useState(currentUser?.fullName || '');
   const [gender, setGender] = useState(currentUser?.gender || 'ወንድ (Male)');
   const [age, setAge] = useState(currentUser?.age || 26);
   const [nationality, setNationality] = useState(currentUser?.nationality || 'ኢትዮጵያዊ (Ethiopian)');
+  const [selectedLang, setSelectedLang] = useState<AppLanguage>(currentLang || 'am');
   const [address, setAddress] = useState(currentUser?.address || 'አዲስ አበባ፣ ኢትዮጵያ');
   const [roleTitle, setRoleTitle] = useState(currentUser?.roleTitle || 'የማህበረሰብ አባል (Community Member)');
   const [avatarUrl, setAvatarUrl] = useState(currentUser?.avatarUrl || DEFAULT_AVATAR);
@@ -86,11 +104,17 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     if (!isOpen) return;
     const hasAccount = !!(currentUser && !currentUser.isGuest);
     setAuthMode(hasAccount ? 'edit' : 'signup');
+    setSignupStep(1);
+    setOtpCode('');
+    setResendCooldown(0);
+    setDevOtpNotice(null);
+    setOtpProviderNotice(null);
     setIdentifier(currentUser?.phoneNumber || '');
     setFullName(currentUser?.fullName || '');
     setGender(currentUser?.gender || 'ወንድ (Male)');
     setAge(currentUser?.age || 26);
     setNationality(currentUser?.nationality || 'ኢትዮጵያዊ (Ethiopian)');
+    setSelectedLang(currentLang || 'am');
     setAddress(currentUser?.address || 'አዲስ አበባ፣ ኢትዮጵያ');
     setRoleTitle(currentUser?.roleTitle || 'የማህበረሰብ አባል (Community Member)');
     setAvatarUrl(currentUser?.avatarUrl || DEFAULT_AVATAR);
@@ -99,7 +123,16 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     setShowPassword(false);
     setShowConfirmPassword(false);
     setErrorMessage(null);
-  }, [isOpen, currentUser]);
+  }, [isOpen, currentUser, currentLang]);
+
+  // 60-second resend countdown timer during OTP verification step
+  useEffect(() => {
+    if (!isOpen || signupStep !== 2 || resendCooldown <= 0) return;
+    const timer = setTimeout(() => {
+      setResendCooldown((prev) => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+    return () => clearTimeout(timer);
+  }, [isOpen, signupStep, resendCooldown]);
 
   if (!isOpen) return null;
 
@@ -256,7 +289,37 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       return;
     }
 
-    // 2. SIGN UP MODE
+    const requestOtpForPhone = async (cleanPhone: string): Promise<boolean> => {
+      try {
+        const res = await fetch(getApiUrl('/api/auth/send-otp'), {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ phoneNumber: cleanPhone })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data?.ok) {
+          setErrorMessage(data?.error || 'የSMS ማረጋገጫ ኮድ መላክ አልተቻለም። እባክዎ እንደገና ይሞክሩ።');
+          return false;
+        }
+        setResendCooldown(60);
+        setOtpCode('');
+        if (data.devOtp) {
+          setDevOtpNotice(String(data.devOtp));
+          setOtpProviderNotice(null);
+        } else {
+          setDevOtpNotice(null);
+          setOtpProviderNotice(`ወደ ${cleanPhone} ባለ 6 አሀዝ የSMS ማረጋገጫ ኮድ ተልኳል።`);
+        }
+        setSignupStep(2);
+        return true;
+      } catch {
+        setErrorMessage('ከሰርቨሩ ጋር መገናኘት አልተቻለም። እባክዎ ኢንተርኔትዎን አረጋግጠው እንደገና ይሞክሩ።');
+        return false;
+      }
+    };
+
+    // 2. SIGN UP MODE (2-Step SMS OTP Verification Flow)
     if (authMode === 'signup') {
       if (password !== confirmPassword) {
         setErrorMessage('ያስገቡት የይለፍ ቃልና ማረጋገጫው አይመሳሰልም! እባክዎ የዓይን ምልክቱን ተጭነው ያረጋግጡ።');
@@ -267,8 +330,42 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         return;
       }
 
+      // Step 1: Validate inputs & send 6-digit SMS OTP
+      if (signupStep === 1) {
+        setIsSubmitting(true);
+        try {
+          await requestOtpForPhone(cleanPhone);
+        } finally {
+          setIsSubmitting(false);
+        }
+        return;
+      }
+
+      // Step 2: Verify 6-digit OTP & complete PostgreSQL account registration
+      const cleanOtp = otpCode.replace(/\D/g, '').trim();
+      if (!/^\d{6}$/.test(cleanOtp)) {
+        setErrorMessage('እባክዎ ወደ ስልክዎ የተላከውን ባለ 6 አሀዝ የማረጋገጫ ኮድ ያስገቡ!');
+        return;
+      }
+
       setIsSubmitting(true);
       try {
+        const verifyRes = await fetch(getApiUrl('/api/auth/verify-otp'), {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            phoneNumber: cleanPhone,
+            code: cleanOtp
+          })
+        });
+        const verifyData = await verifyRes.json().catch(() => ({}));
+        if (!verifyRes.ok || !verifyData?.otpToken) {
+          setErrorMessage(verifyData?.error || 'የገባው ባለ 6 አሀዝ ኮድ ትክክል አይደለም። እባክዎ እንደገና ያረጋግጡ።');
+          setIsSubmitting(false);
+          return;
+        }
+
         const res = await fetch(getApiUrl('/api/auth/register'), {
           method: 'POST',
           credentials: 'include',
@@ -282,7 +379,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             nationality,
             address: address.trim() || 'ኢትዮጵያ',
             roleTitle: roleTitle.trim() || 'የማህበረሰብ አባል',
-            avatarUrl
+            avatarUrl,
+            preferredLang: selectedLang,
+            otpToken: verifyData.otpToken
           })
         });
 
@@ -296,29 +395,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         const profile: UserProfile = data.profile;
         saveStoredAccount({
           phoneNumber: cleanPhone,
-          passwordHash: password,
+          passwordHash: '',
           profile
         });
+        onSelectLang?.(selectedLang);
         onSaveProfile(profile, data?.sessionToken);
         onClose();
       } catch {
-        const uniqueUserId = `USER-${Date.now().toString(36)}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
-        const fallbackProfile: UserProfile = {
-          phoneNumber: cleanPhone,
-          fullName: fullName.trim(),
-          gender,
-          age: Number(age) || 26,
-          nationality,
-          address: address.trim() || 'ኢትዮጵያ',
-          idNumber: uniqueUserId,
-          roleTitle: roleTitle.trim() || 'የማህበረሰብ አባል',
-          avatarUrl,
-          verifiedAt: new Date().toISOString().split('T')[0],
-          isGuest: false
-        };
-        saveStoredAccount({ phoneNumber: cleanPhone, passwordHash: password, profile: fallbackProfile });
-        onSaveProfile(fallbackProfile);
-        onClose();
+        setErrorMessage('ምዝገባውን በማጠናቀቅ ላይ የኔትወርክ ችግር ተፈጥሯል። እባክዎ እንደገና ይሞክሩ።');
       } finally {
         setIsSubmitting(false);
       }
@@ -368,7 +452,41 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     onClose();
   };
 
-  const showProfileFields = authMode === 'signup' || authMode === 'edit';
+  const handleResendOtp = async () => {
+    if (resendCooldown > 0 || isSubmitting) return;
+    setErrorMessage(null);
+    const cleanPhone = identifier.trim();
+    setIsSubmitting(true);
+    try {
+      const res = await fetch(getApiUrl('/api/auth/send-otp'), {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ phoneNumber: cleanPhone })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.ok) {
+        setErrorMessage(data?.error || 'ኮዱን እንደገና መላክ አልተቻለም።');
+        return;
+      }
+      setResendCooldown(60);
+      setOtpCode('');
+      if (data.devOtp) {
+        setDevOtpNotice(String(data.devOtp));
+        setOtpProviderNotice(null);
+      } else {
+        setDevOtpNotice(null);
+        setOtpProviderNotice(`አዲስ ባለ 6 አሀዝ ኮድ ወደ ${cleanPhone} ተልኳል።`);
+      }
+    } catch {
+      setErrorMessage('ከሰርቨሩ ጋር መገናኘት አልተቻለም።');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const showProfileFields = (authMode === 'signup' && signupStep === 1) || authMode === 'edit';
+  const showOtpStep = authMode === 'signup' && signupStep === 2;
   const passwordMismatch =
     confirmPassword.length > 0 && password !== confirmPassword;
   const passwordMatch =
@@ -390,7 +508,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
         <div className="flex items-center gap-3 mb-4 pr-8">
           <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-2xl bg-amber-500/20 border border-amber-500/40 flex items-center justify-center text-amber-400 flex-shrink-0">
-            {authMode === 'edit' ? <Edit3 className="w-5 h-5 sm:w-6 sm:h-6" /> : <User className="w-5 h-5 sm:w-6 sm:h-6" />}
+            {authMode === 'edit' ? (
+              <Edit3 className="w-5 h-5 sm:w-6 sm:h-6" />
+            ) : showOtpStep ? (
+              <ShieldCheck className="w-5 h-5 sm:w-6 sm:h-6" />
+            ) : (
+              <User className="w-5 h-5 sm:w-6 sm:h-6" />
+            )}
           </div>
           <div className="min-w-0">
             <h3 className="text-base font-black text-white break-words">
@@ -398,12 +522,18 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 ? 'ፕሮፋይልዎን ያስተካክሉ (Edit Profile)'
                 : authMode === 'signin'
                 ? 'ወደ መለያዎ ይግቡ (Sign In)'
-                : 'አዲስ መለያ ይፍጠሩ (Register Account)'}
+                : showOtpStep
+                ? 'የSMS ማረጋገጫ (Verify Phone OTP)'
+                : 'ሉዓላዊ መለያ ይፍጠሩ (Create Sovereign Account)'}
             </h3>
             <p className="text-xs text-slate-400 mt-0.5 break-words">
               {authMode === 'edit'
                 ? 'በምዝገባ ወቅት የነበረ ስህተት ካለ ስም፣ ስልክ፣ ፎቶ ወይም ሌላ መረጃዎን እዚህ ያስተካክሉ'
-                : 'የራስዎን የግል መለያ ስልክና ፓስዋርድ ተጠቅመው ይግቡ'}
+                : authMode === 'signin'
+                ? 'በተመዘገቡበት ስልክ ቁጥርና ፓስዋርድ በፍጥነት ይግቡ'
+                : showOtpStep
+                ? `ወደ ${identifier.trim()} የተላከውን ባለ 6 አሀዝ ኮድ ያስገቡ`
+                : 'ደረጃ 1/2 — መረጃዎን ያስገቡና በSMS ማረጋገጫ ኮድ ይመዝገቡ'}
             </p>
           </div>
         </div>
@@ -421,6 +551,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               type="button"
               onClick={() => {
                 setAuthMode('edit');
+                setSignupStep(1);
                 setErrorMessage(null);
               }}
               className={`flex-1 min-w-[110px] py-2 px-2 text-xs font-black rounded-xl transition-all cursor-pointer flex items-center justify-center gap-1 ${
@@ -437,6 +568,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             type="button"
             onClick={() => {
               setAuthMode('signin');
+              setSignupStep(1);
               setErrorMessage(null);
             }}
             className={`flex-1 min-w-[100px] py-2 px-2 text-xs font-black rounded-xl transition-all cursor-pointer ${
@@ -451,6 +583,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             type="button"
             onClick={() => {
               setAuthMode('signup');
+              setSignupStep(1);
               setErrorMessage(null);
             }}
             className={`flex-1 min-w-[110px] py-2 px-2 text-xs font-black rounded-xl transition-all cursor-pointer ${
@@ -459,9 +592,19 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 : 'text-slate-400 hover:text-white'
             }`}
           >
-            አዲስ ምዝገባ (Sign Up)
+            Create Sovereign Account
           </button>
         </div>
+
+        {authMode === 'signup' && (
+          <div className="flex items-center gap-2 mb-4 px-1">
+            <div className={`flex-1 h-1.5 rounded-full transition-all ${signupStep >= 1 ? 'bg-amber-500' : 'bg-slate-800'}`} />
+            <div className={`flex-1 h-1.5 rounded-full transition-all ${signupStep === 2 ? 'bg-emerald-500' : 'bg-slate-800'}`} />
+            <span className="text-[11px] font-bold text-slate-400 whitespace-nowrap">
+              {signupStep === 1 ? 'ደረጃ 1 / 2' : 'ደረጃ 2 / 2'}
+            </span>
+          </div>
+        )}
 
         <form onSubmit={handleSubmit} className="space-y-4">
           {showProfileFields && (
@@ -497,24 +640,26 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             </div>
           )}
 
-          <div>
-            <label className="block text-xs font-semibold text-slate-300 mb-1">
-              ስልክ ቁጥር (Phone Number) *
-            </label>
-            <div className="relative">
-              <Phone className="w-4 h-4 text-slate-500 absolute left-3 top-2.5" />
-              <input
-                type="tel"
-                inputMode="tel"
-                autoComplete="tel"
-                required
-                placeholder="09... / 07... / +2519..."
-                value={identifier}
-                onChange={(e) => setIdentifier(e.target.value)}
-                className="w-full bg-slate-950 border border-slate-700 rounded-xl pl-9 pr-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-amber-400 font-mono"
-              />
+          {!showOtpStep && (
+            <div>
+              <label className="block text-xs font-semibold text-slate-300 mb-1">
+                ስልክ ቁጥር (Phone Number) *
+              </label>
+              <div className="relative">
+                <Phone className="w-4 h-4 text-slate-500 absolute left-3 top-2.5" />
+                <input
+                  type="tel"
+                  inputMode="tel"
+                  autoComplete="tel"
+                  required
+                  placeholder="09... / 07... / +2519..."
+                  value={identifier}
+                  onChange={(e) => setIdentifier(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-700 rounded-xl pl-9 pr-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-amber-400 font-mono"
+                />
+              </div>
             </div>
-          </div>
+          )}
 
           {showProfileFields && (
             <>
@@ -551,6 +696,45 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-slate-300 mb-1">
+                    ሀገር / ዜግነት (Country / Nationality)
+                  </label>
+                  <input
+                    type="text"
+                    value={nationality}
+                    onChange={(e) => setNationality(e.target.value)}
+                    placeholder="ኢትዮጵያ (Ethiopia)"
+                    className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-400"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">
+                    ቋንቋ (Language)
+                  </label>
+                  <div className="relative">
+                    <Globe className="w-4 h-4 text-slate-500 absolute left-3 top-2.5 pointer-events-none" />
+                    <select
+                      value={selectedLang}
+                      onChange={(e) => {
+                        const lang = e.target.value as AppLanguage;
+                        setSelectedLang(lang);
+                        onSelectLang?.(lang);
+                      }}
+                      className="w-full bg-slate-950 border border-slate-700 rounded-xl pl-9 pr-3 py-2 text-xs text-white focus:outline-none focus:border-amber-400"
+                    >
+                      {APP_LANGUAGES.map((l) => (
+                        <option key={l.code} value={l.code}>
+                          {l.flag} {l.nativeName} ({l.name})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">
                     እድሜ
                   </label>
                   <input
@@ -563,20 +747,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   />
                 </div>
 
-                <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1">
-                    ዜግነት (Nationality)
-                  </label>
-                  <input
-                    type="text"
-                    value={nationality}
-                    onChange={(e) => setNationality(e.target.value)}
-                    className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-400"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-slate-300 mb-1">
                     አድራሻ (ከተማ / ሀገር)
@@ -605,95 +775,181 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             </>
           )}
 
-          {/* Password & Confirm Password with Visible Eye Toggle */}
-          <div className="p-3 bg-slate-900/45 border border-slate-800/90 rounded-2xl space-y-2.5">
-            {authMode === 'edit' && (
-              <div className="text-[11px] font-bold text-amber-300">
-                🔒 የይለፍ ቃል መቀየር ከፈለጉ ብቻ ከታች ያስገቡ (ባይቀይሩት ባዶ ይተዉት)፦
-              </div>
-            )}
-            <div className={`grid gap-3 ${authMode === 'signup' || authMode === 'edit' ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'}`}>
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">
-                  {authMode === 'edit' ? 'አዲስ የይለፍ ቃል (አማራጭ)' : 'የይለፍ ቃል (ቢያንስ 6 አሀዝ) *'}
-                </label>
-                <div className="relative">
-                  <Lock className="w-4 h-4 text-slate-500 absolute left-3 top-2.5" />
-                  <input
-                    type={showPassword ? 'text' : 'password'}
-                    required={authMode !== 'edit'}
-                    minLength={authMode === 'edit' && !password ? undefined : 6}
-                    placeholder="ቢያንስ 6 አሀዝ..."
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    className="w-full bg-slate-950 border border-slate-700 rounded-xl pl-9 pr-11 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-amber-400"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword((prev) => !prev)}
-                    aria-label={showPassword ? 'የይለፍ ቃል ደብቅ' : 'የይለፍ ቃል አሳይ'}
-                    title={showPassword ? 'የይለፍ ቃል ደብቅ' : 'የይለፍ ቃል አሳይ'}
-                    className="absolute right-2 top-1.5 p-1.5 rounded-lg text-amber-400 hover:bg-slate-800 cursor-pointer transition"
-                  >
-                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
+          {/* Password & Confirm Password (Hidden on OTP Step 2) */}
+          {!showOtpStep && (
+            <div className="p-3 bg-slate-900/45 border border-slate-800/90 rounded-2xl space-y-2.5">
+              {authMode === 'edit' && (
+                <div className="text-[11px] font-bold text-amber-300">
+                  🔒 የይለፍ ቃል መቀየር ከፈለጉ ብቻ ከታች ያስገቡ (ባይቀይሩት ባዶ ይተዉት)፦
                 </div>
-              </div>
-
-              {(authMode === 'signup' || authMode === 'edit') && (
+              )}
+              <div className={`grid gap-3 ${authMode === 'signup' || authMode === 'edit' ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'}`}>
                 <div>
                   <label className="block text-xs font-semibold text-slate-300 mb-1">
-                    {authMode === 'edit' ? 'አዲሱን የይለፍ ቃል ያረጋግጡ' : 'የይለፍ ቃል ማረጋገጫ *'}
+                    {authMode === 'edit' ? 'አዲስ የይለፍ ቃል (አማራጭ)' : 'የይለፍ ቃል (ቢያንስ 6 አሀዝ) *'}
                   </label>
                   <div className="relative">
-                    <KeyRound className="w-4 h-4 text-slate-500 absolute left-3 top-2.5" />
+                    <Lock className="w-4 h-4 text-slate-500 absolute left-3 top-2.5" />
                     <input
-                      type={showConfirmPassword ? 'text' : 'password'}
-                      required={authMode === 'signup' || password.length > 0}
-                      minLength={authMode === 'edit' && !password && !confirmPassword ? undefined : 6}
-                      placeholder="የይለፍ ቃሉን ደግመው ይጻፉ..."
-                      value={confirmPassword}
-                      onChange={(e) => setConfirmPassword(e.target.value)}
-                      className={`w-full bg-slate-950 border rounded-xl pl-9 pr-11 py-2 text-xs text-white placeholder-slate-500 focus:outline-none ${
-                        passwordMismatch
-                          ? 'border-red-500 focus:border-red-400'
-                          : passwordMatch
-                          ? 'border-emerald-500 focus:border-emerald-400'
-                          : 'border-slate-700 focus:border-amber-400'
-                      }`}
+                      type={showPassword ? 'text' : 'password'}
+                      required={authMode !== 'edit'}
+                      minLength={authMode === 'edit' && !password ? undefined : 6}
+                      placeholder="ቢያንስ 6 አሀዝ..."
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      className="w-full bg-slate-950 border border-slate-700 rounded-xl pl-9 pr-11 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-amber-400"
                     />
                     <button
                       type="button"
-                      onClick={() => setShowConfirmPassword((prev) => !prev)}
-                      aria-label={showConfirmPassword ? 'ማረጋገጫ ደብቅ' : 'ማረጋገጫ አሳይ'}
-                      title={showConfirmPassword ? 'ማረጋገጫ ደብቅ' : 'ማረጋገጫ አሳይ'}
+                      onClick={() => setShowPassword((prev) => !prev)}
+                      aria-label={showPassword ? 'የይለፍ ቃል ደብቅ' : 'የይለፍ ቃል አሳይ'}
+                      title={showPassword ? 'የይለፍ ቃል ደብቅ' : 'የይለፍ ቃል አሳይ'}
                       className="absolute right-2 top-1.5 p-1.5 rounded-lg text-amber-400 hover:bg-slate-800 cursor-pointer transition"
                     >
-                      {showConfirmPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                     </button>
                   </div>
                 </div>
-              )}
-            </div>
 
-            {(authMode === 'signup' || (authMode === 'edit' && (password || confirmPassword))) && (passwordMismatch || passwordMatch) && (
-              <div className={`text-[11px] font-bold flex items-center gap-1.5 ${
-                passwordMatch ? 'text-emerald-400' : 'text-red-400'
-              }`}>
-                {passwordMatch ? (
-                  <>
-                    <CheckCircle2 className="w-3.5 h-3.5 flex-shrink-0" />
-                    <span>የይለፍ ቃሉ በትክክል ተመሳስሏል!</span>
-                  </>
-                ) : (
-                  <>
-                    <AlertTriangle className="w-3.5 h-3.5 flex-shrink-0" />
-                    <span>ያስገቡት የይለፍ ቃል አይመሳሰልም — የዓይን ምልክቱን (👁) ነክተው ያረጋግጡ</span>
-                  </>
+                {(authMode === 'signup' || authMode === 'edit') && (
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1">
+                      {authMode === 'edit' ? 'አዲሱን የይለፍ ቃል ያረጋግጡ' : 'የይለፍ ቃል ማረጋገጫ *'}
+                    </label>
+                    <div className="relative">
+                      <KeyRound className="w-4 h-4 text-slate-500 absolute left-3 top-2.5" />
+                      <input
+                        type={showConfirmPassword ? 'text' : 'password'}
+                        required={authMode === 'signup' || password.length > 0}
+                        minLength={authMode === 'edit' && !password && !confirmPassword ? undefined : 6}
+                        placeholder="የይለፍ ቃሉን ደግመው ይጻፉ..."
+                        value={confirmPassword}
+                        onChange={(e) => setConfirmPassword(e.target.value)}
+                        className={`w-full bg-slate-950 border rounded-xl pl-9 pr-11 py-2 text-xs text-white placeholder-slate-500 focus:outline-none ${
+                          passwordMismatch
+                            ? 'border-red-500 focus:border-red-400'
+                            : passwordMatch
+                            ? 'border-emerald-500 focus:border-emerald-400'
+                            : 'border-slate-700 focus:border-amber-400'
+                        }`}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowConfirmPassword((prev) => !prev)}
+                        aria-label={showConfirmPassword ? 'ማረጋገጫ ደብቅ' : 'ማረጋገጫ አሳይ'}
+                        title={showConfirmPassword ? 'ማረጋገጫ ደብቅ' : 'ማረጋገጫ አሳይ'}
+                        className="absolute right-2 top-1.5 p-1.5 rounded-lg text-amber-400 hover:bg-slate-800 cursor-pointer transition"
+                      >
+                        {showConfirmPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
+                  </div>
                 )}
               </div>
-            )}
-          </div>
+
+              {(authMode === 'signup' || (authMode === 'edit' && (password || confirmPassword))) && (passwordMismatch || passwordMatch) && (
+                <div className={`text-[11px] font-bold flex items-center gap-1.5 ${
+                  passwordMatch ? 'text-emerald-400' : 'text-red-400'
+                }`}>
+                  {passwordMatch ? (
+                    <>
+                      <CheckCircle2 className="w-3.5 h-3.5 flex-shrink-0" />
+                      <span>የይለፍ ቃሉ በትክክል ተመሳስሏል!</span>
+                    </>
+                  ) : (
+                    <>
+                      <AlertTriangle className="w-3.5 h-3.5 flex-shrink-0" />
+                      <span>ያስገቡት የይለፍ ቃል አይመሳሰልም — የዓይን ምልክቱን (👁) ነክተው ያረጋግጡ</span>
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Step 2: 6-Digit SMS OTP Verification Panel */}
+          {showOtpStep && (
+            <div className="p-4 sm:p-5 bg-slate-900/70 border border-amber-500/30 rounded-2xl space-y-4 animate-fadeIn">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-2 text-xs text-slate-300 font-bold">
+                  <MessageSquareCode className="w-4 h-4 text-amber-400" />
+                  <span>ስልክ ቁጥር፦ <span className="font-mono text-white">{identifier.trim()}</span></span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSignupStep(1);
+                    setErrorMessage(null);
+                  }}
+                  className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-400 hover:text-amber-300 cursor-pointer"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>መረጃ አስተካክል (Edit)</span>
+                </button>
+              </div>
+
+              {devOtpNotice && (
+                <div className="p-3 rounded-xl bg-amber-950/60 border border-amber-500/50 text-amber-200 text-xs space-y-1">
+                  <div className="font-black text-amber-300">
+                    የሙከራ SMS ማረጋገጫ ኮድ (Test OTP Mode):
+                  </div>
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className="text-[11px] text-amber-100/90">
+                      የSMS አገልግሎት ቁልፍ ስላልተገጠመ ለሙከራ ይህን ኮድ ይጠቀሙ፦
+                    </span>
+                    <span className="px-2.5 py-1 rounded-lg bg-slate-950 border border-amber-400/60 font-mono font-black text-sm tracking-widest text-amber-300">
+                      {devOtpNotice}
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {otpProviderNotice && !devOtpNotice && (
+                <div className="p-3 rounded-xl bg-emerald-950/60 border border-emerald-500/40 text-emerald-200 text-xs font-bold flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400 flex-shrink-0" />
+                  <span>{otpProviderNotice}</span>
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-bold text-slate-200 mb-1.5">
+                  ባለ 6 አሀዝ የSMS ማረጋገጫ ኮድ (6-Digit Verification Code) *
+                </label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  maxLength={6}
+                  required
+                  autoFocus
+                  placeholder="• • • • • •"
+                  value={otpCode}
+                  onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  className="w-full bg-slate-950 border border-slate-700 focus:border-amber-400 rounded-xl px-4 py-3 text-center text-xl font-mono font-black tracking-[0.45em] text-white placeholder-slate-600 focus:outline-none"
+                />
+                <div className="flex items-center justify-between gap-2 mt-2.5 text-[11px]">
+                  <span className="text-slate-400">ኮዱ ለ5 ደቂቃ ያገለግላል (Expires in 5 min)</span>
+                  <button
+                    type="button"
+                    disabled={resendCooldown > 0 || isSubmitting}
+                    onClick={handleResendOtp}
+                    className={`inline-flex items-center gap-1 font-bold transition ${
+                      resendCooldown > 0 || isSubmitting
+                        ? 'text-slate-500 cursor-not-allowed'
+                        : 'text-amber-400 hover:text-amber-300 cursor-pointer'
+                    }`}
+                  >
+                    <RefreshCw className="w-3 h-3" />
+                    <span>
+                      {resendCooldown > 0
+                        ? `እንደገና ላክ (${resendCooldown}s)`
+                        : 'ኮድ እንደገና ላክ (Resend OTP)'}
+                    </span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
 
           <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800">
             {currentUser && onLogout ? (
@@ -730,6 +986,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   <Save className="w-3.5 h-3.5" />
                 ) : authMode === 'signin' ? (
                   <LogIn className="w-3.5 h-3.5" />
+                ) : showOtpStep ? (
+                  <ShieldCheck className="w-3.5 h-3.5" />
                 ) : (
                   <UserPlus className="w-3.5 h-3.5" />
                 )}
@@ -738,7 +996,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     ? 'ለውጦችን አስቀምጥ (Save Changes)'
                     : authMode === 'signin'
                     ? 'ግባ (Sign In)'
-                    : 'ተመዝገብና ግባ (Register)'}
+                    : showOtpStep
+                    ? 'Verify & Complete Registration'
+                    : 'Send Verification Code (OTP)'}
                 </span>
               </button>
             </div>

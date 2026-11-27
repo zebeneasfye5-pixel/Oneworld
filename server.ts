@@ -328,6 +328,19 @@ async function initDatabase(): Promise<void> {
       VALUES ('sovereign', 0)
       ON CONFLICT (id) DO NOTHING;
     `);
+    await dbPool.query(`
+      CREATE TABLE IF NOT EXISTS otp_verifications (
+        phone_key TEXT PRIMARY KEY,
+        otp_salt TEXT NOT NULL,
+        otp_hash TEXT NOT NULL,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        request_timestamps JSONB NOT NULL DEFAULT '[]'::jsonb,
+        expires_at TIMESTAMPTZ NOT NULL,
+        verified_token_hash TEXT,
+        verified_expires_at TIMESTAMPTZ,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+    `);
     dbReady = true;
     console.log('[PostgreSQL] Connected with SSL and ensured all application tables exist.');
   } catch (err: any) {
@@ -1757,8 +1770,337 @@ function broadcastAll(message: any) {
 }
 
 // ---------------------------------------------------------------------------
+// SMS OTP Verification Helpers & Endpoints (/api/auth/send-otp, /api/auth/verify-otp)
+// ---------------------------------------------------------------------------
+interface OtpRecord {
+  phoneKey: string;
+  otpSalt: string;
+  otpHash: string;
+  attempts: number;
+  requestTimestamps: number[];
+  expiresAt: number;
+  verifiedTokenHash: string | null;
+  verifiedExpiresAt: number | null;
+}
+
+const inMemoryOtpStore = new Map<string, OtpRecord>();
+const OTP_TTL_MS = 5 * 60 * 1000;
+const OTP_RATE_WINDOW_MS = 10 * 60 * 1000;
+const OTP_MAX_REQUESTS_PER_WINDOW = 3;
+const OTP_VERIFIED_TOKEN_TTL_MS = 15 * 60 * 1000;
+
+function normalizeOtpPhone(rawPhone: string) {
+  const cleanPhone = String(rawPhone || '').trim();
+  const stripped = cleanPhone.replace(/[\s\-()]/g, '');
+  const digitsOnly = stripped.replace(/\D/g, '');
+  const accountKey = stripped.toLowerCase();
+
+  let e164Phone = '';
+  if (/^0[79]\d{8}$/.test(digitsOnly)) {
+    e164Phone = `+251${digitsOnly.slice(1)}`;
+  } else if (/^251[79]\d{8}$/.test(digitsOnly)) {
+    e164Phone = `+${digitsOnly}`;
+  } else if (stripped.startsWith('+')) {
+    e164Phone = `+${digitsOnly}`;
+  } else {
+    e164Phone = `+${digitsOnly}`;
+  }
+
+  const otpKey = e164Phone || accountKey;
+  return { cleanPhone, digitsOnly, accountKey, otpKey, e164Phone };
+}
+
+function hashOtpSecret(secretValue: string, salt: string): string {
+  return crypto.createHmac('sha256', salt).update(secretValue).digest('hex');
+}
+
+function safeHexEqual(a: string, b: string): boolean {
+  if (!a || !b || a.length !== b.length) return false;
+  try {
+    return crypto.timingSafeEqual(Buffer.from(a, 'hex'), Buffer.from(b, 'hex'));
+  } catch {
+    return false;
+  }
+}
+
+async function repoGetOtpRecord(phoneKey: string): Promise<OtpRecord | null> {
+  if (dbReady && dbPool) {
+    const res = await dbPool.query(
+      `SELECT phone_key, otp_salt, otp_hash, attempts, request_timestamps, expires_at, verified_token_hash, verified_expires_at
+       FROM otp_verifications
+       WHERE phone_key = $1
+       LIMIT 1`,
+      [phoneKey]
+    );
+    if (res.rows.length === 0) return null;
+    const row = res.rows[0];
+    return {
+      phoneKey: row.phone_key,
+      otpSalt: row.otp_salt,
+      otpHash: row.otp_hash,
+      attempts: Number(row.attempts) || 0,
+      requestTimestamps: Array.isArray(row.request_timestamps)
+        ? row.request_timestamps.map((n: any) => Number(n)).filter((n: number) => Number.isFinite(n))
+        : [],
+      expiresAt: new Date(row.expires_at).getTime(),
+      verifiedTokenHash: row.verified_token_hash || null,
+      verifiedExpiresAt: row.verified_expires_at ? new Date(row.verified_expires_at).getTime() : null
+    };
+  }
+  return inMemoryOtpStore.get(phoneKey) || null;
+}
+
+async function repoSaveOtpRecord(record: OtpRecord): Promise<void> {
+  if (dbReady && dbPool) {
+    await dbPool.query(
+      `INSERT INTO otp_verifications (
+         phone_key, otp_salt, otp_hash, attempts, request_timestamps, expires_at, verified_token_hash, verified_expires_at
+       )
+       VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8)
+       ON CONFLICT (phone_key) DO UPDATE SET
+         otp_salt = EXCLUDED.otp_salt,
+         otp_hash = EXCLUDED.otp_hash,
+         attempts = EXCLUDED.attempts,
+         request_timestamps = EXCLUDED.request_timestamps,
+         expires_at = EXCLUDED.expires_at,
+         verified_token_hash = EXCLUDED.verified_token_hash,
+         verified_expires_at = EXCLUDED.verified_expires_at`,
+      [
+        record.phoneKey,
+        record.otpSalt,
+        record.otpHash,
+        record.attempts,
+        JSON.stringify(record.requestTimestamps),
+        new Date(record.expiresAt).toISOString(),
+        record.verifiedTokenHash,
+        record.verifiedExpiresAt ? new Date(record.verifiedExpiresAt).toISOString() : null
+      ]
+    );
+    return;
+  }
+  inMemoryOtpStore.set(record.phoneKey, record);
+}
+
+async function repoDeleteOtpRecord(phoneKey: string): Promise<void> {
+  inMemoryOtpStore.delete(phoneKey);
+  if (dbReady && dbPool) {
+    await dbPool.query(`DELETE FROM otp_verifications WHERE phone_key = $1`, [phoneKey]);
+  }
+}
+
+async function dispatchOtpSms(
+  e164Phone: string,
+  code: string
+): Promise<{ sent: boolean; configured: boolean; provider?: string; error?: string }> {
+  const smsBody = `Your Oneworld verification code is: ${code}. Valid for 5 minutes.`;
+  const afroKey = (process.env.AFROMESSAGE_API_KEY || '').trim();
+  const afroSender = (process.env.AFROMESSAGE_SENDER_ID || '').trim();
+  const afroFrom = (process.env.AFROMESSAGE_IDENTIFIER_ID || '').trim();
+
+  const twilioSid = (process.env.TWILIO_ACCOUNT_SID || '').trim();
+  const twilioToken = (process.env.TWILIO_AUTH_TOKEN || '').trim();
+  const twilioFrom = (process.env.TWILIO_PHONE_NUMBER || '').trim();
+
+  const afroConfigured = !!(afroKey && !afroKey.includes('MY_'));
+  const twilioConfigured = !!(twilioSid && twilioToken && twilioFrom && !twilioSid.includes('MY_'));
+
+  if (afroConfigured && e164Phone.startsWith('+251')) {
+    try {
+      const payload: Record<string, string> = {
+        to: e164Phone,
+        message: smsBody
+      };
+      if (afroSender) payload.sender = afroSender;
+      if (afroFrom) payload.from = afroFrom;
+
+      const resp = await fetch('https://api.afromessage.com/api/send', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${afroKey}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(10000)
+      });
+      if (resp.ok) {
+        return { sent: true, configured: true, provider: 'afromessage' };
+      }
+      const errText = await resp.text().catch(() => '');
+      console.warn('[AfroMessage SMS Error]', resp.status, errText.slice(0, 200));
+      return { sent: false, configured: true, provider: 'afromessage', error: `AfroMessage status ${resp.status}` };
+    } catch (err: any) {
+      console.warn('[AfroMessage SMS Exception]', err?.message || err);
+      return { sent: false, configured: true, provider: 'afromessage', error: err?.message || 'AfroMessage request failed' };
+    }
+  }
+
+  if (twilioConfigured) {
+    try {
+      const auth = Buffer.from(`${twilioSid}:${twilioToken}`).toString('base64');
+      const form = new URLSearchParams({
+        To: e164Phone,
+        From: twilioFrom,
+        Body: smsBody
+      });
+      const resp = await fetch(
+        `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(twilioSid)}/Messages.json`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Basic ${auth}`,
+            'Content-Type': 'application/x-www-form-urlencoded'
+          },
+          body: form.toString(),
+          signal: AbortSignal.timeout(10000)
+        }
+      );
+      if (resp.ok) {
+        return { sent: true, configured: true, provider: 'twilio' };
+      }
+      const errText = await resp.text().catch(() => '');
+      console.warn('[Twilio SMS Error]', resp.status, errText.slice(0, 200));
+      return { sent: false, configured: true, provider: 'twilio', error: `Twilio status ${resp.status}` };
+    } catch (err: any) {
+      console.warn('[Twilio SMS Exception]', err?.message || err);
+      return { sent: false, configured: true, provider: 'twilio', error: err?.message || 'Twilio request failed' };
+    }
+  }
+
+  return { sent: false, configured: false };
+}
+
+// ---------------------------------------------------------------------------
 // Cross-Device Authentication Endpoints (/api/auth/*)
 // ---------------------------------------------------------------------------
+app.post('/api/auth/send-otp', async (req: Request, res: Response) => {
+  try {
+    const { phoneNumber } = req.body || {};
+    const { cleanPhone, digitsOnly, accountKey, otpKey, e164Phone } = normalizeOtpPhone(String(phoneNumber || ''));
+
+    if (!cleanPhone || cleanPhone.includes('@') || digitsOnly.length < 7 || digitsOnly.length > 15) {
+      return res.status(400).json({ error: 'እባክዎ ትክክለኛ ስልክ ቁጥር ብቻ ያስገቡ! (ምሳሌ፡ 0911... ወይም +2519...)' });
+    }
+
+    const existing =
+      (await repoGetUser(accountKey, cleanPhone.toLowerCase())) ||
+      (await repoGetUser(otpKey.toLowerCase()));
+    if (existing) {
+      return res.status(409).json({ error: 'ይህ ስልክ ቁጥር ቀድሞ ተመዝግቧል። እባክዎ በ"መግቢያ (Sign In)" ይግቡ!' });
+    }
+
+    const now = Date.now();
+    const prevRecord = await repoGetOtpRecord(otpKey);
+    const recentRequests = (prevRecord?.requestTimestamps || []).filter((ts) => now - ts < OTP_RATE_WINDOW_MS);
+    if (recentRequests.length >= OTP_MAX_REQUESTS_PER_WINDOW) {
+      return res.status(429).json({
+        error: 'ከ10 ደቂቃ ውስጥ ከ3 ጊዜ በላይ የማረጋገጫ ኮድ መጠየቅ አይቻልም። እባክዎ ትንሽ ቆይተው ይሞክሩ።'
+      });
+    }
+
+    const code = crypto.randomInt(100000, 1000000).toString();
+    const otpSalt = crypto.randomBytes(16).toString('hex');
+    const otpHash = hashOtpSecret(code, otpSalt);
+
+    await repoSaveOtpRecord({
+      phoneKey: otpKey,
+      otpSalt,
+      otpHash,
+      attempts: 0,
+      requestTimestamps: [...recentRequests, now],
+      expiresAt: now + OTP_TTL_MS,
+      verifiedTokenHash: null,
+      verifiedExpiresAt: null
+    });
+
+    const smsResult = await dispatchOtpSms(e164Phone, code);
+    if (smsResult.sent) {
+      return res.json({
+        ok: true,
+        provider: smsResult.provider,
+        expiresInSeconds: Math.round(OTP_TTL_MS / 1000)
+      });
+    }
+
+    const isProd = String(process.env.NODE_ENV || '').toLowerCase() === 'production';
+    if (!smsResult.configured || !isProd) {
+      return res.json({
+        ok: true,
+        devOtp: code,
+        provider: 'dev',
+        expiresInSeconds: Math.round(OTP_TTL_MS / 1000),
+        notice: smsResult.configured
+          ? 'Development fallback OTP active.'
+          : 'SMS API not configured; using test OTP mode.'
+      });
+    }
+
+    return res.status(502).json({
+      error: 'የSMS ማረጋገጫ ኮድ መላክ አልተቻለም። እባክዎ ትንሽ ቆይተው እንደገና ይሞክሩ።'
+    });
+  } catch (err: any) {
+    console.error('[Auth Send OTP Error]', err?.message || err);
+    return res.status(500).json({ error: 'የማረጋገጫ ኮድ በመላክ ላይ ችግር ተፈጥሯል' });
+  }
+});
+
+app.post('/api/auth/verify-otp', async (req: Request, res: Response) => {
+  try {
+    const { phoneNumber, code } = req.body || {};
+    const { cleanPhone, digitsOnly, otpKey } = normalizeOtpPhone(String(phoneNumber || ''));
+    const cleanCode = String(code || '').trim();
+
+    if (!cleanPhone || cleanPhone.includes('@') || digitsOnly.length < 7 || digitsOnly.length > 15) {
+      return res.status(400).json({ error: 'እባክዎ ትክክለኛ ስልክ ቁጥር ያስገቡ!' });
+    }
+    if (!/^\d{6}$/.test(cleanCode)) {
+      return res.status(400).json({ error: 'እባክዎ ትክክለኛ ባለ 6 አሀዝ ኮድ ያስገቡ!' });
+    }
+
+    const record = await repoGetOtpRecord(otpKey);
+    const now = Date.now();
+    if (!record || !record.otpHash || now > record.expiresAt) {
+      return res.status(400).json({
+        error: 'የማረጋገጫ ኮዱ ጊዜው አልፎበታል ወይም አልተገኘም። እባክዎ አዲስ ኮድ ይጠይቁ።'
+      });
+    }
+    if (record.attempts >= 5) {
+      return res.status(429).json({
+        error: 'ብዙ የተሳሳቱ ሙከራዎች ተደርገዋል። እባክዎ አዲስ የማረጋገጫ ኮድ ይጠይቁ።'
+      });
+    }
+
+    const candidateHash = hashOtpSecret(cleanCode, record.otpSalt);
+    if (!safeHexEqual(candidateHash, record.otpHash)) {
+      await repoSaveOtpRecord({
+        ...record,
+        attempts: record.attempts + 1
+      });
+      return res.status(401).json({
+        error: 'ያስገቡት ባለ 6 አሀዝ ኮድ ትክክል አይደለም። እባክዎ እንደገና ያረጋግጡ።'
+      });
+    }
+
+    const otpToken = crypto.randomBytes(32).toString('hex');
+    const verifiedTokenHash = hashOtpSecret(otpToken, record.otpSalt);
+    await repoSaveOtpRecord({
+      ...record,
+      otpHash: '',
+      attempts: 0,
+      verifiedTokenHash,
+      verifiedExpiresAt: now + OTP_VERIFIED_TOKEN_TTL_MS
+    });
+
+    return res.json({
+      ok: true,
+      verified: true,
+      otpToken
+    });
+  } catch (err: any) {
+    console.error('[Auth Verify OTP Error]', err?.message || err);
+    return res.status(500).json({ error: 'ኮዱን በማረጋገጥ ላይ ችግር ተፈጥሯል' });
+  }
+});
+
 app.post('/api/auth/register', async (req: Request, res: Response) => {
   try {
     const {
@@ -1770,12 +2112,12 @@ app.post('/api/auth/register', async (req: Request, res: Response) => {
       nationality,
       address,
       roleTitle,
-      avatarUrl
+      avatarUrl,
+      otpToken,
+      preferredLang
     } = req.body || {};
 
-    const cleanPhone = String(phoneNumber || '').trim();
-    const digitsOnly = cleanPhone.replace(/\D/g, '');
-    const accountKey = cleanPhone.replace(/[\s\-()]/g, '').toLowerCase();
+    const { cleanPhone, digitsOnly, accountKey, otpKey } = normalizeOtpPhone(String(phoneNumber || ''));
 
     if (!cleanPhone || cleanPhone.includes('@') || digitsOnly.length < 7 || digitsOnly.length > 15) {
       return res.status(400).json({ error: 'እባክዎ ትክክለኛ ስልክ ቁጥር ብቻ ያስገቡ! (ምሳሌ፡ 0911... ወይም +2519...)' });
@@ -1786,7 +2128,26 @@ app.post('/api/auth/register', async (req: Request, res: Response) => {
     if (!fullName || !String(fullName).trim()) {
       return res.status(400).json({ error: 'እባክዎ ሙሉ ስምዎን ያስገቡ!' });
     }
-    const existing = await repoGetUser(accountKey, cleanPhone.toLowerCase());
+
+    const cleanOtpToken = typeof otpToken === 'string' ? otpToken.trim() : '';
+    const otpRecord = await repoGetOtpRecord(otpKey);
+    const now = Date.now();
+    const hasValidOtpToken =
+      !!cleanOtpToken &&
+      !!otpRecord?.verifiedTokenHash &&
+      !!otpRecord?.verifiedExpiresAt &&
+      now <= otpRecord.verifiedExpiresAt &&
+      safeHexEqual(hashOtpSecret(cleanOtpToken, otpRecord.otpSalt), otpRecord.verifiedTokenHash);
+
+    if (!hasValidOtpToken) {
+      return res.status(403).json({
+        error: 'እባክዎ መጀመሪያ ስልክ ቁጥርዎን በ6-አሀዝ SMS ኮድ ያረጋግጡ! (Phone verification required.)'
+      });
+    }
+
+    const existing =
+      (await repoGetUser(accountKey, cleanPhone.toLowerCase())) ||
+      (await repoGetUser(otpKey.toLowerCase()));
     if (existing) {
       return res.status(409).json({ error: 'ይህ ስልክ ቁጥር ቀድሞ ተመዝግቧል። እባክዎ በ"መግቢያ (Sign In)" ይግቡ!' });
     }
@@ -1805,6 +2166,7 @@ app.post('/api/auth/register', async (req: Request, res: Response) => {
       roleTitle: String(roleTitle || 'የማህበረሰብ አባል').trim(),
       avatarUrl: avatarUrl || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=300&q=80',
       verifiedAt: new Date().toISOString().split('T')[0],
+      ...(typeof preferredLang === 'string' && preferredLang ? { preferredLang } : {}),
       isGuest: false
     };
 
@@ -1818,6 +2180,7 @@ app.post('/api/auth/register', async (req: Request, res: Response) => {
       royaltyPoints: 0,
       createdAt: new Date().toISOString()
     });
+    await repoDeleteOtpRecord(otpKey).catch(() => {});
     const sessionToken = await issueSession(res, accountKey, profile);
 
     return res.status(201).json({ status: 'ok', profile, sessionToken });

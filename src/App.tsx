@@ -1104,6 +1104,8 @@ export default function App() {
             onSaveProfile={handleSaveProfile}
             onLogout={handleLogout}
             canDismiss={!!currentUser}
+            currentLang={currentLang}
+            onSelectLang={handleLanguageChange}
           />
         )}
 
