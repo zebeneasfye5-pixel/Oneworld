@@ -22,7 +22,7 @@ interface BuilderVaultModalProps {
   isOpen: boolean;
   onClose: () => void;
   builderReserveETB: number;
-  onDisburseToCBE: (amount: number) => void;
+  onDisburseToCBE: (amount: number, vaultToken?: string) => void;
 }
 
 export const BuilderVaultModal: React.FC<BuilderVaultModalProps> = ({
@@ -73,7 +73,7 @@ export const BuilderVaultModal: React.FC<BuilderVaultModalProps> = ({
 
   const handleDisburse = () => {
     if (!vaultToken) return;
-    onDisburseToCBE(builderReserveETB);
+    onDisburseToCBE(builderReserveETB, vaultToken);
     setDisburseSuccess(true);
     try {
       confetti({ particleCount: 100, spread: 80, origin: { y: 0.5 } });

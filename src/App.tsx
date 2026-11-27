@@ -37,7 +37,8 @@ import {
   loadSyncAuth,
   savePersistentAuth,
   restorePersistentAuthAsync,
-  clearPersistentAuth
+  clearPersistentAuth,
+  getStoredSessionToken
 } from './services/authStorage';
 
 // Lazy-loaded on-demand views & modals for ultra-fast initial page speed
@@ -261,7 +262,7 @@ export default function App() {
     }
   });
 
-  // Save balances automatically to localStorage
+  // Save balances automatically to localStorage cache
   useEffect(() => {
     try {
       localStorage.setItem('oneworld_balance_etb', balanceETB.toString());
@@ -270,6 +271,47 @@ export default function App() {
       localStorage.setItem('oneworld_builder_reserve', builderReserveETB.toString());
     } catch {}
   }, [balanceETB, balanceUSD, royaltyPoints, builderReserveETB]);
+
+  const applyServerWallet = React.useCallback(
+    (wallet?: {
+      balanceETB?: number;
+      balanceUSD?: number;
+      royaltyPoints?: number;
+      builderReserveETB?: number;
+    }) => {
+      if (!wallet) return;
+      if (typeof wallet.balanceETB === 'number') setBalanceETB(wallet.balanceETB);
+      if (typeof wallet.balanceUSD === 'number') setBalanceUSD(wallet.balanceUSD);
+      if (typeof wallet.royaltyPoints === 'number') setRoyaltyPoints(wallet.royaltyPoints);
+      if (typeof wallet.builderReserveETB === 'number') setBuilderReserveETB(wallet.builderReserveETB);
+    },
+    []
+  );
+
+  const syncWalletFromServer = React.useCallback(async (explicitToken?: string) => {
+    const token = explicitToken || getStoredSessionToken();
+    const headers: Record<string, string> = {};
+    if (token) headers.Authorization = `Bearer ${token}`;
+    try {
+      const res = await fetch(getApiUrl('/api/wallet'), {
+        credentials: 'include',
+        headers
+      });
+      if (res.ok) {
+        const data = await res.json().catch(() => null);
+        if (data?.wallet) {
+          applyServerWallet(data.wallet);
+        }
+      }
+    } catch {
+      // Offline cache remains intact
+    }
+  }, [applyServerWallet]);
+
+  useEffect(() => {
+    if (!currentUser || currentUser.isGuest) return;
+    void syncWalletFromServer();
+  }, [currentUser?.idNumber, syncWalletFromServer]);
 
   // Virtual Rooms & Live Messages State (Zero fake messages)
   const [rooms, setRooms] = useState<Room[]>(INITIAL_ROOMS);
@@ -339,14 +381,40 @@ export default function App() {
     setTimeout(() => setToastMessage(null), 4000);
   };
 
-  const recordAuditTransaction = (source: string, grossETB: number, gateway = 'Oneworld Ledger') => {
-    if (!grossETB || grossETB <= 0) return;
-    fetch(getApiUrl('/api/audit/transaction'), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ source, gateway, grossETB })
-    }).catch(() => {});
-  };
+  const syncWalletTransaction = React.useCallback(
+    async (
+      payload: {
+        type: 'deposit' | 'withdraw' | 'deduct' | 'gift' | 'credit_split' | 'add_royalty' | 'convert_royalties';
+        amount?: number;
+        points?: number;
+        source: string;
+        gateway?: string;
+      },
+      onRejected?: (errMsg: string) => void
+    ) => {
+      const token = getStoredSessionToken();
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (token) headers.Authorization = `Bearer ${token}`;
+      try {
+        const res = await fetch(getApiUrl('/api/wallet/transaction'), {
+          method: 'POST',
+          credentials: 'include',
+          headers,
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json().catch(() => null);
+        if (res.ok && data?.wallet) {
+          applyServerWallet(data.wallet);
+        } else if (res.status === 400 || res.status === 409) {
+          void syncWalletFromServer();
+          onRejected?.(data?.error || '⚠️ የሂሳብ ግብይቱ በሰርቨር አልተፈቀደም።');
+        }
+      } catch {
+        // Offline resilience
+      }
+    },
+    [applyServerWallet, syncWalletFromServer]
+  );
 
   const activeRealtimeRoomId =
     activeTarget === 'h1'
@@ -626,6 +694,12 @@ export default function App() {
 
     handleSendMessage(newMsg);
     setRoyaltyPoints((prev) => prev + 25);
+    void syncWalletTransaction({
+      type: 'add_royalty',
+      points: 25,
+      source: 'Live Speech Translation',
+      gateway: 'Oneworld Royalty'
+    });
 
     const targetLangs: LanguageCode[] = (
       ['am', 'en', 'om', 'ti', 'ar', 'fr', 'es', 'zh', 'de'] as LanguageCode[]
@@ -651,7 +725,7 @@ export default function App() {
         );
       }
     })();
-  }, [handleSendMessage, handleTranslationComplete, realtime.seatNumber]);
+  }, [handleSendMessage, handleTranslationComplete, realtime.seatNumber, syncWalletTransaction]);
 
   // Global Mic Speech Capture across ALL 16 Houses (Server Gemini VAD WAV + Web Speech API)
   useEffect(() => {
@@ -751,7 +825,15 @@ export default function App() {
     const builderCut = Math.round(gift.priceETB * 0.10);
     setBuilderReserveETB((prev) => prev + builderCut);
     realtime.sendGiftRealtime(gift, recipient.id);
-    recordAuditTransaction(`Virtual Gift -> ${recipient.name}`, gift.priceETB, 'Oneworld Gifts');
+    void syncWalletTransaction(
+      {
+        type: 'gift',
+        amount: gift.priceETB,
+        source: `Virtual Gift -> ${recipient.name}`,
+        gateway: 'Oneworld Gifts'
+      },
+      (err) => showToast(err)
+    );
     showToast(`${gift.icon} ${gift.nameAm} -> ${recipient.name} (${t.announcements.giftSent})`);
     safeConfetti({ particleCount: 50, spread: 60, origin: { y: 0.6 } });
   };
@@ -773,7 +855,12 @@ export default function App() {
     setBalanceETB((prev) => prev + amount);
     const devCut = Math.round(amount * 0.10);
     setBuilderReserveETB((prev) => prev + devCut);
-    recordAuditTransaction(`Deposit via ${bankName}`, amount, bankName);
+    void syncWalletTransaction({
+      type: 'deposit',
+      amount,
+      source: `Deposit via ${bankName}`,
+      gateway: bankName
+    });
     showToast(`የ${amount.toLocaleString()} ብር ገቢ በ${bankName} ተፈፅሟል!`);
   };
 
@@ -785,7 +872,15 @@ export default function App() {
     setBalanceETB((prev) => prev - amount);
     const devCut = Math.round(amount * 0.10);
     setBuilderReserveETB((prev) => prev + devCut);
-    recordAuditTransaction(`Withdraw to ${bankName}`, amount, bankName);
+    void syncWalletTransaction(
+      {
+        type: 'withdraw',
+        amount,
+        source: `Withdraw to ${bankName}`,
+        gateway: bankName
+      },
+      (err) => showToast(err)
+    );
     showToast(`የ${amount.toLocaleString()} ብር ወጪ ወደ ${bankName} ተላልፏል!`);
     return true;
   };
@@ -798,7 +893,15 @@ export default function App() {
     setBalanceETB((prev) => prev - amount);
     const devCut = Math.round(amount * 0.10);
     setBuilderReserveETB((prev) => prev + devCut);
-    recordAuditTransaction(reason, amount, 'Oneworld Wallet');
+    void syncWalletTransaction(
+      {
+        type: 'deduct',
+        amount,
+        source: reason,
+        gateway: 'Oneworld Wallet'
+      },
+      (err) => showToast(err)
+    );
     showToast(`${amount.toLocaleString()} ብር ተከፍሏል (${reason})`);
     return true;
   };
@@ -808,6 +911,7 @@ export default function App() {
     const updated = { ...profile, isGuest: false };
     setCurrentUser(updated);
     savePersistentAuth(updated, sessionToken);
+    void syncWalletFromServer(sessionToken);
     showToast(
       wasEditing
         ? `✅ ፕሮፋይልዎ (${profile.fullName}) በተሳካ ሁኔታ ተስተካክሏል!`
@@ -819,6 +923,10 @@ export default function App() {
     clearPersistentAuth();
     setCurrentUser(null);
     setHouseMemberships({});
+    setBalanceETB(0);
+    setBalanceUSD(0);
+    setRoyaltyPoints(0);
+    setBuilderReserveETB(0);
     setIsAuthOpen(true);
     showToast('ከመለያዎ በተሳካ ሁኔታ ወጥተዋል (Logged Out)። በድጋሚ ለመግባት ፓስዋርድዎን ያስገቡ።');
   };
@@ -828,6 +936,12 @@ export default function App() {
     const devCut = Math.round(amount * 0.10);      // 10% to builder ዘበነ አስፍዬ
     setBalanceETB((prev) => prev + memberShare);
     setBuilderReserveETB((prev) => prev + devCut);
+    void syncWalletTransaction({
+      type: 'credit_split',
+      amount,
+      source: reason,
+      gateway: 'Oneworld Ledger'
+    });
     showToast(`+${memberShare.toLocaleString()} ብር ገቢ ተደርጓል (የ80% አባል ድርሻ - ${reason})`);
   };
 
@@ -837,6 +951,12 @@ export default function App() {
     setBalanceETB((prev) => prev + bonusETB);
     const devCut = Math.round(bonusETB * 0.10); // 10% to builder ዘበነ አስፍዬ
     setBuilderReserveETB((prev) => prev + devCut);
+    void syncWalletTransaction({
+      type: 'add_royalty',
+      points,
+      source: reason,
+      gateway: 'Oneworld Royalty'
+    });
     showToast(`+${points} የእንቅስቃሴ ነጥብና +${bonusETB} ብር ሮያሊቲ አግኝተዋል! (${reason})`);
   };
 
@@ -844,12 +964,30 @@ export default function App() {
     if (royaltyPoints < points) return;
     setRoyaltyPoints((prev) => prev - points);
     setBalanceETB((prev) => prev + points);
+    void syncWalletTransaction(
+      {
+        type: 'convert_royalties',
+        points,
+        source: 'Royalty Conversion',
+        gateway: 'Oneworld Royalty'
+      },
+      (err) => showToast(err)
+    );
     showToast(`${points} የሮያሊቲ ነጥብ ወደ ${points} ብር ተቀይሯል!`);
     safeConfetti({ particleCount: 40, spread: 50, origin: { y: 0.6 } });
   };
 
-  const handleDisburseToCBE = (amount: number) => {
+  const handleDisburseToCBE = (amount: number, vaultToken?: string) => {
     setBuilderReserveETB(0);
+    if (vaultToken) {
+      fetch(getApiUrl('/api/wallet/disburse'), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${vaultToken}`
+        }
+      }).catch(() => {});
+    }
     showToast(`የ${amount.toLocaleString()} ብር ክፍያ ወደ CBE አካውንት ${ENV_CONFIG.CBE_ACCOUNT_NUMBER} (${ENV_CONFIG.FOUNDER_NAME_AM}) ተላልፏል!`);
   };
 

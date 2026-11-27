@@ -17,6 +17,7 @@ import {
   Save
 } from 'lucide-react';
 import { getApiUrl } from '../config/env';
+import { getStoredSessionToken } from '../services/authStorage';
 
 export interface UserProfile {
   phoneNumber: string; // Phone Number Only
@@ -187,10 +188,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       };
 
       try {
+        const token = getStoredSessionToken();
+        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+        if (token) headers.Authorization = `Bearer ${token}`;
         const res = await fetch(getApiUrl('/api/auth/profile'), {
           method: 'PUT',
           credentials: 'include',
-          headers: { 'Content-Type': 'application/json' },
+          headers,
           body: JSON.stringify({
             currentPhoneNumber: currentUser.phoneNumber,
             idNumber: currentUser.idNumber,

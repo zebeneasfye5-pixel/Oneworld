@@ -195,6 +195,14 @@ export async function restorePersistentAuthAsync(): Promise<UserProfile | null> 
   return null;
 }
 
+export function getStoredSessionToken(): string | null {
+  try {
+    return localStorage.getItem(SESSION_TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Only invoked when the user explicitly clicks Log Out.
  */
@@ -207,6 +215,10 @@ export function clearPersistentAuth(): void {
     localStorage.removeItem(SESSION_TOKEN_KEY);
     localStorage.removeItem('oneworld_house_memberships');
     localStorage.removeItem('oneworld_user_seat');
+    localStorage.removeItem('oneworld_balance_etb');
+    localStorage.removeItem('oneworld_balance_usd');
+    localStorage.removeItem('oneworld_royalty_points');
+    localStorage.removeItem('oneworld_builder_reserve');
     document.cookie = 'ow_auth_uid=; Path=/; Max-Age=0; SameSite=Lax';
   } catch {}
 

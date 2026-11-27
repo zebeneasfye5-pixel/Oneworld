@@ -2,41 +2,9 @@
   "users": {},
   "sessions": {},
   "houseMemberships": {},
-  "messagesByRoom": {
-    "verify-translate-room": [
-      {
-        "id": "test-msg-am-1",
-        "senderId": "same-user-account",
-        "senderPeerId": "u1__p1",
-        "speakerName": "SpeakerAM",
-        "speakerAvatar": "",
-        "sourceLang": "am",
-        "originalText": "እንኳን ደህና መጡ ወደ ዓለም አንድ",
-        "translations": {
-          "am": "እንኳን ደህና መጡ ወደ ዓለም አንድ",
-          "en": "Welcome to World One"
-        },
-        "timestamp": "12:15",
-        "seatNumber": 1
-      }
-    ],
-    "verify-final-room": [
-      {
-        "id": "live-verify-2",
-        "senderId": "same_acc",
-        "senderPeerId": "same_acc__phone1",
-        "speakerName": "PhoneA",
-        "speakerAvatar": "",
-        "sourceLang": "am",
-        "originalText": "ዛሬ ስለ ሰላምና አንድነት እንወያያለን።",
-        "translations": {
-          "am": "ዛሬ ስለ ሰላምና አንድነት እንወያያለን።"
-        },
-        "timestamp": "12:16",
-        "seatNumber": 1
-      }
-    ]
-  },
+  "messagesByRoom": {},
   "customRooms": [],
-  "auditTransactions": []
+  "auditTransactions": [],
+  "builderReserveETB": 0,
+  "pendingPaymentRefs": {}
 }

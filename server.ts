@@ -9,12 +9,15 @@ import fs from 'fs';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, Type, ThinkingLevel } from '@google/genai';
 import { AccessToken } from 'livekit-server-sdk';
+import { Pool } from 'pg';
+import rateLimit from 'express-rate-limit';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
 const app = express();
+app.set('trust proxy', 1);
 const server = http.createServer(app);
 
 // Server-side Gemini AI Client (never exposed to browser)
@@ -35,7 +38,16 @@ const MAX_TRANSLATION_CACHE = 5000;
 const ttsCache = new Map<string, string>();
 const MAX_TTS_CACHE = 400;
 
-app.use(express.json({ limit: '5mb' }));
+app.use(
+  express.json({
+    limit: '5mb',
+    verify: (req: any, _res, buf) => {
+      if (req.originalUrl && String(req.originalUrl).startsWith('/api/payments/chapa/webhook')) {
+        req.rawBody = buf;
+      }
+    }
+  })
+);
 
 // Lightweight Gzip compression for weak networks & mobile WebViews
 app.use((req: Request, res: Response, next: NextFunction) => {
@@ -82,10 +94,52 @@ app.use((req: Request, res: Response, next: NextFunction) => {
   next();
 });
 
+// Rate Limiting for Auth, Payments, Wallet, and AI endpoints
+const authLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 60,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many authentication requests. Please try again later.' }
+});
+
+const paymentsLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 60,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many payment requests. Please wait a moment and try again.' }
+});
+
+const aiLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'AI rate limit reached. Please slow down.' }
+});
+
+app.use('/api/auth', authLimiter);
+app.use('/api/payments', paymentsLimiter);
+app.use('/api/wallet', paymentsLimiter);
+app.use('/api/ai', aiLimiter);
+
 // ---------------------------------------------------------------------------
-// Persistent Disk Store (Backed by JSON file for single-node persistence;
-// swap seamlessly for PostgreSQL/Redis in clustered multi-node deployments)
+// PostgreSQL Persistence (Primary when DATABASE_URL is set) with JSON Fallback
 // ---------------------------------------------------------------------------
+const rawDatabaseUrl = (process.env.DATABASE_URL || '').trim();
+let dbPool: Pool | null =
+  rawDatabaseUrl && !rawDatabaseUrl.includes('MY_')
+    ? new Pool({
+        connectionString: rawDatabaseUrl,
+        ssl: { rejectUnauthorized: false },
+        max: 15,
+        idleTimeoutMillis: 30000,
+        connectionTimeoutMillis: 8000
+      })
+    : null;
+let dbReady = false;
+
 const DATA_DIR = path.resolve(__dirname, 'data');
 const STORE_PATH = path.resolve(DATA_DIR, 'store.json');
 
@@ -106,6 +160,9 @@ interface StoredUser {
     verifiedAt: string;
     isGuest?: boolean;
   };
+  balanceETB?: number;
+  balanceUSD?: number;
+  royaltyPoints?: number;
   createdAt: string;
 }
 
@@ -135,6 +192,8 @@ interface PersistentStore {
   messagesByRoom: Record<string, any[]>;
   customRooms: any[];
   auditTransactions: StoredAuditTx[];
+  builderReserveETB: number;
+  pendingPaymentRefs: Record<string, string>;
 }
 
 function loadStore(): PersistentStore {
@@ -144,7 +203,9 @@ function loadStore(): PersistentStore {
     houseMemberships: {},
     messagesByRoom: {},
     customRooms: [],
-    auditTransactions: []
+    auditTransactions: [],
+    builderReserveETB: 0,
+    pendingPaymentRefs: {}
   };
   try {
     if (!fs.existsSync(DATA_DIR)) {
@@ -159,7 +220,9 @@ function loadStore(): PersistentStore {
         houseMemberships: parsed.houseMemberships || {},
         messagesByRoom: parsed.messagesByRoom || {},
         customRooms: Array.isArray(parsed.customRooms) ? parsed.customRooms : [],
-        auditTransactions: Array.isArray(parsed.auditTransactions) ? parsed.auditTransactions : []
+        auditTransactions: Array.isArray(parsed.auditTransactions) ? parsed.auditTransactions : [],
+        builderReserveETB: Number(parsed.builderReserveETB) || 0,
+        pendingPaymentRefs: parsed.pendingPaymentRefs || {}
       };
     }
   } catch (err) {
@@ -172,6 +235,7 @@ const store: PersistentStore = loadStore();
 let persistTimer: NodeJS.Timeout | null = null;
 
 function schedulePersist() {
+  if (dbReady && dbPool) return;
   if (persistTimer) return;
   persistTimer = setTimeout(() => {
     persistTimer = null;
@@ -184,6 +248,770 @@ function schedulePersist() {
       console.warn('[Store Save Notice]', err);
     }
   }, 400);
+}
+
+async function initDatabase(): Promise<void> {
+  if (!dbPool) {
+    console.log('[Storage] DATABASE_URL not set; using local JSON file store fallback.');
+    return;
+  }
+  try {
+    await dbPool.query(`
+      CREATE TABLE IF NOT EXISTS users (
+        phone_number TEXT PRIMARY KEY,
+        password_salt TEXT NOT NULL,
+        password_hash TEXT NOT NULL,
+        profile_json JSONB NOT NULL,
+        balance_etb DOUBLE PRECISION NOT NULL DEFAULT 0,
+        balance_usd DOUBLE PRECISION NOT NULL DEFAULT 0,
+        royalty_points INTEGER NOT NULL DEFAULT 0,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+    `);
+    await dbPool.query(`
+      CREATE TABLE IF NOT EXISTS sessions (
+        token TEXT PRIMARY KEY,
+        user_key TEXT NOT NULL,
+        profile_json JSONB NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+    `);
+    await dbPool.query(`
+      CREATE TABLE IF NOT EXISTS house_memberships (
+        house_id TEXT NOT NULL,
+        member_id TEXT NOT NULL,
+        record_json JSONB NOT NULL,
+        PRIMARY KEY (house_id, member_id)
+      );
+    `);
+    await dbPool.query(`
+      CREATE TABLE IF NOT EXISTS room_messages (
+        id TEXT PRIMARY KEY,
+        room_id TEXT NOT NULL,
+        message_json JSONB NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+    `);
+    await dbPool.query(`
+      CREATE INDEX IF NOT EXISTS idx_room_messages_room_created
+      ON room_messages (room_id, created_at DESC);
+    `);
+    await dbPool.query(`
+      CREATE TABLE IF NOT EXISTS custom_rooms (
+        id TEXT PRIMARY KEY,
+        room_json JSONB NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+    `);
+    await dbPool.query(`
+      CREATE TABLE IF NOT EXISTS audit_transactions (
+        id TEXT PRIMARY KEY,
+        timestamp TEXT NOT NULL,
+        source TEXT NOT NULL,
+        gateway TEXT NOT NULL,
+        gross_etb DOUBLE PRECISION NOT NULL,
+        member_share_etb DOUBLE PRECISION NOT NULL,
+        bank_reserve_etb DOUBLE PRECISION NOT NULL,
+        developer_share_etb DOUBLE PRECISION NOT NULL,
+        status TEXT NOT NULL
+      );
+    `);
+    await dbPool.query(`
+      CREATE TABLE IF NOT EXISTS platform_treasury (
+        id TEXT PRIMARY KEY,
+        builder_reserve_etb DOUBLE PRECISION NOT NULL DEFAULT 0,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+    `);
+    await dbPool.query(`
+      INSERT INTO platform_treasury (id, builder_reserve_etb)
+      VALUES ('sovereign', 0)
+      ON CONFLICT (id) DO NOTHING;
+    `);
+    dbReady = true;
+    console.log('[PostgreSQL] Connected with SSL and ensured all application tables exist.');
+  } catch (err: any) {
+    console.error('[PostgreSQL Init Error] Falling back to JSON store:', err?.message || err);
+    dbReady = false;
+    dbPool = null;
+  }
+}
+
+interface WalletState {
+  balanceETB: number;
+  balanceUSD: number;
+  royaltyPoints: number;
+  builderReserveETB: number;
+}
+
+async function repoGetUser(accountKey: string, rawLowerKey?: string): Promise<{ key: string; user: StoredUser } | null> {
+  if (dbReady && dbPool) {
+    const res = await dbPool.query(
+      `SELECT phone_number, password_salt, password_hash, profile_json, balance_etb, balance_usd, royalty_points, created_at
+       FROM users
+       WHERE phone_number = $1 OR ($2::text IS NOT NULL AND phone_number = $2)
+       LIMIT 1`,
+      [accountKey, rawLowerKey || null]
+    );
+    if (res.rows.length === 0) return null;
+    const row = res.rows[0];
+    return {
+      key: row.phone_number,
+      user: {
+        phoneNumber: row.profile_json?.phoneNumber || row.phone_number,
+        passwordSalt: row.password_salt,
+        passwordHash: row.password_hash,
+        profile: row.profile_json,
+        balanceETB: Number(row.balance_etb) || 0,
+        balanceUSD: Number(row.balance_usd) || 0,
+        royaltyPoints: Number(row.royalty_points) || 0,
+        createdAt: row.created_at instanceof Date ? row.created_at.toISOString() : String(row.created_at)
+      }
+    };
+  }
+  const direct = store.users[accountKey] || (rawLowerKey ? store.users[rawLowerKey] : undefined);
+  if (!direct) return null;
+  const resolvedKey = store.users[accountKey] ? accountKey : (rawLowerKey as string);
+  return { key: resolvedKey, user: direct };
+}
+
+async function repoFindUserByIdNumber(idNumber: string): Promise<{ key: string; user: StoredUser } | null> {
+  if (dbReady && dbPool) {
+    const res = await dbPool.query(
+      `SELECT phone_number, password_salt, password_hash, profile_json, balance_etb, balance_usd, royalty_points, created_at
+       FROM users
+       WHERE profile_json->>'idNumber' = $1
+       LIMIT 1`,
+      [idNumber]
+    );
+    if (res.rows.length === 0) return null;
+    const row = res.rows[0];
+    return {
+      key: row.phone_number,
+      user: {
+        phoneNumber: row.profile_json?.phoneNumber || row.phone_number,
+        passwordSalt: row.password_salt,
+        passwordHash: row.password_hash,
+        profile: row.profile_json,
+        balanceETB: Number(row.balance_etb) || 0,
+        balanceUSD: Number(row.balance_usd) || 0,
+        royaltyPoints: Number(row.royalty_points) || 0,
+        createdAt: row.created_at instanceof Date ? row.created_at.toISOString() : String(row.created_at)
+      }
+    };
+  }
+  for (const [k, u] of Object.entries(store.users)) {
+    if (u?.profile?.idNumber === idNumber) {
+      return { key: k, user: u };
+    }
+  }
+  return null;
+}
+
+async function repoCreateUser(accountKey: string, user: StoredUser): Promise<void> {
+  if (dbReady && dbPool) {
+    await dbPool.query(
+      `INSERT INTO users (phone_number, password_salt, password_hash, profile_json, balance_etb, balance_usd, royalty_points, created_at)
+       VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8)
+       ON CONFLICT (phone_number) DO UPDATE SET
+         password_salt = EXCLUDED.password_salt,
+         password_hash = EXCLUDED.password_hash,
+         profile_json = EXCLUDED.profile_json`,
+      [
+        accountKey,
+        user.passwordSalt,
+        user.passwordHash,
+        JSON.stringify(user.profile),
+        Number(user.balanceETB) || 0,
+        Number(user.balanceUSD) || 0,
+        Math.round(Number(user.royaltyPoints) || 0),
+        user.createdAt
+      ]
+    );
+    return;
+  }
+  store.users[accountKey] = {
+    ...user,
+    balanceETB: Number(user.balanceETB) || 0,
+    balanceUSD: Number(user.balanceUSD) || 0,
+    royaltyPoints: Math.round(Number(user.royaltyPoints) || 0)
+  };
+  schedulePersist();
+}
+
+async function repoUpdateUserProfile(oldKey: string | null, newKey: string, updated: StoredUser): Promise<void> {
+  if (dbReady && dbPool) {
+    const client = await dbPool.connect();
+    try {
+      await client.query('BEGIN');
+      let balanceETB = Number(updated.balanceETB) || 0;
+      let balanceUSD = Number(updated.balanceUSD) || 0;
+      let royaltyPoints = Math.round(Number(updated.royaltyPoints) || 0);
+      if (oldKey && oldKey !== newKey) {
+        const prevRes = await client.query(
+          `SELECT balance_etb, balance_usd, royalty_points FROM users WHERE phone_number = $1 FOR UPDATE`,
+          [oldKey]
+        );
+        if (prevRes.rows.length > 0) {
+          balanceETB = Number(prevRes.rows[0].balance_etb) || 0;
+          balanceUSD = Number(prevRes.rows[0].balance_usd) || 0;
+          royaltyPoints = Number(prevRes.rows[0].royalty_points) || 0;
+        }
+        await client.query(`DELETE FROM users WHERE phone_number = $1`, [oldKey]);
+        await client.query(
+          `UPDATE sessions SET user_key = $1, profile_json = $2::jsonb WHERE user_key = $3`,
+          [newKey, JSON.stringify(updated.profile), oldKey]
+        );
+      }
+      await client.query(
+        `INSERT INTO users (phone_number, password_salt, password_hash, profile_json, balance_etb, balance_usd, royalty_points, created_at)
+         VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8)
+         ON CONFLICT (phone_number) DO UPDATE SET
+           password_salt = EXCLUDED.password_salt,
+           password_hash = EXCLUDED.password_hash,
+           profile_json = EXCLUDED.profile_json`,
+        [
+          newKey,
+          updated.passwordSalt,
+          updated.passwordHash,
+          JSON.stringify(updated.profile),
+          balanceETB,
+          balanceUSD,
+          royaltyPoints,
+          updated.createdAt
+        ]
+      );
+      await client.query('COMMIT');
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw err;
+    } finally {
+      client.release();
+    }
+    return;
+  }
+
+  let balanceETB = Number(updated.balanceETB) || 0;
+  let balanceUSD = Number(updated.balanceUSD) || 0;
+  let royaltyPoints = Math.round(Number(updated.royaltyPoints) || 0);
+  if (oldKey && store.users[oldKey]) {
+    balanceETB = Number(store.users[oldKey].balanceETB) || balanceETB;
+    balanceUSD = Number(store.users[oldKey].balanceUSD) || balanceUSD;
+    royaltyPoints = Number(store.users[oldKey].royaltyPoints) || royaltyPoints;
+    if (oldKey !== newKey) {
+      delete store.users[oldKey];
+      for (const s of Object.values(store.sessions)) {
+        if (s.userKey === oldKey) {
+          s.userKey = newKey;
+          s.profile = updated.profile;
+        }
+      }
+    }
+  }
+  store.users[newKey] = {
+    ...updated,
+    balanceETB,
+    balanceUSD,
+    royaltyPoints
+  };
+  schedulePersist();
+}
+
+async function repoCountUsers(): Promise<number> {
+  if (dbReady && dbPool) {
+    const res = await dbPool.query(`SELECT COUNT(*)::int AS cnt FROM users`);
+    return Number(res.rows[0]?.cnt) || 0;
+  }
+  return Object.keys(store.users).length;
+}
+
+async function repoGetSession(token: string): Promise<{ token: string; userKey: string; profile: StoredUser['profile'] } | null> {
+  if (dbReady && dbPool) {
+    const res = await dbPool.query(
+      `SELECT s.token, s.user_key, s.profile_json, u.profile_json AS latest_profile
+       FROM sessions s
+       LEFT JOIN users u ON u.phone_number = s.user_key
+       WHERE s.token = $1
+       LIMIT 1`,
+      [token]
+    );
+    if (res.rows.length === 0) return null;
+    const row = res.rows[0];
+    return {
+      token: row.token,
+      userKey: row.user_key,
+      profile: row.latest_profile || row.profile_json
+    };
+  }
+  const sess = store.sessions[token];
+  if (!sess) return null;
+  const latestUser = store.users[sess.userKey]?.profile || sess.profile;
+  return { token: sess.token, userKey: sess.userKey, profile: latestUser };
+}
+
+async function repoDeleteSession(token: string): Promise<void> {
+  if (dbReady && dbPool) {
+    await dbPool.query(`DELETE FROM sessions WHERE token = $1`, [token]);
+    return;
+  }
+  if (store.sessions[token]) {
+    delete store.sessions[token];
+    schedulePersist();
+  }
+}
+
+async function repoGetRooms(): Promise<any[]> {
+  if (dbReady && dbPool) {
+    const res = await dbPool.query(`SELECT room_json FROM custom_rooms ORDER BY created_at DESC LIMIT 100`);
+    return res.rows.map((r) => r.room_json);
+  }
+  return store.customRooms;
+}
+
+async function repoUpsertRoom(room: any): Promise<void> {
+  if (dbReady && dbPool) {
+    await dbPool.query(
+      `INSERT INTO custom_rooms (id, room_json) VALUES ($1, $2::jsonb)
+       ON CONFLICT (id) DO UPDATE SET room_json = EXCLUDED.room_json`,
+      [String(room.id), JSON.stringify(room)]
+    );
+    return;
+  }
+  store.customRooms = [room, ...store.customRooms.filter((r) => r.id !== room.id)];
+  schedulePersist();
+}
+
+async function repoGetRoomMessages(roomId: string, limit = 100): Promise<any[]> {
+  if (dbReady && dbPool) {
+    const res = await dbPool.query(
+      `SELECT message_json FROM (
+         SELECT message_json, created_at FROM room_messages WHERE room_id = $1 ORDER BY created_at DESC LIMIT $2
+       ) sub ORDER BY created_at ASC`,
+      [roomId, limit]
+    );
+    return res.rows.map((r) => r.message_json);
+  }
+  return (store.messagesByRoom[roomId] || []).slice(-limit);
+}
+
+async function repoSaveRoomMessage(roomId: string, message: any): Promise<void> {
+  if (!store.messagesByRoom[roomId]) {
+    store.messagesByRoom[roomId] = [];
+  }
+  if (!store.messagesByRoom[roomId].some((m) => m.id === message.id)) {
+    store.messagesByRoom[roomId].push(message);
+    if (store.messagesByRoom[roomId].length > 200) {
+      store.messagesByRoom[roomId] = store.messagesByRoom[roomId].slice(-200);
+    }
+  }
+  if (dbReady && dbPool) {
+    await dbPool.query(
+      `INSERT INTO room_messages (id, room_id, message_json) VALUES ($1, $2, $3::jsonb)
+       ON CONFLICT (id) DO NOTHING`,
+      [String(message.id), roomId, JSON.stringify(message)]
+    );
+    return;
+  }
+  schedulePersist();
+}
+
+async function repoUpdateMessageTranslations(roomId: string, messageId: string, translations: Record<string, string>): Promise<void> {
+  const list = store.messagesByRoom[roomId];
+  if (list) {
+    const target = list.find((m) => m.id === messageId);
+    if (target) {
+      target.translations = { ...(target.translations || {}), ...translations };
+    }
+  }
+  if (dbReady && dbPool) {
+    await dbPool.query(
+      `UPDATE room_messages
+       SET message_json = jsonb_set(message_json, '{translations}', COALESCE(message_json->'translations', '{}'::jsonb) || $1::jsonb, true)
+       WHERE id = $2 AND room_id = $3`,
+      [JSON.stringify(translations), messageId, roomId]
+    );
+    return;
+  }
+  schedulePersist();
+}
+
+async function repoGetHouseMembers(houseId: string): Promise<any[]> {
+  if (dbReady && dbPool) {
+    const res = await dbPool.query(`SELECT record_json FROM house_memberships WHERE house_id = $1`, [houseId]);
+    return res.rows.map((r) => r.record_json);
+  }
+  return Object.values(store.houseMemberships[houseId] || {});
+}
+
+async function repoUpsertHouseMember(houseId: string, memberId: string, record: any): Promise<void> {
+  if (dbReady && dbPool) {
+    await dbPool.query(
+      `INSERT INTO house_memberships (house_id, member_id, record_json)
+       VALUES ($1, $2, $3::jsonb)
+       ON CONFLICT (house_id, member_id) DO UPDATE SET record_json = EXCLUDED.record_json`,
+      [houseId, memberId, JSON.stringify(record)]
+    );
+    return;
+  }
+  if (!store.houseMemberships[houseId]) store.houseMemberships[houseId] = {};
+  store.houseMemberships[houseId][memberId] = record;
+  schedulePersist();
+}
+
+async function repoGetAuditTransactions(limit = 100): Promise<StoredAuditTx[]> {
+  if (dbReady && dbPool) {
+    const res = await dbPool.query(
+      `SELECT id, timestamp, source, gateway,
+              gross_etb AS "grossETB",
+              member_share_etb AS "memberShareETB",
+              bank_reserve_etb AS "bankReserveETB",
+              developer_share_etb AS "developerShareETB",
+              status
+       FROM audit_transactions
+       ORDER BY timestamp DESC
+       LIMIT $1`,
+      [limit]
+    );
+    return res.rows as StoredAuditTx[];
+  }
+  return store.auditTransactions.slice(0, limit);
+}
+
+async function repoInsertAuditTransaction(tx: StoredAuditTx): Promise<boolean> {
+  if (dbReady && dbPool) {
+    const res = await dbPool.query(
+      `INSERT INTO audit_transactions (id, timestamp, source, gateway, gross_etb, member_share_etb, bank_reserve_etb, developer_share_etb, status)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+       ON CONFLICT (id) DO NOTHING
+       RETURNING id`,
+      [
+        tx.id,
+        tx.timestamp,
+        tx.source,
+        tx.gateway,
+        tx.grossETB,
+        tx.memberShareETB,
+        tx.bankReserveETB,
+        tx.developerShareETB,
+        tx.status
+      ]
+    );
+    return res.rows.length > 0;
+  }
+  if (store.auditTransactions.some((existing) => existing.id === tx.id)) {
+    return false;
+  }
+  store.auditTransactions = [tx, ...store.auditTransactions].slice(0, 200);
+  schedulePersist();
+  return true;
+}
+
+async function repoGetWallet(userKey: string): Promise<WalletState> {
+  if (dbReady && dbPool) {
+    const [uRes, tRes] = await Promise.all([
+      dbPool.query(`SELECT balance_etb, balance_usd, royalty_points FROM users WHERE phone_number = $1 LIMIT 1`, [userKey]),
+      dbPool.query(`SELECT builder_reserve_etb FROM platform_treasury WHERE id = 'sovereign' LIMIT 1`)
+    ]);
+    const uRow = uRes.rows[0] || {};
+    const tRow = tRes.rows[0] || {};
+    return {
+      balanceETB: Number(uRow.balance_etb) || 0,
+      balanceUSD: Number(uRow.balance_usd) || 0,
+      royaltyPoints: Number(uRow.royalty_points) || 0,
+      builderReserveETB: Number(tRow.builder_reserve_etb) || 0
+    };
+  }
+  const u = store.users[userKey];
+  return {
+    balanceETB: Number(u?.balanceETB) || 0,
+    balanceUSD: Number(u?.balanceUSD) || 0,
+    royaltyPoints: Number(u?.royaltyPoints) || 0,
+    builderReserveETB: Number(store.builderReserveETB) || 0
+  };
+}
+
+type WalletTxType =
+  | 'deposit'
+  | 'withdraw'
+  | 'deduct'
+  | 'gift'
+  | 'credit_split'
+  | 'add_royalty'
+  | 'convert_royalties';
+
+async function repoApplyWalletTransaction(params: {
+  userKey: string;
+  type: WalletTxType;
+  amount: number;
+  points?: number;
+  source: string;
+  gateway: string;
+  txId?: string;
+}): Promise<{ ok: true; wallet: WalletState; transaction?: StoredAuditTx } | { ok: false; status: number; error: string }> {
+  const { userKey, type, source, gateway } = params;
+  const gross = Math.round(Number(params.amount) || 0);
+  const pts = Math.round(Number(params.points) || 0);
+  const txId = params.txId || `TX-${Date.now().toString().slice(-6)}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+  const timestamp = new Date().toISOString().replace('T', ' ').slice(0, 19);
+
+  if (dbReady && dbPool) {
+    const client = await dbPool.connect();
+    try {
+      await client.query('BEGIN');
+      const uRes = await client.query(
+        `SELECT balance_etb, balance_usd, royalty_points FROM users WHERE phone_number = $1 FOR UPDATE`,
+        [userKey]
+      );
+      if (uRes.rows.length === 0) {
+        await client.query('ROLLBACK');
+        return { ok: false, status: 404, error: 'Account not found.' };
+      }
+
+      if (params.txId) {
+        const dupRes = await client.query(`SELECT id FROM audit_transactions WHERE id = $1 LIMIT 1`, [params.txId]);
+        if (dupRes.rows.length > 0) {
+          await client.query('ROLLBACK');
+          const currentWallet = await repoGetWallet(userKey);
+          return { ok: true, wallet: currentWallet };
+        }
+      }
+
+      let balanceETB = Number(uRes.rows[0].balance_etb) || 0;
+      const balanceUSD = Number(uRes.rows[0].balance_usd) || 0;
+      let royaltyPoints = Number(uRes.rows[0].royalty_points) || 0;
+      let auditGross = gross;
+      let memberShareETB = Math.round(gross * 0.80);
+      let bankReserveETB = Math.round(gross * 0.10);
+      let developerShareETB = Math.round(gross * 0.10);
+      let createAudit = true;
+
+      switch (type) {
+        case 'deposit': {
+          if (gross <= 0) {
+            await client.query('ROLLBACK');
+            return { ok: false, status: 400, error: 'Deposit amount must be positive.' };
+          }
+          balanceETB += gross;
+          break;
+        }
+        case 'withdraw':
+        case 'deduct':
+        case 'gift': {
+          if (gross <= 0) {
+            await client.query('ROLLBACK');
+            return { ok: false, status: 400, error: 'Amount must be positive.' };
+          }
+          if (balanceETB < gross) {
+            await client.query('ROLLBACK');
+            return { ok: false, status: 409, error: 'በቂ ሂሳብ የለዎትም (Insufficient balance).' };
+          }
+          balanceETB -= gross;
+          break;
+        }
+        case 'credit_split': {
+          if (gross <= 0) {
+            await client.query('ROLLBACK');
+            return { ok: false, status: 400, error: 'Credit amount must be positive.' };
+          }
+          balanceETB += memberShareETB;
+          break;
+        }
+        case 'add_royalty': {
+          if (pts <= 0 || pts > 10000) {
+            await client.query('ROLLBACK');
+            return { ok: false, status: 400, error: 'Invalid royalty points amount.' };
+          }
+          const bonusETB = Math.round(pts * 0.80);
+          royaltyPoints += pts;
+          balanceETB += bonusETB;
+          auditGross = pts;
+          memberShareETB = bonusETB;
+          bankReserveETB = Math.round(pts * 0.10);
+          developerShareETB = Math.round(bonusETB * 0.10);
+          createAudit = bonusETB > 0;
+          break;
+        }
+        case 'convert_royalties': {
+          if (pts <= 0) {
+            await client.query('ROLLBACK');
+            return { ok: false, status: 400, error: 'Points must be positive.' };
+          }
+          if (royaltyPoints < pts) {
+            await client.query('ROLLBACK');
+            return { ok: false, status: 409, error: 'በቂ የሮያሊቲ ነጥብ የለዎትም።' };
+          }
+          royaltyPoints -= pts;
+          balanceETB += pts;
+          auditGross = pts;
+          memberShareETB = pts;
+          bankReserveETB = 0;
+          developerShareETB = 0;
+          createAudit = false;
+          break;
+        }
+        default: {
+          await client.query('ROLLBACK');
+          return { ok: false, status: 400, error: 'Unsupported transaction type.' };
+        }
+      }
+
+      await client.query(
+        `UPDATE users SET balance_etb = $1, balance_usd = $2, royalty_points = $3 WHERE phone_number = $4`,
+        [balanceETB, balanceUSD, royaltyPoints, userKey]
+      );
+
+      let builderReserveETB = 0;
+      if (developerShareETB > 0) {
+        const tUp = await client.query(
+          `INSERT INTO platform_treasury (id, builder_reserve_etb, updated_at)
+           VALUES ('sovereign', $1, NOW())
+           ON CONFLICT (id) DO UPDATE SET
+             builder_reserve_etb = platform_treasury.builder_reserve_etb + EXCLUDED.builder_reserve_etb,
+             updated_at = NOW()
+           RETURNING builder_reserve_etb`,
+          [developerShareETB]
+        );
+        builderReserveETB = Number(tUp.rows[0]?.builder_reserve_etb) || 0;
+      } else {
+        const tSel = await client.query(`SELECT builder_reserve_etb FROM platform_treasury WHERE id = 'sovereign' LIMIT 1`);
+        builderReserveETB = Number(tSel.rows[0]?.builder_reserve_etb) || 0;
+      }
+
+      let transaction: StoredAuditTx | undefined;
+      if (createAudit && auditGross > 0) {
+        transaction = {
+          id: txId,
+          timestamp,
+          source: String(source || type),
+          gateway: String(gateway || 'Oneworld Wallet'),
+          grossETB: auditGross,
+          memberShareETB,
+          bankReserveETB,
+          developerShareETB,
+          status: 'SETTLED'
+        };
+        await client.query(
+          `INSERT INTO audit_transactions (id, timestamp, source, gateway, gross_etb, member_share_etb, bank_reserve_etb, developer_share_etb, status)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+          [
+            transaction.id,
+            transaction.timestamp,
+            transaction.source,
+            transaction.gateway,
+            transaction.grossETB,
+            transaction.memberShareETB,
+            transaction.bankReserveETB,
+            transaction.developerShareETB,
+            transaction.status
+          ]
+        );
+      }
+
+      await client.query('COMMIT');
+      return {
+        ok: true,
+        wallet: { balanceETB, balanceUSD, royaltyPoints, builderReserveETB },
+        transaction
+      };
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  // JSON Store fallback mode
+  const u = store.users[userKey];
+  if (!u) {
+    return { ok: false, status: 404, error: 'Account not found.' };
+  }
+  if (params.txId && store.auditTransactions.some((t) => t.id === params.txId)) {
+    return { ok: true, wallet: await repoGetWallet(userKey) };
+  }
+
+  let balanceETB = Number(u.balanceETB) || 0;
+  const balanceUSD = Number(u.balanceUSD) || 0;
+  let royaltyPoints = Number(u.royaltyPoints) || 0;
+  let auditGross = gross;
+  let memberShareETB = Math.round(gross * 0.80);
+  let bankReserveETB = Math.round(gross * 0.10);
+  let developerShareETB = Math.round(gross * 0.10);
+  let createAudit = true;
+
+  switch (type) {
+    case 'deposit':
+      if (gross <= 0) return { ok: false, status: 400, error: 'Deposit amount must be positive.' };
+      balanceETB += gross;
+      break;
+    case 'withdraw':
+    case 'deduct':
+    case 'gift':
+      if (gross <= 0) return { ok: false, status: 400, error: 'Amount must be positive.' };
+      if (balanceETB < gross) return { ok: false, status: 409, error: 'በቂ ሂሳብ የለዎትም (Insufficient balance).' };
+      balanceETB -= gross;
+      break;
+    case 'credit_split':
+      if (gross <= 0) return { ok: false, status: 400, error: 'Credit amount must be positive.' };
+      balanceETB += memberShareETB;
+      break;
+    case 'add_royalty': {
+      if (pts <= 0 || pts > 10000) return { ok: false, status: 400, error: 'Invalid royalty points amount.' };
+      const bonusETB = Math.round(pts * 0.80);
+      royaltyPoints += pts;
+      balanceETB += bonusETB;
+      auditGross = pts;
+      memberShareETB = bonusETB;
+      bankReserveETB = Math.round(pts * 0.10);
+      developerShareETB = Math.round(bonusETB * 0.10);
+      createAudit = bonusETB > 0;
+      break;
+    }
+    case 'convert_royalties':
+      if (pts <= 0) return { ok: false, status: 400, error: 'Points must be positive.' };
+      if (royaltyPoints < pts) return { ok: false, status: 409, error: 'በቂ የሮያሊቲ ነጥብ የለዎትም።' };
+      royaltyPoints -= pts;
+      balanceETB += pts;
+      createAudit = false;
+      developerShareETB = 0;
+      break;
+    default:
+      return { ok: false, status: 400, error: 'Unsupported transaction type.' };
+  }
+
+  u.balanceETB = balanceETB;
+  u.balanceUSD = balanceUSD;
+  u.royaltyPoints = royaltyPoints;
+  if (developerShareETB > 0) {
+    store.builderReserveETB = (Number(store.builderReserveETB) || 0) + developerShareETB;
+  }
+
+  let transaction: StoredAuditTx | undefined;
+  if (createAudit && auditGross > 0) {
+    transaction = {
+      id: txId,
+      timestamp,
+      source: String(source || type),
+      gateway: String(gateway || 'Oneworld Wallet'),
+      grossETB: auditGross,
+      memberShareETB,
+      bankReserveETB,
+      developerShareETB,
+      status: 'SETTLED'
+    };
+    store.auditTransactions = [transaction, ...store.auditTransactions].slice(0, 200);
+  }
+  schedulePersist();
+  return {
+    ok: true,
+    wallet: {
+      balanceETB,
+      balanceUSD,
+      royaltyPoints,
+      builderReserveETB: Number(store.builderReserveETB) || 0
+    },
+    transaction
+  };
 }
 
 function hashPassword(password: string, salt?: string) {
@@ -215,25 +1043,54 @@ function extractSessionToken(req: Request): string | null {
   return null;
 }
 
-function issueSession(res: Response, userKey: string, profile: StoredUser['profile']): string {
+async function issueSession(res: Response, userKey: string, profile: StoredUser['profile']): Promise<string> {
   const token = crypto.randomBytes(32).toString('hex');
-  store.sessions[token] = {
-    token,
-    userKey,
-    profile: { ...profile, isGuest: false },
-    createdAt: new Date().toISOString()
-  };
-  schedulePersist();
+  const normalizedProfile = { ...profile, isGuest: false };
+  const createdAt = new Date().toISOString();
+
+  if (dbReady && dbPool) {
+    await dbPool.query(
+      `INSERT INTO sessions (token, user_key, profile_json, created_at)
+       VALUES ($1, $2, $3::jsonb, $4)`,
+      [token, userKey, JSON.stringify(normalizedProfile), createdAt]
+    );
+  } else {
+    store.sessions[token] = {
+      token,
+      userKey,
+      profile: normalizedProfile,
+      createdAt
+    };
+    schedulePersist();
+  }
+
   const isSecure = String(process.env.NODE_ENV || '').toLowerCase() === 'production';
   const cookieParts = [
     `ow_sid=${encodeURIComponent(token)}`,
     'Path=/',
     'Max-Age=31536000',
     'HttpOnly',
-    isSecure ? 'SameSite=None; Secure' : 'SameSite=Lax'
+    isSecure ? 'SameSite=None; Secure; Partitioned' : 'SameSite=Lax'
   ];
   res.setHeader('Set-Cookie', cookieParts.join('; '));
   return token;
+}
+
+async function requireUserAuth(req: Request, res: Response, next: NextFunction) {
+  try {
+    const token = extractSessionToken(req);
+    if (!token) {
+      return res.status(401).json({ error: 'Authentication required.' });
+    }
+    const sess = await repoGetSession(token);
+    if (!sess) {
+      return res.status(401).json({ error: 'Session expired or invalid.' });
+    }
+    (req as any).authSession = sess;
+    return next();
+  } catch {
+    return res.status(401).json({ error: 'Authentication check failed.' });
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -371,7 +1228,7 @@ wss.on('connection', (ws: WebSocket) => {
     if (client) client.isAlive = true;
   });
 
-  ws.on('message', (data: string) => {
+  ws.on('message', async (data: string) => {
     const existingClient = clients.get(ws);
     if (existingClient) existingClient.isAlive = true;
 
@@ -490,15 +1347,21 @@ wss.on('connection', (ws: WebSocket) => {
             }
           }
 
+          const historyMsgs = await repoGetRoomMessages(roomId, 100).catch(
+            () => (store.messagesByRoom[roomId] || []).slice(-100)
+          );
+
           // Send room-state including assigned seat number & recent room message history
-          ws.send(JSON.stringify({
-            type: 'room-state',
-            roomId,
-            yourSeatNumber: assignedSeat,
-            peers: peersInRoom,
-            messages: (store.messagesByRoom[roomId] || []).slice(-100),
-            connectedUsers: clients.size
-          }));
+          if (ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({
+              type: 'room-state',
+              roomId,
+              yourSeatNumber: assignedSeat,
+              peers: peersInRoom,
+              messages: historyMsgs,
+              connectedUsers: clients.size
+            }));
+          }
 
           // Broadcast to everyone else in this room that new user joined
           broadcastToRoom(roomId, {
@@ -556,17 +1419,7 @@ wss.on('connection', (ws: WebSocket) => {
         case 'chat-message': {
           const { roomId, message } = payload;
           if (roomId && message) {
-            if (!store.messagesByRoom[roomId]) {
-              store.messagesByRoom[roomId] = [];
-            }
-            const exists = store.messagesByRoom[roomId].some((m) => m.id === message.id);
-            if (!exists) {
-              store.messagesByRoom[roomId].push(message);
-              if (store.messagesByRoom[roomId].length > 200) {
-                store.messagesByRoom[roomId] = store.messagesByRoom[roomId].slice(-200);
-              }
-              schedulePersist();
-            }
+            void repoSaveRoomMessage(roomId, message).catch(() => {});
 
             broadcastToRoom(roomId, {
               type: 'chat-message',
@@ -594,14 +1447,7 @@ wss.on('connection', (ws: WebSocket) => {
                 .then((translatedMap) => {
                   const freshKeys = Object.keys(translatedMap).filter((k) => k !== srcLang && translatedMap[k]);
                   if (freshKeys.length === 0) return;
-                  const roomMsgs = store.messagesByRoom[roomId];
-                  if (roomMsgs) {
-                    const targetMsg = roomMsgs.find((m) => m.id === message.id);
-                    if (targetMsg) {
-                      targetMsg.translations = { ...(targetMsg.translations || {}), ...translatedMap };
-                      schedulePersist();
-                    }
-                  }
+                  void repoUpdateMessageTranslations(roomId, message.id, translatedMap).catch(() => {});
                   broadcastToRoom(roomId, {
                     type: 'chat-translation-update',
                     messageId: message.id,
@@ -617,14 +1463,7 @@ wss.on('connection', (ws: WebSocket) => {
         case 'chat-translation-update': {
           const { roomId, messageId, translations } = payload;
           if (roomId && messageId && translations) {
-            const list = store.messagesByRoom[roomId];
-            if (list) {
-              const target = list.find((m) => m.id === messageId);
-              if (target) {
-                target.translations = { ...(target.translations || {}), ...translations };
-                schedulePersist();
-              }
-            }
+            void repoUpdateMessageTranslations(roomId, messageId, translations).catch(() => {});
             broadcastToRoom(roomId, {
               type: 'chat-translation-update',
               messageId,
@@ -833,9 +1672,7 @@ wss.on('connection', (ws: WebSocket) => {
         case 'house-register': {
           const { houseId, memberRecord } = payload;
           if (houseId && memberRecord?.memberId) {
-            if (!store.houseMemberships[houseId]) store.houseMemberships[houseId] = {};
-            store.houseMemberships[houseId][memberRecord.memberId] = memberRecord;
-            schedulePersist();
+            void repoUpsertHouseMember(String(houseId), String(memberRecord.memberId), memberRecord).catch(() => {});
           }
           broadcastAll({
             type: 'house-member-registered',
@@ -922,7 +1759,7 @@ function broadcastAll(message: any) {
 // ---------------------------------------------------------------------------
 // Cross-Device Authentication Endpoints (/api/auth/*)
 // ---------------------------------------------------------------------------
-app.post('/api/auth/register', (req: Request, res: Response) => {
+app.post('/api/auth/register', async (req: Request, res: Response) => {
   try {
     const {
       phoneNumber,
@@ -949,7 +1786,8 @@ app.post('/api/auth/register', (req: Request, res: Response) => {
     if (!fullName || !String(fullName).trim()) {
       return res.status(400).json({ error: 'እባክዎ ሙሉ ስምዎን ያስገቡ!' });
     }
-    if (store.users[accountKey] || store.users[cleanPhone.toLowerCase()]) {
+    const existing = await repoGetUser(accountKey, cleanPhone.toLowerCase());
+    if (existing) {
       return res.status(409).json({ error: 'ይህ ስልክ ቁጥር ቀድሞ ተመዝግቧል። እባክዎ በ"መግቢያ (Sign In)" ይግቡ!' });
     }
 
@@ -970,15 +1808,17 @@ app.post('/api/auth/register', (req: Request, res: Response) => {
       isGuest: false
     };
 
-    store.users[accountKey] = {
+    await repoCreateUser(accountKey, {
       phoneNumber: cleanPhone,
       passwordSalt: salt,
       passwordHash: hash,
       profile,
+      balanceETB: 0,
+      balanceUSD: 0,
+      royaltyPoints: 0,
       createdAt: new Date().toISOString()
-    };
-    const sessionToken = issueSession(res, accountKey, profile);
-    schedulePersist();
+    });
+    const sessionToken = await issueSession(res, accountKey, profile);
 
     return res.status(201).json({ status: 'ok', profile, sessionToken });
   } catch (err: any) {
@@ -987,40 +1827,42 @@ app.post('/api/auth/register', (req: Request, res: Response) => {
   }
 });
 
-app.post('/api/auth/login', (req: Request, res: Response) => {
+app.post('/api/auth/login', async (req: Request, res: Response) => {
   try {
     const { phoneNumber, password } = req.body || {};
     const cleanPhone = String(phoneNumber || '').trim();
     const normalizedKey = cleanPhone.replace(/[\s\-()]/g, '').toLowerCase();
 
-    const userRecord = store.users[normalizedKey] || store.users[cleanPhone.toLowerCase()];
-    if (!userRecord) {
+    const found = await repoGetUser(normalizedKey, cleanPhone.toLowerCase());
+    if (!found) {
       return res.status(404).json({ error: 'ይህ ስልክ ቁጥር አልተመዘገበም! እባክዎ መጀመሪያ ይመዝገቡ።' });
     }
 
-    if (!password || !verifyPassword(String(password), userRecord.passwordSalt, userRecord.passwordHash)) {
+    if (!password || !verifyPassword(String(password), found.user.passwordSalt, found.user.passwordHash)) {
       return res.status(401).json({ error: 'የተሳሳተ የይለፍ ቃል ነው! እባክዎ ትክክለኛ የይለፍ ቃል ያስገቡ።' });
     }
 
-    const sessionToken = issueSession(res, normalizedKey, userRecord.profile);
-    return res.json({ status: 'ok', profile: { ...userRecord.profile, isGuest: false }, sessionToken });
+    const sessionToken = await issueSession(res, found.key, found.user.profile);
+    return res.json({ status: 'ok', profile: { ...found.user.profile, isGuest: false }, sessionToken });
   } catch (err: any) {
     console.error('[Auth Login Error]', err);
     return res.status(500).json({ error: 'መግቢያው ላይ ችግር ተፈጥሯል' });
   }
 });
 
-app.get('/api/auth/session', (req: Request, res: Response) => {
+app.get('/api/auth/session', async (req: Request, res: Response) => {
   try {
     const token = extractSessionToken(req);
-    if (!token || !store.sessions[token]) {
+    if (!token) {
       return res.status(401).json({ status: 'unauthenticated' });
     }
-    const sess = store.sessions[token];
-    const latestUser = store.users[sess.userKey]?.profile || sess.profile;
+    const sess = await repoGetSession(token);
+    if (!sess) {
+      return res.status(401).json({ status: 'unauthenticated' });
+    }
     return res.json({
       status: 'ok',
-      profile: { ...latestUser, isGuest: false },
+      profile: { ...sess.profile, isGuest: false },
       sessionToken: token
     });
   } catch {
@@ -1028,12 +1870,11 @@ app.get('/api/auth/session', (req: Request, res: Response) => {
   }
 });
 
-app.post('/api/auth/logout', (req: Request, res: Response) => {
+app.post('/api/auth/logout', async (req: Request, res: Response) => {
   try {
     const token = extractSessionToken(req);
-    if (token && store.sessions[token]) {
-      delete store.sessions[token];
-      schedulePersist();
+    if (token) {
+      await repoDeleteSession(token);
     }
     res.setHeader('Set-Cookie', 'ow_sid=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax');
     return res.json({ status: 'ok' });
@@ -1042,8 +1883,9 @@ app.post('/api/auth/logout', (req: Request, res: Response) => {
   }
 });
 
-app.put('/api/auth/profile', (req: Request, res: Response) => {
+app.put('/api/auth/profile', requireUserAuth, async (req: Request, res: Response) => {
   try {
+    const authSess = (req as any).authSession;
     const {
       currentPhoneNumber,
       idNumber,
@@ -1075,25 +1917,28 @@ app.put('/api/auth/profile', (req: Request, res: Response) => {
     const oldPhoneClean = String(currentPhoneNumber || cleanNewPhone).trim();
     const oldAccountKey = oldPhoneClean.replace(/[\s\-()]/g, '').toLowerCase();
 
-    let foundKey: string | null = null;
-    if (store.users[oldAccountKey]) {
-      foundKey = oldAccountKey;
-    } else if (store.users[oldPhoneClean.toLowerCase()]) {
-      foundKey = oldPhoneClean.toLowerCase();
-    } else if (idNumber) {
-      for (const [k, u] of Object.entries(store.users)) {
-        if (u?.profile?.idNumber === idNumber) {
-          foundKey = k;
-          break;
-        }
+    let found = await repoGetUser(authSess.userKey);
+    if (!found) {
+      found = await repoGetUser(oldAccountKey, oldPhoneClean.toLowerCase());
+    }
+    if (!found && idNumber) {
+      found = await repoFindUserByIdNumber(String(idNumber));
+    }
+
+    if (found && found.key !== authSess.userKey && found.user.profile?.idNumber !== authSess.profile?.idNumber) {
+      return res.status(403).json({ error: 'Forbidden: cannot modify another user profile.' });
+    }
+
+    const foundKey = found?.key || authSess.userKey;
+    const existingRecord = found?.user || null;
+
+    if (newAccountKey !== foundKey) {
+      const collision = await repoGetUser(newAccountKey);
+      if (collision && collision.user.profile?.idNumber !== (existingRecord?.profile?.idNumber || idNumber)) {
+        return res.status(409).json({ error: 'ይህ አዲስ ስልክ ቁጥር በሌላ ተጠቃሚ ቀድሞ ተይዟል!' });
       }
     }
 
-    if (newAccountKey !== foundKey && store.users[newAccountKey] && store.users[newAccountKey].profile?.idNumber !== idNumber) {
-      return res.status(409).json({ error: 'ይህ አዲስ ስልክ ቁጥር በሌላ ተጠቃሚ ቀድሞ ተይዟል!' });
-    }
-
-    const existingRecord = foundKey ? store.users[foundKey] : null;
     const resolvedId = existingRecord?.profile?.idNumber || idNumber || `USER-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
 
     const updatedProfile = {
@@ -1122,18 +1967,16 @@ app.put('/api/auth/profile', (req: Request, res: Response) => {
       passwordHash = hashed.hash;
     }
 
-    if (foundKey && foundKey !== newAccountKey) {
-      delete store.users[foundKey];
-    }
-
-    store.users[newAccountKey] = {
+    await repoUpdateUserProfile(foundKey, newAccountKey, {
       phoneNumber: cleanNewPhone,
       passwordSalt,
       passwordHash,
       profile: updatedProfile,
+      balanceETB: existingRecord?.balanceETB || 0,
+      balanceUSD: existingRecord?.balanceUSD || 0,
+      royaltyPoints: existingRecord?.royaltyPoints || 0,
       createdAt: existingRecord?.createdAt || new Date().toISOString()
-    };
-    schedulePersist();
+    });
 
     // Update live WebSocket metadata if user is connected
     for (const [, client] of clients.entries()) {
@@ -1150,7 +1993,7 @@ app.put('/api/auth/profile', (req: Request, res: Response) => {
       }
     }
 
-    const sessionToken = issueSession(res, newAccountKey, updatedProfile);
+    const sessionToken = await issueSession(res, newAccountKey, updatedProfile);
     return res.json({ status: 'ok', profile: updatedProfile, sessionToken });
   } catch (err: any) {
     console.error('[Auth Profile Update Error]', err);
@@ -1159,43 +2002,106 @@ app.put('/api/auth/profile', (req: Request, res: Response) => {
 });
 
 // ---------------------------------------------------------------------------
-// Rooms, Messages & House Registration Endpoints
+// Server-Verified Financial Wallet Endpoints (/api/wallet*)
+// Enforces 80% Member / 10% Bank Reserve / 10% Founder (CBE 1000167413618)
 // ---------------------------------------------------------------------------
-app.get('/api/rooms', (_req: Request, res: Response) => {
-  return res.json({ rooms: store.customRooms });
+app.get('/api/wallet', requireUserAuth, async (req: Request, res: Response) => {
+  try {
+    const sess = (req as any).authSession;
+    const wallet = await repoGetWallet(sess.userKey);
+    return res.json({ status: 'ok', wallet });
+  } catch (err: any) {
+    console.error('[Wallet Get Error]', err?.message || err);
+    return res.status(500).json({ error: 'Failed to load authoritative wallet state.' });
+  }
 });
 
-app.post('/api/rooms', (req: Request, res: Response) => {
+app.post('/api/wallet/transaction', requireUserAuth, async (req: Request, res: Response) => {
+  try {
+    const sess = (req as any).authSession;
+    const { type, amount = 0, points = 0, source = 'Oneworld Wallet', gateway = 'Oneworld Ledger' } = req.body || {};
+
+    if (typeof type !== 'string') {
+      return res.status(400).json({ error: 'Transaction type is required.' });
+    }
+    const numAmount = Number(amount);
+    const numPoints = Number(points);
+    if (!Number.isFinite(numAmount) || numAmount < 0 || numAmount > 10_000_000) {
+      return res.status(400).json({ error: 'Invalid transaction amount.' });
+    }
+    if (!Number.isFinite(numPoints) || numPoints < 0 || numPoints > 1_000_000) {
+      return res.status(400).json({ error: 'Invalid points amount.' });
+    }
+
+    const result = await repoApplyWalletTransaction({
+      userKey: sess.userKey,
+      type: type as WalletTxType,
+      amount: numAmount,
+      points: numPoints,
+      source: String(source).slice(0, 120),
+      gateway: String(gateway).slice(0, 80)
+    });
+
+    if (!result.ok) {
+      return res.status(result.status).json({ error: result.error });
+    }
+    return res.json({ status: 'ok', wallet: result.wallet, transaction: result.transaction });
+  } catch (err: any) {
+    console.error('[Wallet Transaction Error]', err?.message || err);
+    return res.status(500).json({ error: 'Wallet transaction failed.' });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Rooms, Messages & House Registration Endpoints
+// ---------------------------------------------------------------------------
+app.get('/api/rooms', async (_req: Request, res: Response) => {
+  try {
+    const customRooms = await repoGetRooms();
+    return res.json({ rooms: customRooms });
+  } catch {
+    return res.json({ rooms: store.customRooms });
+  }
+});
+
+app.post('/api/rooms', async (req: Request, res: Response) => {
   const room = req.body;
   if (!room || !room.id || !room.titleAm) {
     return res.status(400).json({ error: 'Invalid room payload' });
   }
-  store.customRooms = [room, ...store.customRooms.filter((r) => r.id !== room.id)];
-  schedulePersist();
+  await repoUpsertRoom(room).catch(() => {});
   broadcastAll({ type: 'room-created', room });
   return res.status(201).json({ status: 'ok', room });
 });
 
-app.get('/api/messages/:roomId', (req: Request, res: Response) => {
+app.get('/api/messages/:roomId', async (req: Request, res: Response) => {
   const roomId = String(req.params.roomId || 'h1');
-  return res.json({ messages: (store.messagesByRoom[roomId] || []).slice(-100) });
+  try {
+    const msgs = await repoGetRoomMessages(roomId, 100);
+    return res.json({ messages: msgs });
+  } catch {
+    return res.json({ messages: (store.messagesByRoom[roomId] || []).slice(-100) });
+  }
 });
 
-app.get('/api/houses/:houseId/members', (req: Request, res: Response) => {
+app.get('/api/houses/:houseId/members', async (req: Request, res: Response) => {
   const houseId = String(req.params.houseId || '');
-  const membersMap = store.houseMemberships[houseId] || {};
-  return res.json({ members: Object.values(membersMap) });
+  try {
+    const members = await repoGetHouseMembers(houseId);
+    return res.json({ members });
+  } catch {
+    const membersMap = store.houseMemberships[houseId] || {};
+    return res.json({ members: Object.values(membersMap) });
+  }
 });
 
-app.post('/api/houses/:houseId/register', (req: Request, res: Response) => {
+app.post('/api/houses/:houseId/register', async (req: Request, res: Response) => {
   const houseId = String(req.params.houseId || '');
   const record = req.body;
   if (!houseId || !record?.memberId) {
     return res.status(400).json({ error: 'Invalid house registration payload' });
   }
-  if (!store.houseMemberships[houseId]) store.houseMemberships[houseId] = {};
-  store.houseMemberships[houseId][record.memberId] = record;
-  schedulePersist();
+  await repoUpsertHouseMember(houseId, String(record.memberId), record).catch(() => {});
   broadcastAll({ type: 'house-member-registered', houseId, memberRecord: record });
   return res.status(201).json({ status: 'ok', memberRecord: record });
 });
@@ -1885,7 +2791,7 @@ app.post('/api/vault/verify-pin', (req: Request, res: Response) => {
 // ---------------------------------------------------------------------------
 // Live Audit & Telemetry Endpoint (Zero Fake Numbers, PIN-Protected)
 // ---------------------------------------------------------------------------
-app.get('/api/audit/summary', requireVaultAuth, (_req: Request, res: Response) => {
+app.get('/api/audit/summary', requireVaultAuth, async (_req: Request, res: Response) => {
   const houseBreakdown: Record<string, { activeUsers: number; streamsActive: number }> = {};
   for (let i = 1; i <= 16; i++) {
     const hKey = `h${i}`;
@@ -1903,12 +2809,18 @@ app.get('/api/audit/summary', requireVaultAuth, (_req: Request, res: Response) =
     };
   }
 
+  const [registeredAccounts, transactions] = await Promise.all([
+    repoCountUsers().catch(() => Object.keys(store.users).length),
+    repoGetAuditTransactions(100).catch(() => store.auditTransactions.slice(0, 100))
+  ]);
+
   return res.json({
     connectedUsers: clients.size,
     activeRooms: rooms.size,
-    registeredAccounts: Object.keys(store.users).length,
+    registeredAccounts,
+    databaseConnected: dbReady,
     houseBreakdown,
-    transactions: store.auditTransactions.slice(0, 100),
+    transactions,
     turnConfigured: !!(process.env.TURN_URL && !process.env.TURN_URL.includes('turn.example.com')),
     sfuConfigured: !!(
       process.env.LIVEKIT_URL &&
@@ -1920,7 +2832,67 @@ app.get('/api/audit/summary', requireVaultAuth, (_req: Request, res: Response) =
   });
 });
 
-app.post('/api/audit/transaction', (req: Request, res: Response) => {
+app.post('/api/wallet/disburse', requireVaultAuth, async (_req: Request, res: Response) => {
+  try {
+    let disbursedAmount = 0;
+    const txId = `CBE-${Date.now().toString().slice(-6)}`;
+    const timestamp = new Date().toISOString().replace('T', ' ').slice(0, 19);
+
+    if (dbReady && dbPool) {
+      const client = await dbPool.connect();
+      try {
+        await client.query('BEGIN');
+        const tRes = await client.query(
+          `SELECT builder_reserve_etb FROM platform_treasury WHERE id = 'sovereign' FOR UPDATE`
+        );
+        disbursedAmount = Math.round(Number(tRes.rows[0]?.builder_reserve_etb) || 0);
+        await client.query(
+          `UPDATE platform_treasury SET builder_reserve_etb = 0, updated_at = NOW() WHERE id = 'sovereign'`
+        );
+        if (disbursedAmount > 0) {
+          await client.query(
+            `INSERT INTO audit_transactions (id, timestamp, source, gateway, gross_etb, member_share_etb, bank_reserve_etb, developer_share_etb, status)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+            [txId, timestamp, 'Founder CBE 1000167413618 Disbursement', 'CBE Sovereign Vault', disbursedAmount, 0, 0, disbursedAmount, 'SETTLED']
+          );
+        }
+        await client.query('COMMIT');
+      } catch (err) {
+        await client.query('ROLLBACK').catch(() => {});
+        throw err;
+      } finally {
+        client.release();
+      }
+    } else {
+      disbursedAmount = Math.round(Number(store.builderReserveETB) || 0);
+      store.builderReserveETB = 0;
+      if (disbursedAmount > 0) {
+        store.auditTransactions = [
+          {
+            id: txId,
+            timestamp,
+            source: 'Founder CBE 1000167413618 Disbursement',
+            gateway: 'CBE Sovereign Vault',
+            grossETB: disbursedAmount,
+            memberShareETB: 0,
+            bankReserveETB: 0,
+            developerShareETB: disbursedAmount,
+            status: 'SETTLED' as const
+          },
+          ...store.auditTransactions
+        ].slice(0, 200);
+      }
+      schedulePersist();
+    }
+
+    return res.json({ status: 'ok', disbursedAmount });
+  } catch (err: any) {
+    console.error('[Vault Disburse Error]', err?.message || err);
+    return res.status(500).json({ error: 'Disbursement failed.' });
+  }
+});
+
+app.post('/api/audit/transaction', requireUserAuth, async (req: Request, res: Response) => {
   const { source, gateway = 'Oneworld Ledger', grossETB } = req.body || {};
   const amount = Number(grossETB);
   if (!source || !amount || amount <= 0) {
@@ -1937,16 +2909,15 @@ app.post('/api/audit/transaction', (req: Request, res: Response) => {
     developerShareETB: Math.round(amount * 0.10),
     status: 'SETTLED'
   };
-  store.auditTransactions = [tx, ...store.auditTransactions].slice(0, 200);
-  schedulePersist();
+  await repoInsertAuditTransaction(tx);
   return res.status(201).json({ status: 'ok', transaction: tx });
 });
 
 // ---------------------------------------------------------------------------
-// Production Payment Gateways (Real API Calls Only, PIN-Protected)
+// Production Payment Gateways (Real API Calls Only, PIN-Protected / HMAC-Verified)
 // ---------------------------------------------------------------------------
 app.post('/api/payments/chapa/initialize', requireVaultAuth, async (req: Request, res: Response) => {
-  const { amount, currency = 'ETB', email = 'member@oneworld.org', firstName = 'Oneworld', lastName = 'Member', txRef } = req.body || {};
+  const { amount, currency = 'ETB', email = 'member@oneworld.org', firstName = 'Oneworld', lastName = 'Member', txRef, userKey } = req.body || {};
   const reference = txRef || `chapa-ow-${Date.now()}-${Math.floor(1000 + Math.random() * 9000)}`;
   const chapaSecretKey = process.env.CHAPA_SECRET_KEY;
   const appUrl = process.env.APP_URL || `http://localhost:${PORT}`;
@@ -1956,6 +2927,11 @@ app.post('/api/payments/chapa/initialize', requireVaultAuth, async (req: Request
       status: 'unconfigured',
       message: 'CHAPA_SECRET_KEY is not configured in server environment variables.'
     });
+  }
+
+  if (typeof userKey === 'string' && userKey.trim()) {
+    store.pendingPaymentRefs[reference] = userKey.trim();
+    schedulePersist();
   }
 
   try {
@@ -1988,14 +2964,76 @@ app.post('/api/payments/chapa/initialize', requireVaultAuth, async (req: Request
   }
 });
 
-app.post('/api/payments/chapa/webhook', (req: Request, res: Response) => {
+app.post('/api/payments/chapa/webhook', async (req: Request, res: Response) => {
   try {
-    const payload = req.body;
-    if (payload?.tx_ref && payload?.amount) {
+    const webhookSecret = (process.env.CHAPA_WEBHOOK_SECRET || '').trim();
+    if (!webhookSecret || webhookSecret.includes('XXXXXXXX')) {
+      return res.status(503).json({ error: 'CHAPA_WEBHOOK_SECRET is not configured on the server.' });
+    }
+
+    const sigHeader = String(
+      req.headers['x-chapa-signature'] || req.headers['chapa-signature'] || ''
+    ).trim().toLowerCase();
+    if (!sigHeader) {
+      return res.status(401).json({ error: 'Missing Chapa webhook signature header.' });
+    }
+
+    const rawPayload = (req as any).rawBody instanceof Buffer
+      ? (req as any).rawBody
+      : Buffer.from(JSON.stringify(req.body || {}), 'utf8');
+    const expectedRawHmac = crypto
+      .createHmac('sha256', webhookSecret)
+      .update(rawPayload)
+      .digest('hex')
+      .toLowerCase();
+    const expectedJsonHmac = crypto
+      .createHmac('sha256', webhookSecret)
+      .update(JSON.stringify(req.body || {}))
+      .digest('hex')
+      .toLowerCase();
+
+    const safeCompareHex = (a: string, b: string) =>
+      a.length === b.length && crypto.timingSafeEqual(Buffer.from(a, 'utf8'), Buffer.from(b, 'utf8'));
+
+    if (!safeCompareHex(sigHeader, expectedRawHmac) && !safeCompareHex(sigHeader, expectedJsonHmac)) {
+      return res.status(401).json({ error: 'Invalid Chapa webhook signature.' });
+    }
+
+    const payload = req.body || {};
+    const statusStr = String(payload?.status || 'success').toLowerCase();
+    if (payload?.tx_ref && payload?.amount && statusStr === 'success') {
+      const txRef = String(payload.tx_ref);
       const amount = Number(payload.amount) || 0;
-      store.auditTransactions = [
-        {
-          id: String(payload.tx_ref),
+      const targetUserKey =
+        (typeof payload?.meta?.userKey === 'string' && payload.meta.userKey.trim()) ||
+        (typeof payload?.mobile === 'string' && payload.mobile.replace(/[\s\-()]/g, '').toLowerCase()) ||
+        store.pendingPaymentRefs[txRef];
+
+      if (targetUserKey && amount > 0) {
+        const creditRes = await repoApplyWalletTransaction({
+          userKey: targetUserKey,
+          type: 'deposit',
+          amount,
+          source: 'Chapa Live Payment Webhook',
+          gateway: 'Chapa',
+          txId: txRef
+        });
+        if (!creditRes.ok) {
+          await repoInsertAuditTransaction({
+            id: txRef,
+            timestamp: new Date().toISOString().replace('T', ' ').slice(0, 19),
+            source: 'Chapa Live Payment Webhook',
+            gateway: 'Chapa',
+            grossETB: amount,
+            memberShareETB: Math.round(amount * 0.80),
+            bankReserveETB: Math.round(amount * 0.10),
+            developerShareETB: Math.round(amount * 0.10),
+            status: 'SETTLED'
+          });
+        }
+      } else if (amount > 0) {
+        await repoInsertAuditTransaction({
+          id: txRef,
           timestamp: new Date().toISOString().replace('T', ' ').slice(0, 19),
           source: 'Chapa Live Payment Webhook',
           gateway: 'Chapa',
@@ -2003,11 +3041,10 @@ app.post('/api/payments/chapa/webhook', (req: Request, res: Response) => {
           memberShareETB: Math.round(amount * 0.80),
           bankReserveETB: Math.round(amount * 0.10),
           developerShareETB: Math.round(amount * 0.10),
-          status: 'SETTLED' as const
-        },
-        ...store.auditTransactions
-      ].slice(0, 200);
-      schedulePersist();
+          status: 'SETTLED'
+        });
+      }
+      delete store.pendingPaymentRefs[txRef];
     }
 
     broadcastAll({
@@ -2092,12 +3129,14 @@ app.post('/api/payments/paypal/create-order', requireVaultAuth, async (req: Requ
   }
 });
 
-app.get('/api/health', (_req: Request, res: Response) => {
+app.get('/api/health', async (_req: Request, res: Response) => {
+  const registeredUsers = await repoCountUsers().catch(() => Object.keys(store.users).length);
   res.json({
     status: 'healthy',
     activeRooms: rooms.size,
     connectedUsers: clients.size,
-    registeredUsers: Object.keys(store.users).length,
+    registeredUsers,
+    databaseConnected: dbReady,
     aiReady: !!geminiClient,
     wsMediaRelay: true,
     sfuConfigured: !!(
@@ -2173,6 +3212,7 @@ function sendCompressedFile(
 
 // Setup Vite middleware in dev or static serving with long-lived edge caching in production
 async function startServer() {
+  await initDatabase();
   const isProd = process.env.NODE_ENV === 'production';
   const distPath = path.resolve(__dirname, 'dist');
   const hasDist = fs.existsSync(distPath) && fs.existsSync(path.resolve(distPath, 'index.html'));
