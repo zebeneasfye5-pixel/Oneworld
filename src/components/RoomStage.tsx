@@ -38,7 +38,7 @@ import { cameraManager } from '../services/cameraManager';
 import { GiftModal } from './GiftModal';
 import { PersonalRoomModal } from './PersonalRoomModal';
 import { TRANSLATIONS, AppLanguage } from '../i18n/translations';
-import { RemotePeerData } from '../services/realtimeMesh';
+import { RemotePeerData, getBaseUserId, isSameAccountId } from '../services/realtimeMesh';
 import { EdgeToEdgeVideo } from './EdgeToEdgeVideo';
 import { RemoteAudioPlayer } from './RemoteAudioPlayer';
 
@@ -111,7 +111,19 @@ export const RoomStage: React.FC<RoomStageProps> = ({
   const isMicOn = !isMicMuted;
   const isVideoOn = !isVideoOff;
   const cameraActive = !!(localStream && localStream.getVideoTracks().some((tr) => tr.readyState === 'live'));
-  const remotePeersList = remotePeers ? Array.from(remotePeers.values()) : [];
+  const remotePeersList = React.useMemo(() => {
+    if (!remotePeers) return [];
+    const seen = new Set<string>();
+    const list: RemotePeerData[] = [];
+    for (const p of remotePeers.values()) {
+      if (isSameAccountId(p.id, currentUser?.idNumber)) continue;
+      const baseKey = getBaseUserId(p.id) || p.id;
+      if (!baseKey.startsWith('guest') && seen.has(baseKey)) continue;
+      seen.add(baseKey);
+      list.push(p);
+    }
+    return list;
+  }, [remotePeers, currentUser?.idNumber]);
 
   const [isUsingRealWebcam, setIsUsingRealWebcam] = useState(true);
   const [inputText, setInputText] = useState('');
@@ -177,11 +189,23 @@ export const RoomStage: React.FC<RoomStageProps> = ({
   }, [isFullscreen]);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
-  const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const messagesContainerRef = useRef<HTMLDivElement | null>(null);
+  const prevMsgCountRef = useRef<number>(0);
 
+  // Scroll ONLY inside the inner translator feed box — NEVER scroll the browser page/window
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages]);
+    const el = messagesContainerRef.current;
+    if (!el) return;
+    const prevCount = prevMsgCountRef.current;
+    prevMsgCountRef.current = messages.length;
+    if (messages.length === 0) return;
+
+    const isInitialLoad = prevCount === 0;
+    const isNearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 140;
+    if (isInitialLoad || isNearBottom) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [messages.length]);
 
   // Attach unified WebRTC localStream to video element cleanly
   useEffect(() => {
@@ -300,26 +324,62 @@ export const RoomStage: React.FC<RoomStageProps> = ({
     ? rooms
     : rooms.filter((r) => r.category === activeTabCategory);
 
-  // Generate 24 numbered seats with explicit collision-free occupant resolution
+  // Generate 24 numbered seats with strict single-seat-per-account collision-free resolution
   const totalChairs = 24;
-  const chairs = Array.from({ length: totalChairs }, (_, i) => {
-    const seatNum = i + 1;
-    const remoteOccupant = occupants.find(
-      (o) => o.seatNumber === seatNum && o.id !== currentUser?.idNumber && o.id !== 'user-self'
-    );
-    const isUserSeat = !remoteOccupant && userSeatedNumber === seatNum;
-    const selfOccupant = occupants.find(
-      (o) => o.seatNumber === seatNum && (o.id === currentUser?.idNumber || o.id === 'user-self')
-    );
-    const occupant = remoteOccupant || (isUserSeat ? selfOccupant : occupants.find((o) => o.seatNumber === seatNum));
-    return {
-      seatNum,
-      occupant,
-      isOccupied: !!occupant,
-      isOccupiedByOther: !!remoteOccupant,
-      isUserSeat
-    };
-  });
+  const chairs = (() => {
+    const seenAccountKeys = new Set<string>();
+    if (userSeatedNumber !== null && currentUser?.idNumber) {
+      seenAccountKeys.add(getBaseUserId(currentUser.idNumber) || currentUser.idNumber);
+    }
+
+    return Array.from({ length: totalChairs }, (_, i) => {
+      const seatNum = i + 1;
+      const isSelfId = (id?: string | null) =>
+        id === 'user-self' || isSameAccountId(id, currentUser?.idNumber);
+
+      const remoteOccupant = occupants.find((o) => {
+        if (o.seatNumber !== seatNum || isSelfId(o.id)) return false;
+        const baseKey = getBaseUserId(o.id) || o.id;
+        return baseKey.startsWith('guest') || !seenAccountKeys.has(baseKey);
+      });
+      if (remoteOccupant) {
+        const baseKey = getBaseUserId(remoteOccupant.id) || remoteOccupant.id;
+        if (!baseKey.startsWith('guest')) {
+          seenAccountKeys.add(baseKey);
+        }
+      }
+
+      const isUserSeat = !remoteOccupant && userSeatedNumber === seatNum;
+      const selfOccupant = occupants.find(
+        (o) => o.seatNumber === seatNum && isSelfId(o.id)
+      );
+      const fallbackSelfOccupant: RoomOccupant | undefined =
+        isUserSeat && !selfOccupant && currentUser
+          ? {
+              id: currentUser.idNumber,
+              name: currentUser.fullName,
+              avatar: currentUser.avatarUrl,
+              country: currentUser.nationality || 'ኢትዮጵያ',
+              countryFlag: '🇪🇹',
+              preferredLang: userLang,
+              isSpeaking,
+              isMuted: isMicMuted,
+              isVideoOn,
+              seatNumber: seatNum,
+              titleBadge: currentUser.roleTitle
+            }
+          : selfOccupant;
+
+      const occupant = remoteOccupant || (isUserSeat ? fallbackSelfOccupant : undefined);
+      return {
+        seatNum,
+        occupant,
+        isOccupied: !!occupant,
+        isOccupiedByOther: !!remoteOccupant,
+        isUserSeat
+      };
+    });
+  })();
   const firstOpenSeatNum = chairs.find((c) => !c.isOccupied && !c.isUserSeat)?.seatNum || 1;
 
   // Zoom handlers (Inner <video> only: 40% to 250%)
@@ -501,8 +561,15 @@ export const RoomStage: React.FC<RoomStageProps> = ({
                       />
                     ) : isVideoOn && isUsingRealWebcam && !cameraActive ? (
                       <div className="w-full h-full bg-[#0a0d14] flex flex-col items-center justify-center p-4 gap-2 text-center">
-                        {cameraError && (
+                        <img
+                          src={currentUser?.avatarUrl || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=300&q=80'}
+                          alt={currentUser?.fullName || 'እርስዎ'}
+                          className="w-20 h-20 rounded-full object-cover border-2 border-amber-500/60 shadow-lg"
+                        />
+                        {cameraError ? (
                           <p className="text-xs text-amber-300 max-w-xs leading-relaxed">{cameraError}</p>
+                        ) : (
+                          <p className="text-xs text-amber-300/90 font-bold animate-pulse">📹 ካሜራ በቅፅበት በመከፈት ላይ...</p>
                         )}
                         <button
                           onClick={() => onRetryCamera?.()}
@@ -1162,7 +1229,7 @@ export const RoomStage: React.FC<RoomStageProps> = ({
           </div>
 
           {/* Messages list */}
-          <div className="flex-1 p-4 overflow-y-auto space-y-3.5">
+          <div ref={messagesContainerRef} className="flex-1 p-4 overflow-y-auto space-y-3.5">
             {messages.map((msg) => {
               const hasTranslation = msg.sourceLang === userLang || Boolean(msg.translations?.[userLang]);
               const translatedDisplay =
@@ -1229,7 +1296,6 @@ export const RoomStage: React.FC<RoomStageProps> = ({
                 </div>
               );
             })}
-            <div ref={messagesEndRef} />
           </div>
 
           {/* Input & Instant Translation Dispatch */}

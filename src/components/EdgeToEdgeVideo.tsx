@@ -38,30 +38,33 @@ export const EdgeToEdgeVideo: React.FC<EdgeToEdgeVideoProps> = ({
     const video = videoRef.current;
     if (!container || !video) return;
 
-    const cW = container.clientWidth;
-    const cH = container.clientHeight;
-    if (!cW || !cH) return;
-
     const vW = video.videoWidth;
     const vH = video.videoHeight;
 
     if (vW > 0 && vH > 0) {
       setHasDecodedVideoFrame(true);
-      const coverScale = Math.max(cW / vW, cH / vH);
-      setBoxSize({
-        w: Math.ceil(vW * coverScale) + 2,
-        h: Math.ceil(vH * coverScale) + 2,
-      });
-    } else {
-      setHasDecodedVideoFrame(false);
-      setBoxSize(null);
+      const cW = container.clientWidth;
+      const cH = container.clientHeight;
+      if (cW > 0 && cH > 0) {
+        const coverScale = Math.max(cW / vW, cH / vH);
+        setBoxSize({
+          w: Math.ceil(vW * coverScale) + 2,
+          h: Math.ceil(vH * coverScale) + 2,
+        });
+      }
     }
   }, []);
 
   useEffect(() => {
-    setHasDecodedVideoFrame(false);
     const video = videoRef.current;
-    if (!video || !stream) return;
+    if (!video || !stream) {
+      setHasDecodedVideoFrame(false);
+      setBoxSize(null);
+      if (video && video.srcObject) {
+        video.srcObject = null;
+      }
+      return;
+    }
 
     const detachLiveKit = attachLiveKitVideoIfRegistered(stream, video);
     if (!detachLiveKit && video.srcObject !== stream) {
@@ -69,20 +72,30 @@ export const EdgeToEdgeVideo: React.FC<EdgeToEdgeVideoProps> = ({
     }
     video.muted = muted;
     video.playsInline = true;
+    video.autoplay = true;
     video.play().catch(() => {});
+
+    if (video.videoWidth > 0 && video.videoHeight > 0) {
+      setHasDecodedVideoFrame(true);
+    } else {
+      setHasDecodedVideoFrame(false);
+    }
     recalculateCover();
 
     const handleTrackChange = () => {
       if (videoRef.current) {
-        if (!detachLiveKit) {
+        if (!detachLiveKit && videoRef.current.srcObject !== stream) {
           videoRef.current.srcObject = stream;
         }
         videoRef.current.play().catch(() => {});
       }
       recalculateCover();
     };
+    const vTrack = stream.getVideoTracks()[0];
+    vTrack?.addEventListener('unmute', handleTrackChange);
     stream.addEventListener('addtrack', handleTrackChange);
     return () => {
+      vTrack?.removeEventListener('unmute', handleTrackChange);
       stream.removeEventListener('addtrack', handleTrackChange);
       detachLiveKit?.();
     };
@@ -153,41 +166,30 @@ export const EdgeToEdgeVideo: React.FC<EdgeToEdgeVideoProps> = ({
       ref={containerRef}
       className={`relative w-full h-full overflow-hidden bg-black ${className}`}
     >
-      {hasLiveVideoStream && (
-        <video
-          ref={videoRef}
-          autoPlay
-          playsInline
-          muted={muted}
-          onLoadedMetadata={recalculateCover}
-          onLoadedData={recalculateCover}
-          onResize={recalculateCover}
-          onPlaying={recalculateCover}
-          style={videoStyle}
-        />
-      )}
+      <video
+        ref={videoRef}
+        autoPlay
+        playsInline
+        muted={muted}
+        onLoadedMetadata={recalculateCover}
+        onLoadedData={recalculateCover}
+        onCanPlay={recalculateCover}
+        onResize={recalculateCover}
+        onPlaying={recalculateCover}
+        style={{
+          ...videoStyle,
+          opacity: hasLiveVideoStream ? 1 : 0
+        }}
+      />
       {showRelayOverlay && (
         <img
           src={fallbackFrame!}
           alt="Live Video Relay"
-          className="relative z-[1] w-full h-full object-cover object-center select-none"
+          className="absolute inset-0 z-[1] w-full h-full object-cover object-center select-none"
           style={{
             transform: fallbackTransform,
             transition: 'transform 200ms ease-out',
           }}
-        />
-      )}
-      {!hasLiveVideoStream && !showRelayOverlay && (
-        <video
-          ref={videoRef}
-          autoPlay
-          playsInline
-          muted={muted}
-          onLoadedMetadata={recalculateCover}
-          onLoadedData={recalculateCover}
-          onResize={recalculateCover}
-          onPlaying={recalculateCover}
-          style={videoStyle}
         />
       )}
     </div>

@@ -1197,6 +1197,21 @@ function broadcastOnlineCount() {
   });
 }
 
+function getBaseUserId(id?: string | null): string {
+  return String(id || '').split('__')[0].trim();
+}
+
+function isSameAccountUser(a?: string | null, b?: string | null): boolean {
+  if (!a || !b) return false;
+  if (a === b) return true;
+  const baseA = getBaseUserId(a);
+  const baseB = getBaseUserId(b);
+  if (!baseA || !baseB) return false;
+  if (baseA.startsWith('guest') || baseB.startsWith('guest')) return false;
+  if (baseA === 'pending-auth' || baseB === 'pending-auth') return false;
+  return baseA === baseB;
+}
+
 function cleanupSocket(ws: WebSocket) {
   const client = clients.get(ws);
   if (client) {
@@ -1266,9 +1281,20 @@ wss.on('connection', (ws: WebSocket) => {
           const { roomId, user } = payload;
           if (!roomId || !user?.id) return;
 
-          // Prune any previous/stale socket for the exact same userId so reconnections never leave ghost seats
+          // Preserve previous seat if this account is reconnecting to the same room with a new socket/tabId
+          let inheritedSeat: number | null = null;
+
+          // Prune any previous/stale socket for the same userId OR same authenticated base account
+          // so flaky H+ reconnects / Chrome Custom Tabs never leave a person on 2 or 3 seats simultaneously
           for (const [otherWs, otherClient] of Array.from(clients.entries())) {
-            if (otherWs !== ws && otherClient.userId === user.id) {
+            if (otherWs !== ws && isSameAccountUser(otherClient.userId, user.id)) {
+              if (
+                otherClient.roomId === roomId &&
+                inheritedSeat === null &&
+                typeof otherClient.userMeta?.seatNumber === 'number'
+              ) {
+                inheritedSeat = otherClient.userMeta.seatNumber;
+              }
               cleanupSocket(otherWs);
               try {
                 otherWs.close();
@@ -1293,7 +1319,7 @@ wss.on('connection', (ws: WebSocket) => {
             }
           }
 
-          // Collect seats currently held by other active participants in this room
+          // Collect seats currently held by other distinct participants in this room
           const maxSeatsInRoom = roomId === 'h4' ? 2 : 24;
           const occupiedSeats = new Set<number>();
           const existingRoom = rooms.get(roomId);
@@ -1308,10 +1334,14 @@ wss.on('connection', (ws: WebSocket) => {
             }
           }
 
-          let assignedSeat: number | null =
+          const preferredSeat =
             typeof user.seatNumber === 'number' && user.seatNumber >= 1 && user.seatNumber <= maxSeatsInRoom
               ? user.seatNumber
+              : inheritedSeat !== null && inheritedSeat >= 1 && inheritedSeat <= maxSeatsInRoom
+              ? inheritedSeat
               : null;
+
+          let assignedSeat: number | null = preferredSeat;
 
           if (assignedSeat === null || occupiedSeats.has(assignedSeat)) {
             assignedSeat = null;
@@ -1351,12 +1381,27 @@ wss.on('connection', (ws: WebSocket) => {
           }
           rooms.get(roomId)!.add(ws);
 
-          // Collect all current peers in this room except current user
+          // Collect all distinct current peers in this room except current user
           const peersInRoom: PeerUser[] = [];
+          const seenPeerAccounts = new Set<string>();
+          const seenPeerSeats = new Set<number>();
           for (const memberWs of rooms.get(roomId)!) {
             if (memberWs !== ws) {
               const meta = clients.get(memberWs)?.userMeta;
-              if (meta && meta.id) peersInRoom.push(meta);
+              if (meta && meta.id && !isSameAccountUser(meta.id, user.id)) {
+                const baseKey = getBaseUserId(meta.id) || meta.id;
+                if (!baseKey.startsWith('guest') && seenPeerAccounts.has(baseKey)) {
+                  continue;
+                }
+                if (typeof meta.seatNumber === 'number' && seenPeerSeats.has(meta.seatNumber)) {
+                  continue;
+                }
+                seenPeerAccounts.add(baseKey);
+                if (typeof meta.seatNumber === 'number') {
+                  seenPeerSeats.add(meta.seatNumber);
+                }
+                peersInRoom.push(meta);
+              }
             }
           }
 

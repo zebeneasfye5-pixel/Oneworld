@@ -28,7 +28,7 @@ import {
 import { UserProfile } from './AuthModal';
 import { AppLanguage, TRANSLATIONS } from '../i18n/translations';
 import { LiveSpeechMessage, LanguageCode } from '../types';
-import { RemotePeerData } from '../services/realtimeMesh';
+import { RemotePeerData, getBaseUserId, isSameAccountId } from '../services/realtimeMesh';
 import { EdgeToEdgeVideo } from './EdgeToEdgeVideo';
 import { RemoteAudioPlayer } from './RemoteAudioPlayer';
 import { translateBatchWithGemini } from '../services/geminiService';
@@ -161,7 +161,34 @@ export const HouseStageMedia: React.FC<HouseStageMediaProps> = ({
   }, [currentUser?.avatarUrl, profilePhotoUrl]);
 
   const isHouse4 = houseId === 'h4';
-  const liveRemotePeers = remotePeers ? Array.from(remotePeers.values()) : [];
+  const cameraActive = !!(localStream && localStream.getVideoTracks().some((tr) => tr.readyState === 'live'));
+  const liveRemotePeers = React.useMemo(() => {
+    if (!remotePeers) return [];
+    const seen = new Set<string>();
+    const list: RemotePeerData[] = [];
+    for (const p of remotePeers.values()) {
+      if (isSameAccountId(p.id, currentUser?.idNumber)) continue;
+      const baseKey = getBaseUserId(p.id) || p.id;
+      if (!baseKey.startsWith('guest') && seen.has(baseKey)) continue;
+      seen.add(baseKey);
+      list.push(p);
+    }
+    return list;
+  }, [remotePeers, currentUser?.idNumber]);
+
+  const houseMsgContainerRef = useRef<HTMLDivElement | null>(null);
+  const prevHouseMsgCountRef = useRef<number>(0);
+
+  useEffect(() => {
+    const el = houseMsgContainerRef.current;
+    if (!el) return;
+    const prevCount = prevHouseMsgCountRef.current;
+    prevHouseMsgCountRef.current = messages.length;
+    if (messages.length === 0) return;
+    if (prevCount === 0 || el.scrollHeight - el.scrollTop - el.clientHeight < 120) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [messages.length]);
 
   const primaryTargetId: 'local' | string =
     fullscreenTargetId === 'local'
@@ -307,6 +334,10 @@ export const HouseStageMedia: React.FC<HouseStageMediaProps> = ({
 
     onRegisterHouseMember(record);
     const totalSeats = isHouse4 ? 2 : 24;
+    if (userSeat !== null && userSeat >= 1 && userSeat <= totalSeats) {
+      onShowToast(`🎉 ${houseTitle} · ${t.stageMedia.registerBtn}`);
+      return;
+    }
     const takenSeats = new Set(liveRemotePeers.map((p) => p.seatNumber).filter((s): s is number => typeof s === 'number'));
     let nextOpenSeat = 1;
     for (let s = 1; s <= totalSeats; s++) {
@@ -556,17 +587,17 @@ export const HouseStageMedia: React.FC<HouseStageMediaProps> = ({
 
           <button
             onClick={handleToggleVideo}
-            title={isVideoOn ? 'ካሜራ አጥፋ' : 'ካሜራ አብራ'}
+            title={isVideoOn && cameraActive ? 'ካሜራ አጥፋ' : 'ካሜራ አብራ'}
             className={`p-2.5 rounded-xl transition shadow-md cursor-pointer ${
-              isVideoOn
+              isVideoOn && cameraActive
                 ? 'bg-amber-500 text-slate-950 shadow-amber-500/30 ring-2 ring-amber-400/50'
                 : 'bg-slate-900 text-slate-300 hover:bg-slate-800 border border-slate-700'
             }`}
           >
-            {isVideoOn ? <Video className="w-4 h-4 text-slate-950" /> : <VideoOff className="w-4 h-4 text-red-400" />}
+            {isVideoOn && cameraActive ? <Video className="w-4 h-4 text-slate-950" /> : <VideoOff className="w-4 h-4 text-red-400" />}
           </button>
 
-          {userSeat !== null && (
+          {userSeat !== null ? (
             <button
               onClick={() => {
                 onLeaveSeat?.();
@@ -576,6 +607,25 @@ export const HouseStageMedia: React.FC<HouseStageMediaProps> = ({
               className="p-2.5 rounded-xl text-xs font-bold bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 border border-rose-500/30 cursor-pointer transition shadow-md"
             >
               🚪
+            </button>
+          ) : (
+            <button
+              onClick={() => {
+                const total = isHouse4 ? 2 : 24;
+                const taken = new Set(liveRemotePeers.map((p) => p.seatNumber).filter((s): s is number => typeof s === 'number'));
+                let openNo = 1;
+                for (let s = 1; s <= total; s++) {
+                  if (!taken.has(s)) {
+                    openNo = s;
+                    break;
+                  }
+                }
+                onClaimSeat?.(openNo);
+              }}
+              className="px-3 py-2 rounded-xl text-xs font-black bg-amber-500 hover:bg-amber-400 text-slate-950 cursor-pointer transition shadow-md flex items-center gap-1"
+            >
+              <Armchair className="w-3.5 h-3.5" />
+              <span>{t.stageMedia.takeSeat}</span>
             </button>
           )}
         </div>
@@ -641,16 +691,25 @@ export const HouseStageMedia: React.FC<HouseStageMediaProps> = ({
             </>
           ) : (
             <>
-              {isVideoOn && localStream ? (
+              {isVideoOn && cameraActive && localStream ? (
                 <EdgeToEdgeVideo
                   stream={localStream}
                   muted={true}
                   mirror={cameraFacing === 'user'}
                   zoom={zoomScale}
                 />
-              ) : isVideoOn && !localStream ? (
-                <div className="w-full h-full bg-[#0a0d14] flex flex-col items-center justify-center p-3 gap-2 text-center">
-                  {cameraError && <p className="text-xs text-amber-300 max-w-xs">{cameraError}</p>}
+              ) : isVideoOn && !cameraActive ? (
+                <div className="w-full h-full bg-[#0a0d14] flex flex-col items-center justify-center p-4 gap-2 text-center">
+                  <img
+                    src={membership.avatarUrl || currentUser?.avatarUrl || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=300&q=80'}
+                    alt={currentUser?.fullName || membership.fullName}
+                    className="w-20 h-20 rounded-full object-cover border-2 border-amber-500/60 shadow-lg"
+                  />
+                  {cameraError ? (
+                    <p className="text-xs text-amber-300 max-w-xs leading-relaxed">{cameraError}</p>
+                  ) : (
+                    <p className="text-xs text-amber-300/90 font-bold animate-pulse">📹 ካሜራ በቅፅበት በመከፈት ላይ...</p>
+                  )}
                   <button
                     onClick={() => onRetryCamera?.()}
                     className="px-4 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black rounded-xl text-xs shadow-lg cursor-pointer transition"
@@ -721,7 +780,7 @@ export const HouseStageMedia: React.FC<HouseStageMediaProps> = ({
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
-            {localStream && isVideoOn && onFlipCamera && (
+            {cameraActive && isVideoOn && onFlipCamera && (
               <button
                 onClick={onFlipCamera}
                 className="bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold px-3 py-1.5 rounded-xl border border-slate-700 flex items-center gap-1.5 cursor-pointer transition shadow-md"
@@ -787,7 +846,7 @@ export const HouseStageMedia: React.FC<HouseStageMediaProps> = ({
         </div>
 
         {messages.length > 0 && (
-          <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
+          <div ref={houseMsgContainerRef} className="space-y-2 max-h-48 overflow-y-auto pr-1">
             {messages.slice(-5).map((msg) => {
               const langCode = currentLang as LanguageCode;
               const hasTranslation = msg.sourceLang === langCode || Boolean(msg.translations?.[langCode]);
@@ -848,6 +907,18 @@ export const HouseStageMedia: React.FC<HouseStageMediaProps> = ({
               className="flex-1 bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-2 text-xs text-white placeholder-slate-400 focus:outline-none focus:border-amber-500"
             />
             <button
+              type="button"
+              onClick={handleToggleMic}
+              className={`p-2 rounded-xl border transition-colors cursor-pointer ${
+                isMicOn
+                  ? 'bg-amber-500 border-amber-400 text-slate-950 animate-pulse'
+                  : 'bg-slate-900 border-slate-700 text-slate-200 hover:text-white'
+              }`}
+              title="በድምፅ ይናገሩ"
+            >
+              <Mic className="w-4 h-4" />
+            </button>
+            <button
               type="submit"
               disabled={!translatorInput.trim()}
               className="p-2 bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-slate-950 rounded-xl font-black cursor-pointer"
@@ -874,101 +945,131 @@ export const HouseStageMedia: React.FC<HouseStageMediaProps> = ({
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3 max-h-[540px] overflow-y-auto pr-1">
-          {Array.from({ length: isHouse4 ? 2 : 24 }).map((_, idx) => {
-            const seatNo = idx + 1;
-            const occupant = liveRemotePeers.find((p) => p.seatNumber === seatNo && p.id !== currentUser?.idNumber);
-            const isTakenByOther = !!occupant;
-            const isTakenByMe = !isTakenByOther && userSeat === seatNo;
-            const avatarUrl = isTakenByMe
-              ? (membership.avatarUrl || currentUser?.avatarUrl)
-              : occupant?.avatar;
-            const isSpeakingNow = isTakenByMe ? (isMicOn && isSpeaking) : occupant?.isSpeaking;
-            const chairStream = isTakenByMe
-              ? (isVideoOn && localStream ? localStream : null)
-              : (occupant?.stream && (occupant.isVideoOn || occupant.stream.getVideoTracks().length > 0) ? occupant.stream : null);
-            const chairRelayFrame = isTakenByMe ? null : (occupant?.relayVideoFrame || null);
+          {(() => {
+            const seenAccounts = new Set<string>();
+            if (userSeat !== null && currentUser?.idNumber) {
+              seenAccounts.add(getBaseUserId(currentUser.idNumber) || currentUser.idNumber);
+            }
 
-            return (
-              <button
-                key={seatNo}
-                onClick={() => handleSeatClick(seatNo)}
-                title={
-                  isTakenByMe
-                    ? `${seatNo} · ${currentUser?.fullName || membership.fullName}`
-                    : isTakenByOther && occupant
-                    ? `${seatNo} · ${occupant.name}`
-                    : `${seatNo}`
+            return Array.from({ length: isHouse4 ? 2 : 24 }).map((_, idx) => {
+              const seatNo = idx + 1;
+              const occupant = liveRemotePeers.find((p) => {
+                if (p.seatNumber !== seatNo || isSameAccountId(p.id, currentUser?.idNumber)) return false;
+                const baseKey = getBaseUserId(p.id) || p.id;
+                return baseKey.startsWith('guest') || !seenAccounts.has(baseKey);
+              });
+              if (occupant) {
+                const baseKey = getBaseUserId(occupant.id) || occupant.id;
+                if (!baseKey.startsWith('guest')) {
+                  seenAccounts.add(baseKey);
                 }
-                className={`p-2.5 rounded-2xl border flex flex-col items-center justify-between transition active:scale-95 text-center cursor-pointer min-h-[144px] sm:min-h-[164px] ${
-                  isTakenByMe
-                    ? 'bg-amber-950/40 border-amber-500 text-amber-200 ring-2 ring-amber-500/50 shadow-md'
-                    : isTakenByOther
-                    ? 'bg-emerald-950/35 border-emerald-500/80 text-emerald-200 shadow-md'
-                    : 'bg-slate-900/60 border-slate-800/80 hover:border-amber-500/50 text-slate-300 hover:text-white'
-                }`}
-              >
-                <div className="flex items-center justify-center mb-1">
-                  <span className={`text-xs sm:text-sm font-mono font-bold ${
-                    isTakenByMe ? 'text-amber-300' : isTakenByOther ? 'text-emerald-300' : 'text-amber-400'
-                  }`}>{seatNo}</span>
-                </div>
+              }
 
-                {chairStream || chairRelayFrame ? (
-                  <div className={`relative w-full h-24 sm:h-28 rounded-xl overflow-hidden bg-black border-2 my-0.5 ${
-                    isSpeakingNow
-                      ? 'border-amber-400 ring-2 ring-amber-400/60'
+              const isTakenByOther = !!occupant;
+              const isTakenByMe = !isTakenByOther && userSeat === seatNo;
+              const avatarUrl = isTakenByMe
+                ? (membership.avatarUrl || currentUser?.avatarUrl)
+                : occupant?.avatar;
+              const isSpeakingNow = isTakenByMe ? (isMicOn && isSpeaking) : occupant?.isSpeaking;
+              const chairStream = isTakenByMe
+                ? (isVideoOn && cameraActive && localStream ? localStream : null)
+                : (occupant?.stream && (occupant.isVideoOn || occupant.stream.getVideoTracks().length > 0) ? occupant.stream : null);
+              const chairRelayFrame = isTakenByMe ? null : (occupant?.relayVideoFrame || null);
+
+              return (
+                <button
+                  key={seatNo}
+                  onClick={() => handleSeatClick(seatNo)}
+                  title={
+                    isTakenByMe
+                      ? `${seatNo} · ${currentUser?.fullName || membership.fullName}`
+                      : isTakenByOther && occupant
+                      ? `${seatNo} · ${occupant.name}`
+                      : `${seatNo}`
+                  }
+                  className={`p-2.5 rounded-2xl border flex flex-col items-center justify-between transition active:scale-95 text-center cursor-pointer min-h-[144px] sm:min-h-[164px] ${
+                    isTakenByMe
+                      ? 'bg-amber-950/40 border-amber-500 text-amber-200 ring-2 ring-amber-500/50 shadow-md'
                       : isTakenByOther
-                      ? 'border-emerald-400'
-                      : 'border-amber-500/60'
-                  }`}>
-                    <EdgeToEdgeVideo
-                      stream={chairStream}
-                      fallbackFrame={chairRelayFrame}
-                      muted={true}
-                      mirror={isTakenByMe && cameraFacing === 'user'}
-                      zoom={1}
-                    />
-                    {isSpeakingNow && (
-                      <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-amber-400 animate-ping pointer-events-none" />
-                    )}
+                      ? 'bg-emerald-950/35 border-emerald-500/80 text-emerald-200 shadow-md'
+                      : 'bg-slate-900/60 border-slate-800/80 hover:border-amber-500/50 text-slate-300 hover:text-white'
+                  }`}
+                >
+                  <div className="flex items-center justify-center mb-1">
+                    <span className={`text-xs sm:text-sm font-mono font-bold ${
+                      isTakenByMe ? 'text-amber-300' : isTakenByOther ? 'text-emerald-300' : 'text-amber-400'
+                    }`}>{seatNo}</span>
                   </div>
-                ) : avatarUrl ? (
-                  <div className="relative my-2">
-                    <img
-                      src={avatarUrl}
-                      alt={`Seat ${seatNo}`}
-                      className={`w-14 h-14 sm:w-16 sm:h-16 rounded-full object-cover border-2 transition-transform ${
-                        isSpeakingNow
-                          ? 'border-amber-400 ring-2 ring-amber-400 scale-105'
-                          : isTakenByOther
-                          ? 'border-emerald-400'
-                          : 'border-slate-700'
-                      }`}
-                    />
-                    {isSpeakingNow && (
-                      <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-amber-400 animate-ping" />
-                    )}
-                  </div>
-                ) : (
-                  <div className="flex-1 flex items-center justify-center py-3">
-                    <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-full border border-dashed border-slate-700 flex items-center justify-center text-slate-400">
-                      <Armchair className="w-5 h-5 sm:w-6 sm:h-6 text-amber-400/90" />
-                    </div>
-                  </div>
-                )}
 
-                {isTakenByMe ? (
-                  <span className="text-[11px] text-amber-300 font-bold break-words w-full px-0.5 mt-1">
-                    {currentUser?.fullName?.split(' ')[0] || 'እርስዎ'}
-                  </span>
-                ) : isTakenByOther && occupant ? (
-                  <span className="text-[11px] text-emerald-300 font-bold break-words w-full px-0.5 mt-1">
-                    {occupant.name.split(' ')[0]}
-                  </span>
-                ) : null}
-              </button>
-            );
-          })}
+                  {chairStream || chairRelayFrame ? (
+                    <div className={`relative w-full h-24 sm:h-28 rounded-xl overflow-hidden bg-black border-2 my-0.5 ${
+                      isSpeakingNow
+                        ? 'border-amber-400 ring-2 ring-amber-400/60'
+                        : isTakenByOther
+                        ? 'border-emerald-400'
+                        : 'border-amber-500/60'
+                    }`}>
+                      <EdgeToEdgeVideo
+                        stream={chairStream}
+                        fallbackFrame={chairRelayFrame}
+                        muted={true}
+                        mirror={isTakenByMe && cameraFacing === 'user'}
+                        zoom={1}
+                      />
+                      {isSpeakingNow && (
+                        <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-amber-400 animate-ping pointer-events-none" />
+                      )}
+                    </div>
+                  ) : avatarUrl ? (
+                    <div className="relative my-2">
+                      <img
+                        src={avatarUrl}
+                        alt={`Seat ${seatNo}`}
+                        className={`w-14 h-14 sm:w-16 sm:h-16 rounded-full object-cover border-2 transition-transform ${
+                          isSpeakingNow
+                            ? 'border-amber-400 ring-2 ring-amber-400 scale-105'
+                            : isTakenByOther
+                            ? 'border-emerald-400'
+                            : 'border-slate-700'
+                        }`}
+                      />
+                      {isSpeakingNow && (
+                        <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-amber-400 animate-ping" />
+                      )}
+                    </div>
+                  ) : (
+                    <div className="flex-1 flex items-center justify-center py-3">
+                      <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-full border border-dashed border-slate-700 flex items-center justify-center text-slate-400">
+                        <Armchair className="w-5 h-5 sm:w-6 sm:h-6 text-amber-400/90" />
+                      </div>
+                    </div>
+                  )}
+
+                  {isTakenByMe ? (
+                    <>
+                      <span className="text-[11px] text-amber-300 font-bold truncate w-full px-0.5 mt-1">
+                        {currentUser?.fullName || membership.fullName || 'እርስዎ'}
+                      </span>
+                      <div className="flex items-center gap-1.5 mt-1">
+                        {isMicOn ? <Mic className="w-3.5 h-3.5 text-amber-400 animate-pulse" /> : <MicOff className="w-3.5 h-3.5 text-red-400" />}
+                        {isVideoOn && cameraActive ? <Video className="w-3.5 h-3.5 text-amber-400" /> : <VideoOff className="w-3.5 h-3.5 text-slate-500" />}
+                      </div>
+                    </>
+                  ) : isTakenByOther && occupant ? (
+                    <>
+                      <span className="text-[11px] text-emerald-300 font-bold truncate w-full px-0.5 mt-1">
+                        {occupant.name}
+                      </span>
+                      <div className="flex items-center gap-1.5 mt-1">
+                        {!occupant.isMuted ? <Mic className="w-3.5 h-3.5 text-amber-400 animate-pulse" /> : <MicOff className="w-3.5 h-3.5 text-red-400" />}
+                        {occupant.isVideoOn ? <Video className="w-3.5 h-3.5 text-amber-400" /> : <VideoOff className="w-3.5 h-3.5 text-slate-500" />}
+                      </div>
+                    </>
+                  ) : null}
+                </button>
+              );
+            });
+          })()}
         </div>
       </div>
 
@@ -1030,7 +1131,7 @@ export const HouseStageMedia: React.FC<HouseStageMediaProps> = ({
                     />
                   </div>
                 )
-              ) : isVideoOn && localStream ? (
+              ) : isVideoOn && cameraActive && localStream ? (
                 <EdgeToEdgeVideo
                   stream={localStream}
                   muted={true}
@@ -1046,7 +1147,7 @@ export const HouseStageMedia: React.FC<HouseStageMediaProps> = ({
                       isMicOn && isSpeaking ? 'border-amber-400 ring-8 ring-amber-400/40' : 'border-slate-700'
                     }`}
                   />
-                  {isVideoOn && !localStream && (
+                  {isVideoOn && !cameraActive && (
                     <button
                       onClick={() => onRetryCamera?.()}
                       className="p-4 bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-2xl shadow-2xl cursor-pointer transition"
@@ -1068,7 +1169,7 @@ export const HouseStageMedia: React.FC<HouseStageMediaProps> = ({
                 className="absolute bottom-36 right-3 sm:bottom-6 sm:right-6 z-50 w-24 h-32 sm:w-32 sm:h-44 rounded-2xl overflow-hidden border-2 border-amber-400/80 bg-slate-950 shadow-2xl cursor-pointer hover:scale-105 transition-transform"
               >
                 {secondaryPipTargetId === 'local' ? (
-                  isVideoOn && localStream ? (
+                  isVideoOn && cameraActive && localStream ? (
                     <EdgeToEdgeVideo
                       stream={localStream}
                       muted={true}
