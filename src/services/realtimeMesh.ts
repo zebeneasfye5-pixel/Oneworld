@@ -19,6 +19,17 @@ import {
 
 const livekitVideoTrackRegistry = new Map<string, RemoteVideoTrack>();
 
+export type VideoClarityMode = 'auto' | 'night' | 'day';
+const VIDEO_CLARITY_STORAGE_KEY = 'ow_video_clarity_mode';
+
+function loadSavedClarityMode(): VideoClarityMode {
+  try {
+    const raw = localStorage.getItem(VIDEO_CLARITY_STORAGE_KEY);
+    if (raw === 'night' || raw === 'day' || raw === 'auto') return raw;
+  } catch {}
+  return 'auto';
+}
+
 export function getBaseUserId(id?: string | null): string {
   return String(id || '').split('__')[0].trim();
 }
@@ -131,42 +142,74 @@ function loadCachedIceConfig(): RTCConfiguration {
 }
 
 /**
- * Tune Opus SDP parameters for low-bandwidth mobile stability:
- * - usedtx=1 saves bandwidth during silence (discontinuous transmission)
- * - useinbandfec=1 recovers dropped cellular packets seamlessly
- * - minptime=20 avoids 100 pps mobile radio overhead & jitter starvation
- * - maxaveragebitrate=24000 keeps audio crystal-clear without stalling weak 3G/LTE networks
+ * Tune Opus audio & WebRTC video SDP parameters:
+ * - Opus: usedtx=1, useinbandfec=1, minptime=20, maxaveragebitrate=32000
+ * - Video: high start/min/max bitrates so WebRTC opens razor-sharp immediately without blurry ramp-up
  */
 function optimizeSdpForVoice(sdp?: string): string | undefined {
   if (!sdp) return sdp;
   try {
-    const opusMatch = sdp.match(/a=rtpmap:(\d+)\s+opus\/48000\/2/i);
-    if (!opusMatch) return sdp;
-    const pt = opusMatch[1];
-    const fmtpRegex = new RegExp(`a=fmtp:${pt}\\s+([^\\r\\n]+)`, 'i');
-    const extraParams = 'minptime=20;useinbandfec=1;usedtx=1;maxaveragebitrate=24000';
-    if (fmtpRegex.test(sdp)) {
-      return sdp.replace(fmtpRegex, (_m, existing) => {
-        const cleaned = existing
-          .split(';')
-          .map((s: string) => s.trim())
-          .filter(
-            (s: string) =>
-              s &&
-              !s.startsWith('maxaveragebitrate=') &&
-              !s.startsWith('usedtx=') &&
-              !s.startsWith('useinbandfec=') &&
-              !s.startsWith('minptime=') &&
-              !s.startsWith('cbr=')
-          );
-        cleaned.push(extraParams);
-        return `a=fmtp:${pt} ${cleaned.join(';')}`;
-      });
+    let tuned = sdp;
+
+    const opusMatch = tuned.match(/a=rtpmap:(\d+)\s+opus\/48000\/2/i);
+    if (opusMatch) {
+      const pt = opusMatch[1];
+      const fmtpRegex = new RegExp(`a=fmtp:${pt}\\s+([^\\r\\n]+)`, 'i');
+      const extraAudioParams = 'minptime=20;useinbandfec=1;usedtx=1;maxaveragebitrate=32000';
+      if (fmtpRegex.test(tuned)) {
+        tuned = tuned.replace(fmtpRegex, (_m, existing) => {
+          const cleaned = existing
+            .split(';')
+            .map((s: string) => s.trim())
+            .filter(
+              (s: string) =>
+                s &&
+                !s.startsWith('maxaveragebitrate=') &&
+                !s.startsWith('usedtx=') &&
+                !s.startsWith('useinbandfec=') &&
+                !s.startsWith('minptime=') &&
+                !s.startsWith('cbr=')
+            );
+          cleaned.push(extraAudioParams);
+          return `a=fmtp:${pt} ${cleaned.join(';')}`;
+        });
+      } else {
+        tuned = tuned.replace(
+          new RegExp(`a=rtpmap:${pt}\\s+opus\\/48000\\/2\\r?\\n`, 'i'),
+          (match) => `${match}a=fmtp:${pt} ${extraAudioParams}\r\n`
+        );
+      }
     }
-    return sdp.replace(
-      new RegExp(`a=rtpmap:${pt}\\s+opus\\/48000\\/2\\r?\\n`, 'i'),
-      (match) => `${match}a=fmtp:${pt} ${extraParams}\r\n`
-    );
+
+    const videoCodecMatches = Array.from(tuned.matchAll(/a=rtpmap:(\d+)\s+(VP8|VP9|H264|AV1)\/90000/gi));
+    const videoBitrateHint = 'x-google-min-bitrate=300;x-google-start-bitrate=1100;x-google-max-bitrate=2400';
+    for (const m of videoCodecMatches) {
+      const vpt = m[1];
+      const fmtpRegex = new RegExp(`a=fmtp:${vpt}\\s+([^\\r\\n]+)`, 'i');
+      if (fmtpRegex.test(tuned)) {
+        tuned = tuned.replace(fmtpRegex, (_full, existing) => {
+          const cleaned = existing
+            .split(';')
+            .map((s: string) => s.trim())
+            .filter(
+              (s: string) =>
+                s &&
+                !s.startsWith('x-google-min-bitrate=') &&
+                !s.startsWith('x-google-start-bitrate=') &&
+                !s.startsWith('x-google-max-bitrate=')
+            );
+          cleaned.push(videoBitrateHint);
+          return `a=fmtp:${vpt} ${cleaned.join(';')}`;
+        });
+      } else {
+        tuned = tuned.replace(
+          new RegExp(`a=rtpmap:${vpt}\\s+(?:VP8|VP9|H264|AV1)\\/90000\\r?\\n`, 'i'),
+          (match) => `${match}a=fmtp:${vpt} ${videoBitrateHint}\r\n`
+        );
+      }
+    }
+
+    return tuned;
   } catch {
     return sdp;
   }
@@ -183,13 +226,66 @@ function tuneSenderParams(sender: RTCRtpSender, kind: 'audio' | 'video', lowBand
       (params.encodings[0] as any).priority = 'high';
       (params.encodings[0] as any).networkPriority = 'high';
     } else {
-      (params as any).degradationPreference = 'maintain-framerate';
-      params.encodings[0].maxBitrate = lowBandwidth ? 140_000 : 350_000;
-      params.encodings[0].maxFramerate = lowBandwidth ? 15 : 24;
-      (params.encodings[0] as any).priority = 'low';
-      (params.encodings[0] as any).networkPriority = 'low';
+      (params as any).degradationPreference = lowBandwidth ? 'balanced' : 'maintain-resolution';
+      params.encodings[0].maxBitrate = lowBandwidth ? 550_000 : 1_800_000;
+      params.encodings[0].maxFramerate = lowBandwidth ? 24 : 30;
+      (params.encodings[0] as any).priority = 'medium';
+      (params.encodings[0] as any).networkPriority = 'medium';
     }
     sender.setParameters(params).catch(() => {});
+  } catch {}
+}
+
+function applyHardwareCameraEnhancements(
+  track: MediaStreamTrack | null | undefined,
+  clarityMode: VideoClarityMode
+) {
+  if (!track || track.kind !== 'video' || track.readyState !== 'live') return;
+  try {
+    if ('contentHint' in track) {
+      track.contentHint = 'motion';
+    }
+  } catch {}
+
+  try {
+    const caps = (typeof track.getCapabilities === 'function' ? track.getCapabilities() : null) as any;
+    if (!caps || typeof track.applyConstraints !== 'function') return;
+
+    const advancedConstraint: Record<string, any> = {};
+
+    if (Array.isArray(caps.focusMode) && caps.focusMode.includes('continuous')) {
+      advancedConstraint.focusMode = 'continuous';
+    }
+    if (Array.isArray(caps.exposureMode) && caps.exposureMode.includes('continuous')) {
+      advancedConstraint.exposureMode = 'continuous';
+    }
+    if (Array.isArray(caps.whiteBalanceMode) && caps.whiteBalanceMode.includes('continuous')) {
+      advancedConstraint.whiteBalanceMode = 'continuous';
+    }
+
+    if (
+      caps.exposureCompensation &&
+      typeof caps.exposureCompensation.min === 'number' &&
+      typeof caps.exposureCompensation.max === 'number'
+    ) {
+      const { min, max } = caps.exposureCompensation;
+      const desired = clarityMode === 'night' ? 1.2 : clarityMode === 'auto' ? 0.35 : 0;
+      advancedConstraint.exposureCompensation = Math.min(max, Math.max(min, desired));
+    }
+
+    if (caps.sharpness && typeof caps.sharpness.min === 'number' && typeof caps.sharpness.max === 'number') {
+      const { min, max } = caps.sharpness;
+      advancedConstraint.sharpness = min + (max - min) * 0.68;
+    }
+
+    if (caps.contrast && typeof caps.contrast.min === 'number' && typeof caps.contrast.max === 'number') {
+      const { min, max } = caps.contrast;
+      advancedConstraint.contrast = min + (max - min) * (clarityMode === 'night' ? 0.58 : 0.54);
+    }
+
+    if (Object.keys(advancedConstraint).length > 0) {
+      track.applyConstraints({ advanced: [advancedConstraint as any] }).catch(() => {});
+    }
   } catch {}
 }
 
@@ -225,8 +321,28 @@ export function useRealtimeRoom({
   const [cameraFacing, setCameraFacing] = useState<'user' | 'environment'>('user');
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [zoomLevel, setZoomLevel] = useState<number>(1);
+  const [videoClarityMode, setVideoClarityModeState] = useState<VideoClarityMode>(loadSavedClarityMode);
   const [remotePeers, setRemotePeers] = useState<Map<string, RemotePeerData>>(new Map());
   const [seatNumber, setSeatNumber] = useState<number | null>(null);
+
+  const videoClarityModeRef = useRef<VideoClarityMode>(videoClarityMode);
+  videoClarityModeRef.current = videoClarityMode;
+
+  const setVideoClarityMode = useCallback((mode: VideoClarityMode) => {
+    setVideoClarityModeState(mode);
+    videoClarityModeRef.current = mode;
+    try {
+      localStorage.setItem(VIDEO_CLARITY_STORAGE_KEY, mode);
+    } catch {}
+    const vTrack = localStreamRef.current?.getVideoTracks().find((t) => t.readyState === 'live');
+    applyHardwareCameraEnhancements(vTrack, mode);
+  }, []);
+
+  const cycleVideoClarityMode = useCallback(() => {
+    const order: VideoClarityMode[] = ['auto', 'night', 'day'];
+    const next = order[(order.indexOf(videoClarityModeRef.current) + 1) % order.length];
+    setVideoClarityMode(next);
+  }, [setVideoClarityMode]);
 
   const socketRef = useRef<WebSocket | null>(null);
   const livekitRoomRef = useRef<LiveKitRoom | null>(null);
@@ -607,6 +723,7 @@ export function useRealtimeRoom({
         tracks.push(micPub.track.mediaStreamTrack);
       }
       if (camPub?.track?.mediaStreamTrack && camPub.track.mediaStreamTrack.readyState === 'live') {
+        applyHardwareCameraEnhancements(camPub.track.mediaStreamTrack, videoClarityModeRef.current);
         tracks.push(camPub.track.mediaStreamTrack);
       }
 
@@ -689,7 +806,8 @@ export function useRealtimeRoom({
       const lkRoom = livekitRoomRef.current;
       try {
         await lkRoom.localParticipant.setCameraEnabled(!isVideoOffRef.current, {
-          resolution: VideoPresets.h360.resolution,
+          resolution: VideoPresets.h720.resolution,
+          frameRate: 30,
           facingMode: facing
         });
         if (!isMicMutedRef.current) {
@@ -729,6 +847,7 @@ export function useRealtimeRoom({
       existingLiveAudioTrack.enabled = !isMicMutedRef.current;
       if (existingLiveVideoTrack) {
         existingLiveVideoTrack.enabled = !isVideoOffRef.current;
+        applyHardwareCameraEnhancements(existingLiveVideoTrack, videoClarityModeRef.current);
       }
       setCameraError(null);
       setLocalStream(localStreamRef.current);
@@ -747,15 +866,15 @@ export function useRealtimeRoom({
     };
     const videoConstraint: MediaTrackConstraints = lowBandwidth
       ? {
-          width: { ideal: isPortrait ? 240 : 320, max: 480 },
-          height: { ideal: isPortrait ? 320 : 240, max: 480 },
-          frameRate: { ideal: 15, max: 18 },
+          width: { ideal: isPortrait ? 480 : 640, max: 960 },
+          height: { ideal: isPortrait ? 640 : 480, max: 960 },
+          frameRate: { ideal: 24, max: 24 },
           facingMode: facing
         }
       : {
-          width: { ideal: isPortrait ? 360 : 480, max: 640 },
-          height: { ideal: isPortrait ? 480 : 360, max: 640 },
-          frameRate: { ideal: 24, max: 30 },
+          width: { ideal: isPortrait ? 720 : 1280, max: 1920 },
+          height: { ideal: isPortrait ? 1280 : 720, max: 1920 },
+          frameRate: { ideal: 30, min: 15, max: 30 },
           facingMode: facing
         };
 
@@ -824,9 +943,11 @@ export function useRealtimeRoom({
     }
     if (activeVideoTrack && activeVideoTrack.readyState === 'live') {
       activeVideoTrack.enabled = !isVideoOffRef.current;
+      applyHardwareCameraEnhancements(activeVideoTrack, videoClarityModeRef.current);
       finalTracks.push(activeVideoTrack);
     } else if (existingLiveVideoTrack && !preserveExistingAudio && !isVideoOffRef.current) {
       existingLiveVideoTrack.enabled = true;
+      applyHardwareCameraEnhancements(existingLiveVideoTrack, videoClarityModeRef.current);
       finalTracks.push(existingLiveVideoTrack);
     }
 
@@ -866,9 +987,13 @@ export function useRealtimeRoom({
 
     const lowBw = isConstrainedNetwork();
     const canvas = document.createElement('canvas');
-    canvas.width = lowBw ? 200 : 320;
-    canvas.height = lowBw ? 150 : 240;
+    canvas.width = lowBw ? 320 : 560;
+    canvas.height = lowBw ? 240 : 420;
     const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+    }
     const hiddenVideo = document.createElement('video');
     hiddenVideo.muted = true;
     hiddenVideo.playsInline = true;
@@ -880,9 +1005,10 @@ export function useRealtimeRoom({
 
     let captureTrackId = '';
     let imageCaptureInstance: any = null;
-    const intervalMs = lowBw ? 180 : 75;
-    const maxBufferedBytes = lowBw ? 24000 : 48000;
-    const jpegQuality = lowBw ? 0.42 : 0.56;
+    const intervalMs = lowBw ? 140 : 70;
+    const maxBufferedBytes = lowBw ? 42000 : 96000;
+    const jpegQuality = lowBw ? 0.62 : 0.78;
+    const maxFrameLength = lowBw ? 65000 : 115000;
 
     const captureAndSendFrame = async () => {
       if (livekitActiveRef.current) return;
@@ -913,7 +1039,7 @@ export function useRealtimeRoom({
             ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
             bitmap.close?.();
             const frame = canvas.toDataURL('image/jpeg', jpegQuality);
-            if (frame && frame.length < 52000 && socketRef.current?.readyState === WebSocket.OPEN && !livekitActiveRef.current) {
+            if (frame && frame.length < maxFrameLength && socketRef.current?.readyState === WebSocket.OPEN && !livekitActiveRef.current) {
               socketRef.current.send(JSON.stringify({
                 type: 'relay-media-video',
                 frame,
@@ -937,7 +1063,7 @@ export function useRealtimeRoom({
         try {
           ctx.drawImage(hiddenVideo, 0, 0, canvas.width, canvas.height);
           const frame = canvas.toDataURL('image/jpeg', jpegQuality);
-          if (frame && frame.length < 52000 && socketRef.current?.readyState === WebSocket.OPEN && !livekitActiveRef.current) {
+          if (frame && frame.length < maxFrameLength && socketRef.current?.readyState === WebSocket.OPEN && !livekitActiveRef.current) {
             socketRef.current.send(JSON.stringify({
               type: 'relay-media-video',
               frame,
@@ -1070,7 +1196,8 @@ export function useRealtimeRoom({
             adaptiveStream: true,
             dynacast: true,
             videoCaptureDefaults: {
-              resolution: VideoPresets.h360.resolution,
+              resolution: VideoPresets.h720.resolution,
+              frameRate: 30,
               facingMode: cameraFacingRef.current
             },
             audioCaptureDefaults: {
@@ -1079,6 +1206,15 @@ export function useRealtimeRoom({
               autoGainControl: true
             },
             publishDefaults: {
+              simulcast: true,
+              videoCodec: 'vp8',
+              backupCodec: true,
+              videoEncoding: {
+                maxBitrate: 1_700_000,
+                maxFramerate: 30
+              },
+              videoSimulcastLayers: [VideoPresets.h540, VideoPresets.h216],
+              degradationPreference: 'maintain-resolution',
               dtx: true,
               red: true,
               audioPreset: { maxBitrate: 32_000 }
@@ -1174,7 +1310,8 @@ export function useRealtimeRoom({
 
           try {
             await lkRoom.localParticipant.setCameraEnabled(!isVideoOffRef.current, {
-              resolution: VideoPresets.h360.resolution,
+              resolution: VideoPresets.h720.resolution,
+              frameRate: 30,
               facingMode: cameraFacingRef.current
             });
           } catch (err: any) {
@@ -2167,7 +2304,8 @@ export function useRealtimeRoom({
       lkRoom.startAudio().catch(() => {});
       await lkRoom.localParticipant
         .setCameraEnabled(!newOffState, {
-          resolution: VideoPresets.h360.resolution,
+          resolution: VideoPresets.h720.resolution,
+          frameRate: 30,
           facingMode: cameraFacing
         })
         .catch(() => {});
@@ -2180,6 +2318,9 @@ export function useRealtimeRoom({
       if (localStreamRef.current) {
         localStreamRef.current.getVideoTracks().forEach((t) => {
           t.enabled = !newOffState;
+          if (!newOffState) {
+            applyHardwareCameraEnhancements(t, videoClarityModeRef.current);
+          }
         });
       }
     }
@@ -2202,16 +2343,17 @@ export function useRealtimeRoom({
       const camPub = lkRoom.localParticipant.getTrackPublication(Track.Source.Camera);
       if (camPub?.videoTrack) {
         await camPub.videoTrack
-          .restartTrack({ facingMode: nextFacing, resolution: VideoPresets.h360.resolution })
+          .restartTrack({ facingMode: nextFacing, resolution: VideoPresets.h720.resolution, frameRate: 30 })
           .catch(async () => {
             await lkRoom.localParticipant.setCameraEnabled(!isVideoOffRef.current, {
               facingMode: nextFacing,
-              resolution: VideoPresets.h360.resolution
+              resolution: VideoPresets.h720.resolution,
+              frameRate: 30
             });
           });
       } else if (!isVideoOffRef.current) {
         await lkRoom.localParticipant
-          .setCameraEnabled(true, { facingMode: nextFacing, resolution: VideoPresets.h360.resolution })
+          .setCameraEnabled(true, { facingMode: nextFacing, resolution: VideoPresets.h720.resolution, frameRate: 30 })
           .catch(() => {});
       }
       syncLiveKitLocalStream(lkRoom);
@@ -2359,6 +2501,9 @@ export function useRealtimeRoom({
     zoomIn,
     zoomOut,
     resetZoom,
+    videoClarityMode,
+    setVideoClarityMode,
+    cycleVideoClarityMode,
     seatNumber,
     claimSeatRealtime,
     leaveSeatRealtime,

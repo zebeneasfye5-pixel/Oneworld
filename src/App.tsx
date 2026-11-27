@@ -1153,6 +1153,8 @@ export default function App() {
             isSpeaking={realtime.isSpeaking}
             cameraFacing={realtime.cameraFacing}
             cameraError={realtime.cameraError}
+            clarityMode={realtime.videoClarityMode}
+            onCycleClarityMode={realtime.cycleVideoClarityMode}
             onToggleMic={realtime.toggleMic}
             onToggleVideo={realtime.toggleVideo}
             onFlipCamera={realtime.flipCamera}
@@ -1199,6 +1201,8 @@ export default function App() {
               isSpeaking={realtime.isSpeaking}
               cameraFacing={realtime.cameraFacing}
               cameraError={realtime.cameraError}
+              clarityMode={realtime.videoClarityMode}
+              onCycleClarityMode={realtime.cycleVideoClarityMode}
               onToggleMic={realtime.toggleMic}
               onToggleVideo={realtime.toggleVideo}
               onFlipCamera={realtime.flipCamera}

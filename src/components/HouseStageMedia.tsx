@@ -23,12 +23,15 @@ import {
   Layers,
   Globe2,
   Volume2,
-  Send
+  Send,
+  Sun,
+  Moon,
+  Sparkles
 } from 'lucide-react';
 import { UserProfile } from './AuthModal';
 import { AppLanguage, TRANSLATIONS } from '../i18n/translations';
 import { LiveSpeechMessage, LanguageCode } from '../types';
-import { RemotePeerData, getBaseUserId, isSameAccountId } from '../services/realtimeMesh';
+import { RemotePeerData, VideoClarityMode, getBaseUserId, isSameAccountId } from '../services/realtimeMesh';
 import { EdgeToEdgeVideo } from './EdgeToEdgeVideo';
 import { RemoteAudioPlayer } from './RemoteAudioPlayer';
 import { translateBatchWithGemini } from '../services/geminiService';
@@ -66,6 +69,8 @@ interface HouseStageMediaProps {
   isSpeaking?: boolean;
   cameraFacing?: 'user' | 'environment';
   cameraError?: string | null;
+  clarityMode?: VideoClarityMode;
+  onCycleClarityMode?: () => void;
   onToggleMic?: () => void;
   onToggleVideo?: () => void;
   onFlipCamera?: () => void;
@@ -100,6 +105,8 @@ export const HouseStageMedia: React.FC<HouseStageMediaProps> = ({
   isSpeaking = false,
   cameraFacing = 'user',
   cameraError = null,
+  clarityMode = 'auto',
+  onCycleClarityMode,
   onToggleMic,
   onToggleVideo,
   onFlipCamera,
@@ -553,6 +560,37 @@ export const HouseStageMedia: React.FC<HouseStageMediaProps> = ({
             </button>
           </div>
 
+          {onCycleClarityMode && (
+            <button
+              onClick={onCycleClarityMode}
+              className={`px-2.5 py-2 rounded-xl text-xs font-black transition-all cursor-pointer border flex items-center gap-1.5 ${
+                clarityMode === 'night'
+                  ? 'bg-indigo-500/25 text-indigo-200 border-indigo-400 ring-1 ring-indigo-400/50'
+                  : clarityMode === 'day'
+                  ? 'bg-amber-500/25 text-amber-200 border-amber-400 ring-1 ring-amber-400/50'
+                  : 'bg-slate-900 text-emerald-300 border-emerald-500/50 hover:bg-slate-800'
+              }`}
+              title="የቀን እና የማታ HD የምስል ጥራት (Auto / Night / Day)"
+            >
+              {clarityMode === 'night' ? (
+                <>
+                  <Moon className="w-3.5 h-3.5 text-indigo-300" />
+                  <span>ማታ HD</span>
+                </>
+              ) : clarityMode === 'day' ? (
+                <>
+                  <Sun className="w-3.5 h-3.5 text-amber-300" />
+                  <span>ቀን HD</span>
+                </>
+              ) : (
+                <>
+                  <Sparkles className="w-3.5 h-3.5 text-emerald-300" />
+                  <span>Auto HD</span>
+                </>
+              )}
+            </button>
+          )}
+
           <button
             onClick={() => setIsFullBodyMode(!isFullBodyMode)}
             className={`p-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer border ${
@@ -665,6 +703,7 @@ export const HouseStageMedia: React.FC<HouseStageMediaProps> = ({
                   muted={true}
                   mirror={false}
                   zoom={zoomScale}
+                  clarityMode={clarityMode}
                 />
               ) : (
                 <div className="w-full h-full flex flex-col items-center justify-center bg-slate-950 p-3">
@@ -697,6 +736,7 @@ export const HouseStageMedia: React.FC<HouseStageMediaProps> = ({
                   muted={true}
                   mirror={cameraFacing === 'user'}
                   zoom={zoomScale}
+                  clarityMode={clarityMode}
                 />
               ) : isVideoOn && !cameraActive ? (
                 <div className="w-full h-full bg-[#0a0d14] flex flex-col items-center justify-center p-4 gap-2 text-center">
@@ -1015,6 +1055,7 @@ export const HouseStageMedia: React.FC<HouseStageMediaProps> = ({
                         muted={true}
                         mirror={isTakenByMe && cameraFacing === 'user'}
                         zoom={1}
+                        clarityMode={clarityMode}
                       />
                       {isSpeakingNow && (
                         <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-amber-400 animate-ping pointer-events-none" />
@@ -1119,6 +1160,7 @@ export const HouseStageMedia: React.FC<HouseStageMediaProps> = ({
                     muted={true}
                     mirror={false}
                     zoom={fullscreenZoom}
+                    clarityMode={clarityMode}
                   />
                 ) : (
                   <div className="w-full h-full flex flex-col items-center justify-center bg-slate-950 p-6">
@@ -1137,6 +1179,7 @@ export const HouseStageMedia: React.FC<HouseStageMediaProps> = ({
                   muted={true}
                   mirror={cameraFacing === 'user'}
                   zoom={fullscreenZoom}
+                  clarityMode={clarityMode}
                 />
               ) : (
                 <div className="w-full h-full bg-slate-950 flex flex-col items-center justify-center p-4 gap-4">
@@ -1175,6 +1218,7 @@ export const HouseStageMedia: React.FC<HouseStageMediaProps> = ({
                       muted={true}
                       mirror={cameraFacing === 'user'}
                       zoom={1}
+                      clarityMode={clarityMode}
                     />
                   ) : (
                     <div className="w-full h-full flex items-center justify-center bg-slate-950">
@@ -1193,6 +1237,7 @@ export const HouseStageMedia: React.FC<HouseStageMediaProps> = ({
                       muted={true}
                       mirror={false}
                       zoom={1}
+                      clarityMode={clarityMode}
                     />
                   ) : (
                     <div className="w-full h-full flex items-center justify-center bg-slate-950">
@@ -1283,6 +1328,28 @@ export const HouseStageMedia: React.FC<HouseStageMediaProps> = ({
                   className="p-3.5 rounded-full bg-white/10 hover:bg-white/20 text-amber-400 transition-all cursor-pointer"
                 >
                   <RefreshCw className="w-5 h-5" />
+                </button>
+              )}
+
+              {onCycleClarityMode && (
+                <button
+                  onClick={onCycleClarityMode}
+                  title="የቀን እና የማታ HD የምስል ጥራት (Auto / Night / Day)"
+                  className={`p-3.5 rounded-full transition-all cursor-pointer ${
+                    clarityMode === 'night'
+                      ? 'bg-indigo-500/40 text-indigo-200 ring-1 ring-indigo-400'
+                      : clarityMode === 'day'
+                      ? 'bg-amber-500/35 text-amber-200 ring-1 ring-amber-400'
+                      : 'bg-emerald-500/25 text-emerald-300 ring-1 ring-emerald-400/60'
+                  }`}
+                >
+                  {clarityMode === 'night' ? (
+                    <Moon className="w-5 h-5" />
+                  ) : clarityMode === 'day' ? (
+                    <Sun className="w-5 h-5" />
+                  ) : (
+                    <Sparkles className="w-5 h-5" />
+                  )}
                 </button>
               )}
 
