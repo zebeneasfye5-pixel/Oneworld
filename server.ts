@@ -10,12 +10,19 @@ import { fileURLToPath } from 'url';
 import { GoogleGenAI, Type, ThinkingLevel } from '@google/genai';
 import { AccessToken } from 'livekit-server-sdk';
 import { Pool } from 'pg';
+import { Redis } from 'ioredis';
 import rateLimit from 'express-rate-limit';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
+const INSTANCE_ID = (process.env.INSTANCE_ID || '').trim() || `ow-${crypto.randomUUID()}`;
+const REDIS_CHANNEL_ROOM = 'oneworld:broadcast-room';
+const REDIS_CHANNEL_ALL = 'oneworld:broadcast-all';
+const REDIS_TRANSLATION_TTL_SEC = 24 * 60 * 60;
+const REDIS_TTS_TTL_SEC = 12 * 60 * 60;
+
 const app = express();
 app.set('trust proxy', 1);
 const server = http.createServer(app);
@@ -37,6 +44,105 @@ const translationCache = new Map<string, string>();
 const MAX_TRANSLATION_CACHE = 5000;
 const ttsCache = new Map<string, string>();
 const MAX_TTS_CACHE = 400;
+
+// ---------------------------------------------------------------------------
+// Horizontal Multi-Server Redis Pub/Sub & Distributed Cache Layer (ioredis)
+// ---------------------------------------------------------------------------
+const rawRedisUrl = (process.env.REDIS_URL || '').trim();
+let redisPub: Redis | null = null;
+let redisSub: Redis | null = null;
+let redisPubReady = false;
+let redisSubReady = false;
+let redisReady = false;
+
+function updateRedisReady() {
+  redisReady = redisPubReady && redisSubReady;
+}
+
+function createRedisClient(role: 'pub' | 'sub'): Redis | null {
+  if (!rawRedisUrl || rawRedisUrl.includes('MY_')) return null;
+  const useTls = rawRedisUrl.toLowerCase().startsWith('rediss://');
+  const client = new Redis(rawRedisUrl, {
+    lazyConnect: true,
+    maxRetriesPerRequest: 2,
+    enableReadyCheck: true,
+    connectTimeout: 6000,
+    ...(useTls ? { tls: { rejectUnauthorized: false } } : {}),
+    retryStrategy: (times: number) => {
+      if (times > 8) return 15000;
+      return Math.min(times * 500, 3000);
+    }
+  });
+  client.on('ready', () => {
+    if (role === 'pub') redisPubReady = true;
+    else redisSubReady = true;
+    updateRedisReady();
+  });
+  client.on('close', () => {
+    if (role === 'pub') redisPubReady = false;
+    else redisSubReady = false;
+    updateRedisReady();
+  });
+  client.on('end', () => {
+    if (role === 'pub') redisPubReady = false;
+    else redisSubReady = false;
+    updateRedisReady();
+  });
+  client.on('error', (err: any) => {
+    if (role === 'pub') redisPubReady = false;
+    else redisSubReady = false;
+    updateRedisReady();
+    console.warn(`[Redis ${role} Notice]`, err?.message || err);
+  });
+  return client;
+}
+
+async function initRedis(): Promise<void> {
+  if (!rawRedisUrl || rawRedisUrl.includes('MY_')) {
+    console.log('[Redis] REDIS_URL not set; running in single-instance mode.');
+    return;
+  }
+
+  redisPub = createRedisClient('pub');
+  redisSub = createRedisClient('sub');
+  if (!redisPub || !redisSub) return;
+
+  try {
+    redisSub.on('message', (channel: string, rawPayload: string) => {
+      try {
+        const parsed = JSON.parse(rawPayload);
+        if (!parsed || parsed.originInstanceId === INSTANCE_ID) {
+          return;
+        }
+        if (channel === REDIS_CHANNEL_ROOM && parsed.roomId && parsed.message) {
+          localBroadcastToRoom(String(parsed.roomId), parsed.message);
+        } else if (channel === REDIS_CHANNEL_ALL && parsed.message) {
+          localBroadcastAll(parsed.message);
+        }
+      } catch (err: any) {
+        console.warn('[Redis Sub Message Error]', err?.message || err);
+      }
+    });
+
+    await Promise.all([redisPub.connect(), redisSub.connect()]);
+    await redisSub.subscribe(REDIS_CHANNEL_ROOM, REDIS_CHANNEL_ALL);
+    redisPubReady = redisPub.status === 'ready';
+    redisSubReady = redisSub.status === 'ready';
+    updateRedisReady();
+    console.log(
+      `[Redis] Connected (TLS=${rawRedisUrl.toLowerCase().startsWith('rediss://')}) & subscribed on instance ${INSTANCE_ID}.`
+    );
+  } catch (err: any) {
+    console.warn('[Redis Init Notice] Falling back gracefully to single-instance mode:', err?.message || err);
+    redisPubReady = false;
+    redisSubReady = false;
+    updateRedisReady();
+    try { redisPub.disconnect(); } catch {}
+    try { redisSub.disconnect(); } catch {}
+    redisPub = null;
+    redisSub = null;
+  }
+}
 
 app.use(
   express.json({
@@ -1778,7 +1884,7 @@ function findSocketByUserId(userId: string, preferredRoomId?: string): WebSocket
   return null;
 }
 
-function broadcastToRoom(roomId: string, message: any, excludeWs?: WebSocket) {
+function localBroadcastToRoom(roomId: string, message: any, excludeWs?: WebSocket) {
   try {
     const room = rooms.get(roomId);
     if (!room) return;
@@ -1797,7 +1903,27 @@ function broadcastToRoom(roomId: string, message: any, excludeWs?: WebSocket) {
   }
 }
 
-function broadcastAll(message: any) {
+function broadcastToRoom(roomId: string, message: any, excludeWs?: WebSocket) {
+  localBroadcastToRoom(roomId, message, excludeWs);
+  if (redisPub && redisPubReady) {
+    try {
+      void redisPub
+        .publish(
+          REDIS_CHANNEL_ROOM,
+          JSON.stringify({
+            originInstanceId: INSTANCE_ID,
+            roomId,
+            message
+          })
+        )
+        .catch((err) => {
+          console.warn('[Redis Publish Room Warning]', err?.message || err);
+        });
+    } catch {}
+  }
+}
+
+function localBroadcastAll(message: any) {
   try {
     const data = JSON.stringify(message);
     for (const [ws] of clients.entries()) {
@@ -1811,6 +1937,25 @@ function broadcastAll(message: any) {
     }
   } catch (err) {
     console.error('[Broadcast All Error]', err);
+  }
+}
+
+function broadcastAll(message: any) {
+  localBroadcastAll(message);
+  if (redisPub && redisPubReady) {
+    try {
+      void redisPub
+        .publish(
+          REDIS_CHANNEL_ALL,
+          JSON.stringify({
+            originInstanceId: INSTANCE_ID,
+            message
+          })
+        )
+        .catch((err) => {
+          console.warn('[Redis Publish All Warning]', err?.message || err);
+        });
+    } catch {}
   }
 }
 
@@ -2676,6 +2821,69 @@ function setBoundedCache(map: Map<string, string>, maxSize: number, key: string,
   map.set(key, value);
 }
 
+function makeRedisCacheKey(prefix: string, rawKey: string): string {
+  const digest = crypto.createHash('sha256').update(rawKey).digest('hex');
+  return `${prefix}:${digest}`;
+}
+
+async function getDistributedTranslation(cacheKey: string): Promise<string | null> {
+  const local = translationCache.get(cacheKey);
+  if (local) return local;
+  if (redisPub && redisPubReady) {
+    try {
+      const remote = await redisPub.get(makeRedisCacheKey('ow:tr', cacheKey));
+      if (remote) {
+        setBoundedCache(translationCache, MAX_TRANSLATION_CACHE, cacheKey, remote);
+        return remote;
+      }
+    } catch {}
+  }
+  return null;
+}
+
+async function setDistributedTranslation(cacheKey: string, value: string): Promise<void> {
+  setBoundedCache(translationCache, MAX_TRANSLATION_CACHE, cacheKey, value);
+  if (redisPub && redisPubReady) {
+    try {
+      await redisPub.set(
+        makeRedisCacheKey('ow:tr', cacheKey),
+        value,
+        'EX',
+        REDIS_TRANSLATION_TTL_SEC
+      );
+    } catch {}
+  }
+}
+
+async function getDistributedTts(cacheKey: string): Promise<string | null> {
+  const local = ttsCache.get(cacheKey);
+  if (local) return local;
+  if (redisPub && redisPubReady) {
+    try {
+      const remote = await redisPub.get(makeRedisCacheKey('ow:tts', cacheKey));
+      if (remote) {
+        setBoundedCache(ttsCache, MAX_TTS_CACHE, cacheKey, remote);
+        return remote;
+      }
+    } catch {}
+  }
+  return null;
+}
+
+async function setDistributedTts(cacheKey: string, base64Audio: string): Promise<void> {
+  setBoundedCache(ttsCache, MAX_TTS_CACHE, cacheKey, base64Audio);
+  if (redisPub && redisPubReady) {
+    try {
+      await redisPub.set(
+        makeRedisCacheKey('ow:tts', cacheKey),
+        base64Audio,
+        'EX',
+        REDIS_TTS_TTL_SEC
+      );
+    } catch {}
+  }
+}
+
 async function generateLowLatencyTranslation(contents: string, config: any = {}) {
   if (!geminiClient) {
     throw new Error('GEMINI_API_KEY is not configured on the server.');
@@ -2716,7 +2924,7 @@ app.post('/api/translate', async (req: Request, res: Response) => {
 
   const cleanText = text.trim();
   const cacheKey = `${sourceLang || 'auto'}=>${targetLang}:${cleanText}`;
-  const cached = translationCache.get(cacheKey);
+  const cached = await getDistributedTranslation(cacheKey);
   if (cached) {
     return res.json({ translatedText: cached, cached: true });
   }
@@ -2743,7 +2951,7 @@ app.post('/api/translate', async (req: Request, res: Response) => {
       return res.status(502).json({ error: 'Empty translation from Gemini API' });
     }
 
-    setBoundedCache(translationCache, MAX_TRANSLATION_CACHE, cacheKey, translated);
+    void setDistributedTranslation(cacheKey, translated);
     return res.json({ translatedText: translated, cached: false });
   } catch (err: any) {
     const errMsg = err?.message || String(err);
@@ -2764,14 +2972,41 @@ async function translateBatchCore(
   const requested = requestedLangs.filter((l) => typeof l === 'string' && l !== sourceLang && LANG_NAMES[l]);
   if (requested.length === 0) return resolved;
 
-  const missing: string[] = [];
+  const missingFromLocal: string[] = [];
   for (const tgt of requested) {
     const cacheKey = `${sourceLang || 'auto'}=>${tgt}:${cleanText}`;
     const cached = translationCache.get(cacheKey);
     if (cached) {
       resolved[tgt] = cached;
     } else {
-      missing.push(tgt);
+      missingFromLocal.push(tgt);
+    }
+  }
+
+  let missing: string[] = missingFromLocal;
+  if (missingFromLocal.length > 0 && redisPub && redisPubReady) {
+    try {
+      const redisKeys = missingFromLocal.map((tgt) =>
+        makeRedisCacheKey('ow:tr', `${sourceLang || 'auto'}=>${tgt}:${cleanText}`)
+      );
+      const redisValues = await redisPub.mget(...redisKeys);
+      missing = [];
+      missingFromLocal.forEach((tgt, idx) => {
+        const val = redisValues[idx];
+        if (val) {
+          resolved[tgt] = val;
+          setBoundedCache(
+            translationCache,
+            MAX_TRANSLATION_CACHE,
+            `${sourceLang || 'auto'}=>${tgt}:${cleanText}`,
+            val
+          );
+        } else {
+          missing.push(tgt);
+        }
+      });
+    } catch {
+      missing = missingFromLocal;
     }
   }
 
@@ -2804,7 +3039,7 @@ async function translateBatchCore(
     const val = typeof parsed[code] === 'string' ? parsed[code].trim() : '';
     if (val) {
       resolved[code] = val;
-      setBoundedCache(translationCache, MAX_TRANSLATION_CACHE, `${sourceLang || 'auto'}=>${code}:${cleanText}`, val);
+      void setDistributedTranslation(`${sourceLang || 'auto'}=>${code}:${cleanText}`, val);
     }
   }
 
@@ -2849,7 +3084,7 @@ app.post('/api/tts', async (req: Request, res: Response) => {
   }
   const cleanText = text.trim().slice(0, 600);
   const cacheKey = `${lang}:${cleanText}`;
-  const cachedAudio = ttsCache.get(cacheKey);
+  const cachedAudio = await getDistributedTts(cacheKey);
   if (cachedAudio) {
     return res.json({ audioBase64: cachedAudio, mimeType: 'audio/wav', cached: true });
   }
@@ -2903,7 +3138,7 @@ app.post('/api/tts', async (req: Request, res: Response) => {
       return res.status(502).json({ error: 'No audio returned from TTS model' });
     }
 
-    setBoundedCache(ttsCache, MAX_TTS_CACHE, cacheKey, base64Audio);
+    void setDistributedTts(cacheKey, base64Audio);
     return res.json({ audioBase64: base64Audio, mimeType: 'audio/wav', cached: false });
   } catch (err: any) {
     const errMsg = err?.message || String(err);
@@ -3043,7 +3278,7 @@ app.post('/api/transcribe', async (req: Request, res: Response) => {
         const val = typeof rawMap[code] === 'string' ? rawMap[code].trim() : '';
         if (val) {
           resolved[code] = val;
-          setBoundedCache(translationCache, MAX_TRANSLATION_CACHE, `${sourceLang || 'auto'}=>${code}:${transcript}`, val);
+          void setDistributedTranslation(`${sourceLang || 'auto'}=>${code}:${transcript}`, val);
         }
       }
       translations = resolved;
@@ -3227,6 +3462,7 @@ app.get('/api/audit/summary', requireVaultAuth, async (_req: Request, res: Respo
     activeRooms: rooms.size,
     registeredAccounts,
     databaseConnected: dbReady,
+    redisConnected: redisReady,
     houseBreakdown,
     transactions,
     turnConfigured: !!(process.env.TURN_URL && !process.env.TURN_URL.includes('turn.example.com')),
@@ -3545,6 +3781,7 @@ app.get('/api/health', async (_req: Request, res: Response) => {
     connectedUsers: clients.size,
     registeredUsers,
     databaseConnected: dbReady,
+    redisConnected: redisReady,
     aiReady: !!geminiClient,
     wsMediaRelay: true,
     sfuConfigured: !!(
@@ -3620,7 +3857,7 @@ function sendCompressedFile(
 
 // Setup Vite middleware in dev or static serving with long-lived edge caching in production
 async function startServer() {
-  await initDatabase();
+  await Promise.all([initDatabase(), initRedis()]);
   const isProd = process.env.NODE_ENV === 'production';
   const distPath = path.resolve(__dirname, 'dist');
   const hasDist = fs.existsSync(distPath) && fs.existsSync(path.resolve(distPath, 'index.html'));
