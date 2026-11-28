@@ -71,6 +71,7 @@ interface HouseStageMediaProps {
   cameraError?: string | null;
   clarityMode?: VideoClarityMode;
   onCycleClarityMode?: () => void;
+  onOpenInvite?: () => void;
   onToggleMic?: () => void;
   onToggleVideo?: () => void;
   onFlipCamera?: () => void;
@@ -107,6 +108,7 @@ export const HouseStageMedia: React.FC<HouseStageMediaProps> = ({
   cameraError = null,
   clarityMode = 'auto',
   onCycleClarityMode,
+  onOpenInvite,
   onToggleMic,
   onToggleVideo,
   onFlipCamera,
@@ -588,6 +590,17 @@ export const HouseStageMedia: React.FC<HouseStageMediaProps> = ({
                   <span>Auto HD</span>
                 </>
               )}
+            </button>
+          )}
+
+          {onOpenInvite && (
+            <button
+              onClick={onOpenInvite}
+              className="px-2.5 py-2 rounded-xl text-xs font-black transition-all cursor-pointer border bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border-emerald-500/60 flex items-center gap-1.5 shadow-sm"
+              title="ከስልክ ኮንታክት፣ ቴሌግራም፣ ዋትስአፕ፣ ፌስቡክ እና ኢንስታግራም ሰዎችን ጋብዝ"
+            >
+              <UserPlus className="w-3.5 h-3.5 text-emerald-400" />
+              <span>ጋብዝ</span>
             </button>
           )}
 

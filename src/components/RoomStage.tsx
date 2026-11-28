@@ -31,7 +31,8 @@ import {
   ArrowLeft,
   Armchair,
   Sun,
-  Moon
+  Moon,
+  UserPlus
 } from 'lucide-react';
 import { UserProfile } from './AuthModal';
 import { translateBatchWithGemini } from '../services/geminiService';
@@ -62,6 +63,7 @@ interface RoomStageProps {
   cameraError?: string | null;
   clarityMode?: VideoClarityMode;
   onCycleClarityMode?: () => void;
+  onOpenInvite?: () => void;
   onToggleMic?: () => void;
   onToggleVideo?: () => void;
   onFlipCamera?: () => void;
@@ -97,6 +99,7 @@ export const RoomStage: React.FC<RoomStageProps> = ({
   cameraError = null,
   clarityMode = 'auto',
   onCycleClarityMode,
+  onOpenInvite,
   onToggleMic,
   onToggleVideo,
   onFlipCamera,
@@ -1092,6 +1095,17 @@ export const RoomStage: React.FC<RoomStageProps> = ({
                   >
                     <Armchair className="w-4 h-4" />
                     <span>{t.roomStage.takeASeat} ({firstOpenSeatNum})</span>
+                  </button>
+                )}
+
+                {onOpenInvite && (
+                  <button
+                    onClick={onOpenInvite}
+                    className="flex items-center gap-2 px-4 py-3 bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/50 rounded-2xl text-sm font-black transition-colors cursor-pointer shadow-md"
+                    title="ከስልክ ኮንታክት፣ ቴሌግራም፣ ዋትስአፕ፣ ፌስቡክ እና ኢንስታግራም ሰዎችን ጋብዝ"
+                  >
+                    <UserPlus className="w-4 h-4 text-emerald-400" />
+                    <span>ሰዎችን ጋብዝ</span>
                   </button>
                 )}
 

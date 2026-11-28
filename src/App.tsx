@@ -49,6 +49,7 @@ const FoundingCharterModal = lazy(() => import('./components/FoundingCharterModa
 const HouseSelectorModal = lazy(() => import('./components/HouseSelectorModal').then((m) => ({ default: m.HouseSelectorModal })));
 const RevenueFormulaModal = lazy(() => import('./components/RevenueFormulaModal').then((m) => ({ default: m.RevenueFormulaModal })));
 const AdminAuditDashboard = lazy(() => import('./admin/AdminAuditDashboard').then((m) => ({ default: m.AdminAuditDashboard })));
+const InviteAndShareModal = lazy(() => import('./components/InviteAndShareModal').then((m) => ({ default: m.InviteAndShareModal })));
 
 // Primary Foreground Live Social Agora: House 1 (Rendered eagerly)
 import { RoomStage } from './components/RoomStage';
@@ -103,7 +104,18 @@ const getHouseMeta = (houseKey: string, lang: AppLanguage) => {
 
 export default function App() {
   const [currentLang, setCurrentLang] = useState<AppLanguage>('am');
-  const [activeTarget, setActiveTarget] = useState<MainNavigationTarget>('h1');
+  const [activeTarget, setActiveTarget] = useState<MainNavigationTarget>(() => {
+    try {
+      if (typeof window !== 'undefined') {
+        const params = new URLSearchParams(window.location.search);
+        const houseParam = params.get('house');
+        if (houseParam && /^h(?:[1-9]|1[0-6])$/.test(houseParam)) {
+          return houseParam as MainNavigationTarget;
+        }
+      }
+    } catch {}
+    return 'h1';
+  });
   const houseMeta = (id: string) => getHouseMeta(id, currentLang);
 
   // Modals state
@@ -114,6 +126,7 @@ export default function App() {
   const [isHouseHubOpen, setIsHouseHubOpen] = useState(false);
   const [isRevenueFormulaOpen, setIsRevenueFormulaOpen] = useState(false);
   const [isAdminAuditOpen, setIsAdminAuditOpen] = useState(false);
+  const [isInviteOpen, setIsInviteOpen] = useState(false);
 
   // PWA Install State
   const [deferredInstallPrompt, setDeferredInstallPrompt] = useState<any>(null);
@@ -358,8 +371,25 @@ export default function App() {
     };
   }, []);
 
-  // Fetch server-persisted custom rooms on startup
+  // Fetch server-persisted custom rooms on startup & honor ?room= deep-link parameter
   useEffect(() => {
+    let deepLinkRoomId: string | null = null;
+    try {
+      if (typeof window !== 'undefined') {
+        const params = new URLSearchParams(window.location.search);
+        deepLinkRoomId = params.get('room');
+        const refParam = params.get('ref');
+        if (refParam) {
+          localStorage.setItem('oneworld_invited_by', refParam);
+        }
+      }
+    } catch {}
+
+    if (deepLinkRoomId) {
+      const initialMatch = INITIAL_ROOMS.find((r) => r.id === deepLinkRoomId);
+      if (initialMatch) setCurrentRoom(initialMatch);
+    }
+
     fetch(getApiUrl('/api/rooms'))
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
@@ -369,6 +399,10 @@ export default function App() {
             const newRooms = data.rooms.filter((r: Room) => r?.id && !seen.has(r.id));
             return newRooms.length > 0 ? [...newRooms, ...prev] : prev;
           });
+          if (deepLinkRoomId) {
+            const serverMatch = data.rooms.find((r: Room) => r?.id === deepLinkRoomId);
+            if (serverMatch) setCurrentRoom(serverMatch);
+          }
         }
       })
       .catch(() => {});
@@ -1021,6 +1055,7 @@ export default function App() {
         onOpenDrawer={() => setIsDrawerOpen(true)}
         onOpenBuilderVault={() => setIsBuilderVaultOpen(true)}
         onOpenAuth={() => setIsAuthOpen(true)}
+        onOpenInvite={() => setIsInviteOpen(true)}
         user={currentUser}
         onInstallPwa={handleInstallPwa}
         isInstallable={isInstallable}
@@ -1056,6 +1091,7 @@ export default function App() {
         onOpenBuilderVault={() => setIsBuilderVaultOpen(true)}
         onOpenCharter={() => setIsCharterOpen(true)}
         onOpenAdminAudit={() => setIsAdminAuditOpen(true)}
+        onOpenInvite={() => setIsInviteOpen(true)}
         onInstallPwa={handleInstallPwa}
         isInstallable={isInstallable}
         onLogout={handleLogout}
@@ -1125,6 +1161,28 @@ export default function App() {
             onClose={() => setIsAdminAuditOpen(false)}
           />
         )}
+
+        {/* Contacts & Social Direct Link Invite Modal */}
+        {isInviteOpen && (
+          <InviteAndShareModal
+            isOpen={isInviteOpen}
+            onClose={() => setIsInviteOpen(false)}
+            activeHouseId={activeTarget.startsWith('h') ? activeTarget : 'h1'}
+            activeHouseTitle={houseMeta(activeTarget.startsWith('h') ? activeTarget : 'h1').title}
+            activeRoomId={activeTarget === 'h1' ? currentRoom?.id : undefined}
+            activeRoomTitle={
+              activeTarget === 'h1' && currentRoom
+                ? currentLang === 'am'
+                  ? currentRoom.titleAm
+                  : currentRoom.titleEn || currentRoom.titleAm
+                : undefined
+            }
+            inviterName={currentUser?.fullName}
+            inviterId={currentUser?.idNumber}
+            currentLang={currentLang}
+            onShowToast={showToast}
+          />
+        )}
       </Suspense>
 
       {/* Main Content Dashboard */}
@@ -1155,6 +1213,7 @@ export default function App() {
             cameraError={realtime.cameraError}
             clarityMode={realtime.videoClarityMode}
             onCycleClarityMode={realtime.cycleVideoClarityMode}
+            onOpenInvite={() => setIsInviteOpen(true)}
             onToggleMic={realtime.toggleMic}
             onToggleVideo={realtime.toggleVideo}
             onFlipCamera={realtime.flipCamera}
@@ -1203,6 +1262,7 @@ export default function App() {
               cameraError={realtime.cameraError}
               clarityMode={realtime.videoClarityMode}
               onCycleClarityMode={realtime.cycleVideoClarityMode}
+              onOpenInvite={() => setIsInviteOpen(true)}
               onToggleMic={realtime.toggleMic}
               onToggleVideo={realtime.toggleVideo}
               onFlipCamera={realtime.flipCamera}

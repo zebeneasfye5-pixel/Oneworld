@@ -1,6 +1,6 @@
 import React from 'react';
 import { AppLanguage, APP_LANGUAGES, TRANSLATIONS } from '../i18n/translations';
-import { Globe, Wallet, ShieldCheck, Users, Menu, User, Smartphone } from 'lucide-react';
+import { Globe, Wallet, ShieldCheck, Users, Menu, User, Smartphone, UserPlus } from 'lucide-react';
 import { UserProfile } from './AuthModal';
 import { OneWorldLogo } from './OneWorldLogo';
 
@@ -15,6 +15,7 @@ interface HeaderProps {
   onOpenDrawer: () => void;
   onOpenBuilderVault: () => void;
   onOpenAuth: () => void;
+  onOpenInvite?: () => void;
   user: UserProfile | null;
   onInstallPwa?: () => void;
   isInstallable?: boolean;
@@ -28,6 +29,7 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenWallet,
   onOpenDrawer,
   onOpenAuth,
+  onOpenInvite,
   user,
   onInstallPwa
 }) => {
@@ -88,6 +90,18 @@ export const Header: React.FC<HeaderProps> = ({
               ))}
             </select>
           </label>
+
+          {/* Invite Contacts & Share Link Button */}
+          {onOpenInvite && (
+            <button
+              onClick={onOpenInvite}
+              className="flex items-center gap-1.5 px-2.5 sm:px-3 py-2 bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/60 text-emerald-300 rounded-xl text-xs font-black transition-all cursor-pointer shadow-sm"
+              title="ሰዎችን ከስልክ ኮንታክት፣ ቴሌግራም፣ ዋትስአፕ፣ ፌስቡክ እና ኢንስታግራም ጋብዝ"
+            >
+              <UserPlus className="w-4 h-4 text-emerald-400 flex-shrink-0" />
+              <span>ጋብዝ</span>
+            </button>
+          )}
 
           {/* PWA Install Button */}
           <button

@@ -24,7 +24,8 @@ import {
   ChevronRight,
   ShieldCheck,
   Wallet,
-  Globe
+  Globe,
+  UserPlus
 } from 'lucide-react';
 import { AppLanguage, TRANSLATIONS, APP_LANGUAGES } from '../i18n/translations';
 import { UserProfile } from './AuthModal';
@@ -64,6 +65,7 @@ interface MasterDrawerProps {
   onOpenBuilderVault: () => void;
   onOpenCharter: () => void;
   onOpenAdminAudit?: () => void;
+  onOpenInvite?: () => void;
   onInstallPwa: () => void;
   isInstallable: boolean;
   onLogout?: () => void;
@@ -85,6 +87,7 @@ export const MasterDrawer: React.FC<MasterDrawerProps> = ({
   onOpenBuilderVault,
   onOpenCharter,
   onOpenAdminAudit,
+  onOpenInvite,
   onInstallPwa,
   isInstallable,
   onLogout
@@ -303,6 +306,25 @@ export const MasterDrawer: React.FC<MasterDrawerProps> = ({
 
         {/* Bottom Drawer Actions */}
         <div className="p-3.5 border-t border-slate-800 bg-[#0f1422] space-y-2.5">
+          {/* Invite Contacts & Social Share */}
+          {onOpenInvite && (
+            <button
+              onClick={() => {
+                onClose();
+                onOpenInvite();
+              }}
+              className="w-full flex items-center justify-between gap-2 p-2.5 bg-emerald-950/50 hover:bg-emerald-900/50 border border-emerald-500/50 rounded-2xl text-xs font-black text-emerald-200 cursor-pointer transition-colors shadow-sm"
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <UserPlus className="w-4 h-4 text-emerald-400 flex-shrink-0" />
+                <span className="truncate">ሰዎችን ጋብዝ እና ሊንኩን አጋራ</span>
+              </div>
+              <span className="text-[10px] bg-emerald-500/20 text-emerald-300 px-2 py-0.5 rounded-lg border border-emerald-500/30 flex-shrink-0">
+                Contacts / Social
+              </span>
+            </button>
+          )}
+
           {/* Builder Sovereign Vault */}
           <button
             onClick={() => {
