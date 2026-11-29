@@ -18,6 +18,7 @@ interface PeerRingState {
 let sharedRelayPlaybackCtx: AudioContext | null = null;
 let sharedRelayGain: GainNode | null = null;
 let sharedPlaybackProcessor: ScriptProcessorNode | null = null;
+let activeCaptureCtx: AudioContext | null = null;
 let isDubbingDucked = false;
 let suppressedRelayPeers = new Set<string>();
 const peerRings = new Map<string, PeerRingState>();
@@ -44,9 +45,28 @@ if (typeof window !== 'undefined') {
   });
 }
 
+let playbackUnlockBound = false;
+
+function ensurePlaybackUnlockListeners(): void {
+  if (playbackUnlockBound || typeof window === 'undefined') return;
+  playbackUnlockBound = true;
+  const unlock = () => {
+    if (sharedRelayPlaybackCtx && sharedRelayPlaybackCtx.state === 'suspended') {
+      sharedRelayPlaybackCtx.resume().catch(() => {});
+    }
+    if (activeCaptureCtx && activeCaptureCtx.state === 'suspended') {
+      activeCaptureCtx.resume().catch(() => {});
+    }
+  };
+  window.addEventListener('pointerdown', unlock, { passive: true });
+  window.addEventListener('touchstart', unlock, { passive: true });
+  window.addEventListener('click', unlock, { passive: true });
+}
+
 function getOrCreatePlaybackCtx(): AudioContext | null {
   if (typeof window === 'undefined') return null;
   try {
+    ensurePlaybackUnlockListeners();
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
     if (!AudioCtx) return null;
@@ -122,6 +142,9 @@ function getOrCreatePlaybackCtx(): AudioContext | null {
 
 export function resumeRelayPlaybackAudio(): void {
   getOrCreatePlaybackCtx();
+  if (activeCaptureCtx && activeCaptureCtx.state === 'suspended') {
+    activeCaptureCtx.resume().catch(() => {});
+  }
 }
 
 function int16ToBase64(int16: Int16Array): string {
@@ -204,10 +227,20 @@ export function startRelayAudioCapture(
 
     const audioTrackStream = new MediaStream([stream.getAudioTracks()[0]]);
     captureCtx = new AudioCtx();
+    activeCaptureCtx = captureCtx;
     source = captureCtx.createMediaStreamSource(audioTrackStream);
     processor = captureCtx.createScriptProcessor(2048, 1, 1);
     silentGain = captureCtx.createGain();
     silentGain.gain.value = 0;
+
+    const unlockCaptureCtx = () => {
+      if (captureCtx && captureCtx.state === 'suspended') {
+        captureCtx.resume().catch(() => {});
+      }
+    };
+    window.addEventListener('pointerdown', unlockCaptureCtx, { passive: true });
+    window.addEventListener('touchstart', unlockCaptureCtx, { passive: true });
+    window.addEventListener('click', unlockCaptureCtx, { passive: true });
 
     let sampleAccumulator: number[] = [];
     const SEND_FRAME_SAMPLES = 1280; // 80ms @ 16kHz (~2.5KB per packet for ultra-smooth low-latency flow)
@@ -249,23 +282,29 @@ export function startRelayAudioCapture(
     source.connect(processor);
     processor.connect(silentGain);
     silentGain.connect(captureCtx.destination);
+
+    return () => {
+      stopped = true;
+      window.removeEventListener('pointerdown', unlockCaptureCtx);
+      window.removeEventListener('touchstart', unlockCaptureCtx);
+      window.removeEventListener('click', unlockCaptureCtx);
+      if (activeCaptureCtx === captureCtx) {
+        activeCaptureCtx = null;
+      }
+      try {
+        processor?.disconnect();
+        source?.disconnect();
+        silentGain?.disconnect();
+        if (captureCtx && captureCtx.state !== 'closed') {
+          captureCtx.close().catch(() => {});
+        }
+      } catch {
+        // ignore
+      }
+    };
   } catch {
     return () => {};
   }
-
-  return () => {
-    stopped = true;
-    try {
-      processor?.disconnect();
-      source?.disconnect();
-      silentGain?.disconnect();
-      if (captureCtx && captureCtx.state !== 'closed') {
-        captureCtx.close().catch(() => {});
-      }
-    } catch {
-      // ignore
-    }
-  };
 }
 
 /**

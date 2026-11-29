@@ -121,7 +121,9 @@ const ICE_CACHE_KEY = 'ow_ice_config_v3';
 const DEFAULT_ICE_CONFIG: RTCConfiguration = {
   iceServers: [
     { urls: 'stun:stun.cloudflare.com:3478' },
-    { urls: 'stun:stun.l.google.com:19302' }
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun1.l.google.com:19302' },
+    { urls: 'stun:stun2.l.google.com:19302' }
   ],
   iceCandidatePoolSize: 2,
   bundlePolicy: 'max-bundle',
@@ -315,7 +317,7 @@ export function useRealtimeRoom({
   const [isConnected, setIsConnected] = useState(false);
   const [onlineCount, setOnlineCount] = useState<number>(1);
   const [localStream, setLocalStream] = useState<MediaStream | null>(null);
-  const [isMicMuted, setIsMicMuted] = useState(true);
+  const [isMicMuted, setIsMicMuted] = useState(false);
   const [isVideoOff, setIsVideoOff] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [cameraFacing, setCameraFacing] = useState<'user' | 'environment'>('user');
@@ -354,12 +356,15 @@ export function useRealtimeRoom({
   const triggerRelayFrameRef = useRef<(() => void) | null>(null);
 
   const peerConnectionsRef = useRef<Map<string, RTCPeerConnection>>(new Map());
+  const negotiatedTracksRef = useRef<WeakMap<RTCPeerConnection, Set<string>>>(new WeakMap());
+  const pendingSyncPeersRef = useRef<Set<string>>(new Set());
   const iceCandidateQueueRef = useRef<Map<string, RTCIceCandidateInit[]>>(new Map());
   const iceConfigRef = useRef<RTCConfiguration>(loadCachedIceConfig());
+  const rtcConfigPromiseRef = useRef<Promise<void> | null>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
   const rawAudioTrackRef = useRef<MediaStreamTrack | null>(null);
 
-  // Single consolidated AudioContext for both far-field preamp and speaking detection
+  // Single consolidated AudioContext for speaking detection
   const sharedAudioCtxRef = useRef<AudioContext | null>(null);
   const micSourceNodeRef = useRef<MediaStreamAudioSourceNode | null>(null);
   const micDestNodeRef = useRef<MediaStreamAudioDestinationNode | null>(null);
@@ -390,7 +395,7 @@ export function useRealtimeRoom({
       ? `${currentUser.id}__${tabIdRef.current}`
       : `guest__${tabIdRef.current}`;
 
-  // Server Media Relay Tracking (Fallback only when LIVEKIT_URL is unconfigured)
+  // Server Media Relay Tracking (Fallback when LIVEKIT_URL is unconfigured or P2P NAT blocked)
   const p2pWatchdogTimersRef = useRef<Map<string, number>>(new Map());
   const relayIncomingPeersRef = useRef<Set<string>>(new Set());
   const relayOutgoingTargetsRef = useRef<Set<string>>(new Set());
@@ -449,10 +454,10 @@ export function useRealtimeRoom({
     }
   }, []);
 
-  // Load & cache STUN + TURN config and SFU status from backend (non-blocking)
+  // Load & cache STUN + TURN config and SFU status from backend (awaited with short cap before first PC)
   useEffect(() => {
     let cancelled = false;
-    fetch(getApiUrl('/api/rtc-config'))
+    const p = fetch(getApiUrl('/api/rtc-config'))
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (cancelled || !data) return;
@@ -471,19 +476,31 @@ export function useRealtimeRoom({
         }
       })
       .catch(() => {});
+    rtcConfigPromiseRef.current = p;
     return () => {
       cancelled = true;
     };
   }, []);
 
-  // Synchronizes localStream tracks cleanly onto a PeerConnection & sends re-offer ONLY when needed
+  // Synchronizes localStream tracks cleanly onto a PeerConnection & sends re-offer ONLY when stable & needed
   const syncTracksToPeer = useCallback((pc: RTCPeerConnection, targetPeerId: string) => {
     const stream = localStreamRef.current;
     if (!stream || stream.getTracks().length === 0 || pc.signalingState === 'closed') return;
 
+    if (pc.signalingState !== 'stable') {
+      pendingSyncPeersRef.current.add(targetPeerId);
+      return;
+    }
+    pendingSyncPeersRef.current.delete(targetPeerId);
+
     const lowBandwidth = isConstrainedNetwork();
     const transceivers = pc.getTransceivers ? pc.getTransceivers() : [];
     const senders = pc.getSenders();
+    let negotiated = negotiatedTracksRef.current.get(pc);
+    if (!negotiated) {
+      negotiated = new Set<string>();
+      negotiatedTracksRef.current.set(pc, negotiated);
+    }
     let needsRenegotiation = false;
 
     stream.getTracks().forEach((track) => {
@@ -495,6 +512,7 @@ export function useRealtimeRoom({
 
       if (existingSender) {
         const hadNoTrack = !existingSender.track;
+        const wasNegotiated = negotiated!.has(track.id);
         const directionWasRecvOrInactive =
           matchingTransceiver &&
           (matchingTransceiver.direction === 'recvonly' || matchingTransceiver.direction === 'inactive');
@@ -505,7 +523,7 @@ export function useRealtimeRoom({
           } catch {}
           needsRenegotiation = true;
         }
-        if (hadNoTrack) {
+        if (hadNoTrack || !wasNegotiated) {
           needsRenegotiation = true;
         }
         if (existingSender.track?.id !== track.id) {
@@ -521,6 +539,7 @@ export function useRealtimeRoom({
 
     if (needsRenegotiation && pc.signalingState === 'stable' && socketRef.current?.readyState === WebSocket.OPEN) {
       const user = currentUserRef.current;
+      stream.getTracks().forEach((t) => negotiated!.add(t.id));
       pc.createOffer()
         .then((offer) => {
           const tunedSdp = optimizeSdpForVoice(offer.sdp);
@@ -646,70 +665,14 @@ export function useRealtimeRoom({
     [getSharedAudioContext]
   );
 
-  // Far-Field Long-Range Microphone Booster using consolidated shared AudioContext
+  // Use clean hardware-processed microphone track directly so suspended AudioContext never silences outbound WebRTC voice
   const buildFarFieldAudioTrack = useCallback(
     (rawTrack: MediaStreamTrack): MediaStreamTrack => {
       rawAudioTrackRef.current = rawTrack;
-      try {
-        const ctx = getSharedAudioContext();
-        if (!ctx) return rawTrack;
-
-        if (micSourceNodeRef.current) {
-          try {
-            micSourceNodeRef.current.disconnect();
-          } catch {}
-          micSourceNodeRef.current = null;
-        }
-        if (micDestNodeRef.current) {
-          try {
-            micDestNodeRef.current.disconnect();
-          } catch {}
-          micDestNodeRef.current = null;
-        }
-
-        const src = ctx.createMediaStreamSource(new MediaStream([rawTrack]));
-        const highPass = ctx.createBiquadFilter();
-        highPass.type = 'highpass';
-        highPass.frequency.value = 85;
-
-        const preAmp = ctx.createGain();
-        preAmp.gain.value = 2.4;
-
-        const compressor = ctx.createDynamicsCompressor();
-        compressor.threshold.value = -34;
-        compressor.knee.value = 24;
-        compressor.ratio.value = 8;
-        compressor.attack.value = 0.003;
-        compressor.release.value = 0.22;
-
-        const makeupGain = ctx.createGain();
-        makeupGain.gain.value = 1.65;
-
-        const dest = ctx.createMediaStreamDestination();
-        src.connect(highPass);
-        highPass.connect(preAmp);
-        preAmp.connect(compressor);
-        compressor.connect(makeupGain);
-        makeupGain.connect(dest);
-
-        micSourceNodeRef.current = src;
-        micDestNodeRef.current = dest;
-
-        if (ctx.state === 'suspended') {
-          ctx.resume().catch(() => {});
-        }
-
-        const boostedTrack = dest.stream.getAudioTracks()[0];
-        if (boostedTrack) {
-          boostedTrack.enabled = !isMicMutedRef.current;
-          return boostedTrack;
-        }
-      } catch {
-        // Fallback safely to raw track
-      }
+      rawTrack.enabled = !isMicMutedRef.current;
       return rawTrack;
     },
-    [getSharedAudioContext]
+    []
   );
 
   // Sync localStream from active LiveKit room publications
@@ -860,7 +823,7 @@ export function useRealtimeRoom({
 
     const audioConstraint: MediaTrackConstraints = {
       echoCancellation: true,
-      noiseSuppression: false,
+      noiseSuppression: true,
       autoGainControl: true,
       channelCount: 1
     };
@@ -968,6 +931,9 @@ export function useRealtimeRoom({
     attachSpeakingAnalyser(mergedStream);
 
     peerConnectionsRef.current.forEach((pc, pid) => syncTracksToPeer(pc, pid));
+    if (relayOutgoingTargetsRef.current.size > 0) {
+      triggerRelayFrameRef.current?.();
+    }
     if (socketRef.current?.readyState === WebSocket.OPEN) {
       socketRef.current.send(JSON.stringify({
         type: 'media-ready',
@@ -987,8 +953,8 @@ export function useRealtimeRoom({
 
     const lowBw = isConstrainedNetwork();
     const canvas = document.createElement('canvas');
-    canvas.width = lowBw ? 320 : 560;
-    canvas.height = lowBw ? 240 : 420;
+    canvas.width = lowBw ? 280 : 420;
+    canvas.height = lowBw ? 210 : 315;
     const ctx = canvas.getContext('2d');
     if (ctx) {
       ctx.imageSmoothingEnabled = true;
@@ -1000,18 +966,42 @@ export function useRealtimeRoom({
     hiddenVideo.autoplay = true;
     hiddenVideo.setAttribute('playsinline', 'true');
     hiddenVideo.style.cssText =
-      'position:fixed;top:-10px;left:-10px;width:2px;height:2px;opacity:0.001;pointer-events:none;z-index:-1;';
+      'position:fixed;top:0;left:0;width:16px;height:16px;opacity:0.01;pointer-events:none;z-index:-1;';
     document.body.appendChild(hiddenVideo);
 
     let captureTrackId = '';
     let imageCaptureInstance: any = null;
-    const intervalMs = lowBw ? 140 : 70;
-    const maxBufferedBytes = lowBw ? 42000 : 96000;
-    const jpegQuality = lowBw ? 0.62 : 0.78;
-    const maxFrameLength = lowBw ? 65000 : 115000;
+    let captureInFlight = false;
+    const intervalMs = lowBw ? 140 : 85;
+    const maxBufferedBytes = lowBw ? 48000 : 120000;
+    const maxDim = lowBw ? 280 : 420;
+    const maxFrameLength = lowBw ? 68000 : 125000;
+
+    const encodeAdaptiveFrame = (srcW: number, srcH: number, drawFn: (w: number, h: number) => void): string | null => {
+      if (!ctx || srcW <= 0 || srcH <= 0) return null;
+      const scale = Math.min(1, maxDim / Math.max(srcW, srcH));
+      const targetW = Math.max(120, Math.round(srcW * scale));
+      const targetH = Math.max(120, Math.round(srcH * scale));
+      if (canvas.width !== targetW || canvas.height !== targetH) {
+        canvas.width = targetW;
+        canvas.height = targetH;
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+      }
+      drawFn(targetW, targetH);
+
+      const qualities = lowBw ? [0.58, 0.42, 0.30] : [0.70, 0.52, 0.36];
+      for (const q of qualities) {
+        const candidate = canvas.toDataURL('image/jpeg', q);
+        if (candidate && candidate.length < maxFrameLength) {
+          return candidate;
+        }
+      }
+      return canvas.toDataURL('image/jpeg', 0.28);
+    };
 
     const captureAndSendFrame = async () => {
-      if (livekitActiveRef.current) return;
+      if (captureInFlight || livekitActiveRef.current) return;
       const sock = socketRef.current;
       if (
         relayOutgoingTargetsRef.current.size === 0 ||
@@ -1026,51 +1016,66 @@ export function useRealtimeRoom({
       const videoTrack = localStreamRef.current.getVideoTracks().find((t) => t.readyState === 'live' && t.enabled);
       if (!videoTrack) return;
 
+      captureInFlight = true;
       let sent = false;
       try {
-        const ImageCaptureCtor = (window as any).ImageCapture;
-        if (ImageCaptureCtor) {
-          if (captureTrackId !== videoTrack.id) {
-            captureTrackId = videoTrack.id;
-            imageCaptureInstance = new ImageCaptureCtor(videoTrack);
+        try {
+          const ImageCaptureCtor = (window as any).ImageCapture;
+          if (ImageCaptureCtor) {
+            if (captureTrackId !== videoTrack.id) {
+              captureTrackId = videoTrack.id;
+              imageCaptureInstance = new ImageCaptureCtor(videoTrack);
+            }
+            if (imageCaptureInstance?.grabFrame) {
+              const bitmap = await Promise.race<any>([
+                imageCaptureInstance.grabFrame(),
+                new Promise((_, reject) => setTimeout(() => reject(new Error('grabFrame-timeout')), 220))
+              ]);
+              if (bitmap && bitmap.width > 0 && bitmap.height > 0) {
+                const frame = encodeAdaptiveFrame(bitmap.width, bitmap.height, (w, h) => {
+                  ctx.drawImage(bitmap, 0, 0, w, h);
+                });
+                bitmap.close?.();
+                if (frame && socketRef.current?.readyState === WebSocket.OPEN && !livekitActiveRef.current) {
+                  socketRef.current.send(JSON.stringify({
+                    type: 'relay-media-video',
+                    frame,
+                    targetPeerIds: Array.from(relayOutgoingTargetsRef.current)
+                  }));
+                  sent = true;
+                }
+              } else {
+                bitmap?.close?.();
+              }
+            }
           }
-          if (imageCaptureInstance?.grabFrame) {
-            const bitmap = await imageCaptureInstance.grabFrame();
-            ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-            bitmap.close?.();
-            const frame = canvas.toDataURL('image/jpeg', jpegQuality);
-            if (frame && frame.length < maxFrameLength && socketRef.current?.readyState === WebSocket.OPEN && !livekitActiveRef.current) {
+        } catch {
+          captureTrackId = '';
+          imageCaptureInstance = null;
+        }
+
+        if (sent || livekitActiveRef.current) return;
+
+        if (hiddenVideo.srcObject !== localStreamRef.current) {
+          hiddenVideo.srcObject = localStreamRef.current;
+          hiddenVideo.play().catch(() => {});
+        }
+        if (hiddenVideo.readyState >= 2 && hiddenVideo.videoWidth > 0) {
+          try {
+            const frame = encodeAdaptiveFrame(hiddenVideo.videoWidth, hiddenVideo.videoHeight, (w, h) => {
+              ctx.drawImage(hiddenVideo, 0, 0, w, h);
+            });
+            if (frame && socketRef.current?.readyState === WebSocket.OPEN && !livekitActiveRef.current) {
               socketRef.current.send(JSON.stringify({
                 type: 'relay-media-video',
                 frame,
                 targetPeerIds: Array.from(relayOutgoingTargetsRef.current)
               }));
-              sent = true;
             }
-          }
+          } catch {}
         }
-      } catch {
-        // fallback cleanly to DOM-mounted video capture below
-      }
-
-      if (sent || livekitActiveRef.current) return;
-
-      if (hiddenVideo.srcObject !== localStreamRef.current) {
-        hiddenVideo.srcObject = localStreamRef.current;
-        hiddenVideo.play().catch(() => {});
-      }
-      if (hiddenVideo.readyState >= 2 && hiddenVideo.videoWidth > 0) {
-        try {
-          ctx.drawImage(hiddenVideo, 0, 0, canvas.width, canvas.height);
-          const frame = canvas.toDataURL('image/jpeg', jpegQuality);
-          if (frame && frame.length < maxFrameLength && socketRef.current?.readyState === WebSocket.OPEN && !livekitActiveRef.current) {
-            socketRef.current.send(JSON.stringify({
-              type: 'relay-media-video',
-              frame,
-              targetPeerIds: Array.from(relayOutgoingTargetsRef.current)
-            }));
-          }
-        } catch {}
+      } finally {
+        captureInFlight = false;
       }
     };
 
@@ -1163,15 +1168,15 @@ export function useRealtimeRoom({
     livekitStatusRef.current = sfuConfiguredRef.current === false ? 'fallback' : 'pending';
 
     const initMediaTransport = async (): Promise<boolean> => {
-      // Zero-wait fast path: if SFU is not configured, acquire/reuse warm local media immediately without HTTP roundtrip
+      // Zero-wait fast path: if SFU is not configured, acquire/reuse warm local media immediately without blocking signaling
       if (sfuConfiguredRef.current === false) {
         livekitActiveRef.current = false;
         livekitStatusRef.current = 'fallback';
-        await acquireMedia(cameraFacingRef.current);
+        void acquireMedia(cameraFacingRef.current);
         return false;
       }
 
-      // If SFU availability is still unknown (cold open), start camera capture IMMEDIATELY in parallel with token check
+      // Start camera/mic acquisition immediately in parallel without letting getUserMedia block peer discovery
       const warmAcquirePromise =
         sfuConfiguredRef.current === null ? acquireMedia(cameraFacingRef.current) : null;
 
@@ -1228,7 +1233,10 @@ export function useRealtimeRoom({
           }
 
           if (warmAcquirePromise) {
-            await warmAcquirePromise.catch(() => null);
+            await Promise.race([
+              warmAcquirePromise.catch(() => null),
+              new Promise((r) => setTimeout(r, 1500))
+            ]);
           }
 
           // Release pre-warmed standalone tracks so LiveKit camera capture acquires cleanly with zero hardware lock
@@ -1308,6 +1316,7 @@ export function useRealtimeRoom({
 
           lkRoom.remoteParticipants.forEach((p) => syncLiveKitParticipant(p));
 
+          await new Promise((r) => setTimeout(r, 60));
           try {
             await lkRoom.localParticipant.setCameraEnabled(!isVideoOffRef.current, {
               resolution: VideoPresets.h720.resolution,
@@ -1318,6 +1327,15 @@ export function useRealtimeRoom({
             const denied = err?.name === 'NotAllowedError' || err?.name === 'PermissionDeniedError';
             if (denied) {
               setCameraError('የካሜራ ወይም የድምፅ ፍቃድ አልተሰጠም። እባክዎ በስልክዎ/ብራውዘርዎ ፍቃድ ይስጡ።');
+            } else {
+              await new Promise((r) => setTimeout(r, 250));
+              await lkRoom.localParticipant
+                .setCameraEnabled(!isVideoOffRef.current, {
+                  resolution: VideoPresets.h720.resolution,
+                  frameRate: 30,
+                  facingMode: cameraFacingRef.current
+                })
+                .catch(() => {});
             }
           }
 
@@ -1344,10 +1362,8 @@ export function useRealtimeRoom({
       if (!active) return false;
       livekitActiveRef.current = false;
       livekitStatusRef.current = 'fallback';
-      if (warmAcquirePromise) {
-        await warmAcquirePromise;
-      } else {
-        await acquireMedia(cameraFacingRef.current);
+      if (!warmAcquirePromise) {
+        void acquireMedia(cameraFacingRef.current);
       }
       return false;
     };
@@ -1409,7 +1425,11 @@ export function useRealtimeRoom({
     if (livekitActiveRef.current) return null;
     if (reuseExisting && peerConnectionsRef.current.has(targetPeerId)) {
       const existingPc = peerConnectionsRef.current.get(targetPeerId)!;
-      if (existingPc.signalingState !== 'closed' && existingPc.connectionState !== 'failed') {
+      if (
+        existingPc.signalingState !== 'closed' &&
+        existingPc.connectionState !== 'failed' &&
+        existingPc.iceConnectionState !== 'failed'
+      ) {
         return existingPc;
       }
     }
@@ -1427,12 +1447,15 @@ export function useRealtimeRoom({
 
     const pc = new RTCPeerConnection(iceConfigRef.current);
     peerConnectionsRef.current.set(targetPeerId, pc);
+    const negotiatedSet = new Set<string>();
+    negotiatedTracksRef.current.set(pc, negotiatedSet);
 
     const lowBandwidth = isConstrainedNetwork();
 
     if (localStreamRef.current && localStreamRef.current.getTracks().length > 0) {
       localStreamRef.current.getTracks().forEach((track) => {
         const sender = pc.addTrack(track, localStreamRef.current!);
+        negotiatedSet.add(track.id);
         tuneSenderParams(sender, track.kind === 'audio' ? 'audio' : 'video', lowBandwidth);
       });
     } else if (initiator) {
@@ -1442,8 +1465,8 @@ export function useRealtimeRoom({
       } catch {}
     }
 
-    // Fast remote display fallback (900ms without TURN / 1500ms with TURN) while WebRTC ICE + TURN
-    // keeps negotiating in background and calls stop-relay automatically once real P2P RTP packets flow
+    // Fast remote display fallback while WebRTC ICE + TURN keeps negotiating in background
+    // and automatically sends stop-relay once real P2P RTP packets flow
     const hasTurnServer = (iceConfigRef.current.iceServers || []).some((srv) => {
       const urls = Array.isArray(srv.urls) ? srv.urls.join(',') : String(srv.urls || '');
       return urls.includes('turn:') || urls.includes('turns:');
@@ -1457,12 +1480,14 @@ export function useRealtimeRoom({
       if (!hasAnyInboundP2P) {
         activateRelayForPeer(targetPeerId);
       }
-    }, hasTurnServer ? 1500 : 850);
+    }, hasTurnServer ? 2200 : 1000);
     p2pWatchdogTimersRef.current.set(targetPeerId, watchdog);
 
     pc.onsignalingstatechange = () => {
       if (pc.signalingState === 'stable') {
-        syncTracksToPeer(pc, targetPeerId);
+        if (pendingSyncPeersRef.current.has(targetPeerId) || localStreamRef.current?.getTracks().some((t) => !negotiatedTracksRef.current.get(pc)?.has(t.id))) {
+          syncTracksToPeer(pc, targetPeerId);
+        }
       }
     };
 
@@ -1815,8 +1840,11 @@ export function useRealtimeRoom({
                   callbacksRef.current.onRoomHistory(data.roomId || roomId, data.messages);
                 }
 
+                if (rtcConfigPromiseRef.current) {
+                  await Promise.race([rtcConfigPromiseRef.current, new Promise((r) => setTimeout(r, 700))]);
+                }
                 if (livekitStatusRef.current === 'pending' && livekitInitPromiseRef.current) {
-                  await livekitInitPromiseRef.current.catch(() => false);
+                  await Promise.race([livekitInitPromiseRef.current.catch(() => false), new Promise((r) => setTimeout(r, 900))]);
                 }
 
                 const usingLiveKit = livekitActiveRef.current;
@@ -1878,8 +1906,11 @@ export function useRealtimeRoom({
               case 'user-joined': {
                 const p = data.peer;
                 if (!p || p.id === selfPeerIdRef.current || isSameAccountId(p.id, currentUserRef.current.id)) return;
+                if (rtcConfigPromiseRef.current) {
+                  await Promise.race([rtcConfigPromiseRef.current, new Promise((r) => setTimeout(r, 700))]);
+                }
                 if (livekitStatusRef.current === 'pending' && livekitInitPromiseRef.current) {
-                  await livekitInitPromiseRef.current.catch(() => false);
+                  await Promise.race([livekitInitPromiseRef.current.catch(() => false), new Promise((r) => setTimeout(r, 900))]);
                 }
                 const usingLiveKit = livekitActiveRef.current;
                 setRemotePeers((prev) => {
@@ -2010,6 +2041,9 @@ export function useRealtimeRoom({
                   });
                 }
 
+                if (rtcConfigPromiseRef.current) {
+                  await Promise.race([rtcConfigPromiseRef.current, new Promise((r) => setTimeout(r, 700))]);
+                }
                 const pc = createPeerConnection(callerId, false, true);
                 if (!pc) break;
                 if (pc.signalingState === 'have-local-offer') {
@@ -2020,9 +2054,45 @@ export function useRealtimeRoom({
                 }
                 await pc.setRemoteDescription(new RTCSessionDescription(sdp));
                 await flushIceCandidates(callerId, pc);
+
+                // Ensure any local tracks acquired after initial PC creation are attached BEFORE creating the answer
+                const localStreamNow = localStreamRef.current;
+                if (localStreamNow && localStreamNow.getTracks().length > 0) {
+                  const lowBw = isConstrainedNetwork();
+                  const transceivers = pc.getTransceivers ? pc.getTransceivers() : [];
+                  const senders = pc.getSenders();
+                  localStreamNow.getTracks().forEach((track) => {
+                    const tr = transceivers.find(
+                      (t) => t.sender?.track?.kind === track.kind || t.receiver?.track?.kind === track.kind
+                    );
+                    const sender = tr?.sender || senders.find((s) => s.track?.kind === track.kind);
+                    if (sender) {
+                      if (tr && (tr.direction === 'recvonly' || tr.direction === 'inactive')) {
+                        try { tr.direction = 'sendrecv'; } catch {}
+                      }
+                      if (sender.track?.id !== track.id) {
+                        sender.replaceTrack(track).catch(() => {});
+                      }
+                      tuneSenderParams(sender, track.kind === 'audio' ? 'audio' : 'video', lowBw);
+                    } else {
+                      const newSender = pc.addTrack(track, localStreamNow);
+                      tuneSenderParams(newSender, track.kind === 'audio' ? 'audio' : 'video', lowBw);
+                    }
+                  });
+                }
+
                 const answer = await pc.createAnswer();
                 const tunedAnswerSdp = optimizeSdpForVoice(answer.sdp);
                 await pc.setLocalDescription({ type: answer.type, sdp: tunedAnswerSdp });
+
+                let nSet = negotiatedTracksRef.current.get(pc);
+                if (!nSet) {
+                  nSet = new Set<string>();
+                  negotiatedTracksRef.current.set(pc, nSet);
+                }
+                pc.getSenders().forEach((s) => {
+                  if (s.track?.id) nSet!.add(s.track.id);
+                });
 
                 if (ws.readyState === WebSocket.OPEN) {
                   ws.send(JSON.stringify({

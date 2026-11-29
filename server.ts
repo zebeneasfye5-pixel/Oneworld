@@ -20,8 +20,10 @@ const PORT = Number(process.env.PORT) || 3000;
 const INSTANCE_ID = (process.env.INSTANCE_ID || '').trim() || `ow-${crypto.randomUUID()}`;
 const REDIS_CHANNEL_ROOM = 'oneworld:broadcast-room';
 const REDIS_CHANNEL_ALL = 'oneworld:broadcast-all';
+const REDIS_CHANNEL_SIGNAL = 'oneworld:signal-peer';
 const REDIS_TRANSLATION_TTL_SEC = 24 * 60 * 60;
 const REDIS_TTS_TTL_SEC = 12 * 60 * 60;
+const REDIS_ROOM_PEERS_TTL_SEC = 2 * 60 * 60;
 
 const app = express();
 app.set('trust proxy', 1);
@@ -118,6 +120,16 @@ async function initRedis(): Promise<void> {
           localBroadcastToRoom(String(parsed.roomId), parsed.message);
         } else if (channel === REDIS_CHANNEL_ALL && parsed.message) {
           localBroadcastAll(parsed.message);
+        } else if (channel === REDIS_CHANNEL_SIGNAL && parsed.targetPeerId && parsed.message) {
+          const targetWs = findSocketByUserId(
+            String(parsed.targetPeerId),
+            parsed.roomId ? String(parsed.roomId) : undefined
+          );
+          if (targetWs && targetWs.readyState === WebSocket.OPEN) {
+            try {
+              targetWs.send(JSON.stringify(parsed.message));
+            } catch {}
+          }
         }
       } catch (err: any) {
         console.warn('[Redis Sub Message Error]', err?.message || err);
@@ -125,7 +137,7 @@ async function initRedis(): Promise<void> {
     });
 
     await Promise.all([redisPub.connect(), redisSub.connect()]);
-    await redisSub.subscribe(REDIS_CHANNEL_ROOM, REDIS_CHANNEL_ALL);
+    await redisSub.subscribe(REDIS_CHANNEL_ROOM, REDIS_CHANNEL_ALL, REDIS_CHANNEL_SIGNAL);
     redisPubReady = redisPub.status === 'ready';
     redisSubReady = redisSub.status === 'ready';
     updateRedisReady();
@@ -1318,21 +1330,99 @@ function isSameAccountUser(a?: string | null, b?: string | null): boolean {
   return baseA === baseB;
 }
 
+function roomPeersRedisKey(roomId: string): string {
+  return `ow:room-peers:${roomId}`;
+}
+
+async function redisUpsertRoomPeer(roomId: string, userMeta: PeerUser): Promise<void> {
+  if (!redisPub || !redisPubReady || !roomId || !userMeta?.id) return;
+  const key = roomPeersRedisKey(roomId);
+  try {
+    await redisPub.hset(
+      key,
+      userMeta.id,
+      JSON.stringify({ ...userMeta, instanceId: INSTANCE_ID, updatedAt: Date.now() })
+    );
+    await redisPub.expire(key, REDIS_ROOM_PEERS_TTL_SEC);
+  } catch {}
+}
+
+async function redisRemoveRoomPeer(roomId: string, userId: string): Promise<void> {
+  if (!redisPub || !redisPubReady || !roomId || !userId) return;
+  try {
+    await redisPub.hdel(roomPeersRedisKey(roomId), userId);
+  } catch {}
+}
+
+async function redisGetRoomPeers(roomId: string): Promise<Array<PeerUser & { instanceId?: string; updatedAt?: number }>> {
+  if (!redisPub || !redisPubReady || !roomId) return [];
+  try {
+    const raw = await redisPub.hgetall(roomPeersRedisKey(roomId));
+    const list: Array<PeerUser & { instanceId?: string; updatedAt?: number }> = [];
+    const now = Date.now();
+    for (const [peerId, val] of Object.entries(raw || {})) {
+      try {
+        const parsed = JSON.parse(val);
+        if (parsed && parsed.id) {
+          if (parsed.updatedAt && now - Number(parsed.updatedAt) > REDIS_ROOM_PEERS_TTL_SEC * 1000) {
+            void redisRemoveRoomPeer(roomId, peerId);
+            continue;
+          }
+          list.push(parsed);
+        }
+      } catch {}
+    }
+    return list;
+  } catch {
+    return [];
+  }
+}
+
+function sendToPeer(roomId: string | undefined, targetPeerId: string, message: any): void {
+  if (!targetPeerId) return;
+  const targetWs = findSocketByUserId(targetPeerId, roomId);
+  if (targetWs && targetWs.readyState === WebSocket.OPEN) {
+    try {
+      targetWs.send(JSON.stringify(message));
+    } catch {}
+    return;
+  }
+  if (redisPub && redisPubReady) {
+    try {
+      void redisPub
+        .publish(
+          REDIS_CHANNEL_SIGNAL,
+          JSON.stringify({
+            originInstanceId: INSTANCE_ID,
+            roomId: roomId || '',
+            targetPeerId,
+            message
+          })
+        )
+        .catch(() => {});
+    } catch {}
+  }
+}
+
 function cleanupSocket(ws: WebSocket) {
   const client = clients.get(ws);
   if (client) {
     const { roomId, userId } = client;
+    if (roomId && userId) {
+      void redisRemoveRoomPeer(roomId, userId);
+    }
     const room = rooms.get(roomId);
     if (room) {
       room.delete(ws);
       if (room.size === 0) {
         rooms.delete(roomId);
-      } else {
-        broadcastToRoom(roomId, {
-          type: 'user-left',
-          peerId: userId
-        });
       }
+    }
+    if (roomId && userId) {
+      broadcastToRoom(roomId, {
+        type: 'user-left',
+        peerId: userId
+      }, ws);
     }
     clients.delete(ws);
   }
@@ -1411,24 +1501,57 @@ wss.on('connection', (ws: WebSocket) => {
           // Remove client from any previous room
           const existing = clients.get(ws);
           if (existing && existing.roomId) {
+            if (existing.userId) {
+              void redisRemoveRoomPeer(existing.roomId, existing.userId);
+            }
             const oldRoom = rooms.get(existing.roomId);
             if (oldRoom) {
               oldRoom.delete(ws);
               if (oldRoom.size === 0) {
                 rooms.delete(existing.roomId);
-              } else {
-                broadcastToRoom(existing.roomId, {
-                  type: 'user-left',
-                  peerId: existing.userId
-                }, ws);
               }
+            }
+            broadcastToRoom(existing.roomId, {
+              type: 'user-left',
+              peerId: existing.userId
+            }, ws);
+          }
+
+          // Collect local + cross-instance peers from Redis (for multi-server horizontal scaling)
+          const remoteInstancePeers = await redisGetRoomPeers(roomId);
+          const localPeerIds = new Set<string>();
+          const existingRoom = rooms.get(roomId);
+          if (existingRoom) {
+            for (const memberWs of existingRoom) {
+              const cid = clients.get(memberWs)?.userId;
+              if (cid) localPeerIds.add(cid);
+            }
+          }
+
+          // Prune stale same-instance entries or previous sockets from the same authenticated account on other instances
+          const cleanRemotePeers: PeerUser[] = [];
+          for (const rp of remoteInstancePeers) {
+            if (rp.id === user.id) continue;
+            if (rp.instanceId === INSTANCE_ID && !localPeerIds.has(rp.id)) {
+              void redisRemoveRoomPeer(roomId, rp.id);
+              continue;
+            }
+            if (isSameAccountUser(rp.id, user.id)) {
+              if (inheritedSeat === null && typeof rp.seatNumber === 'number') {
+                inheritedSeat = rp.seatNumber;
+              }
+              void redisRemoveRoomPeer(roomId, rp.id);
+              broadcastToRoom(roomId, { type: 'user-left', peerId: rp.id }, ws);
+              continue;
+            }
+            if (!localPeerIds.has(rp.id)) {
+              cleanRemotePeers.push(rp);
             }
           }
 
           // Collect seats currently held by other distinct participants in this room
           const maxSeatsInRoom = roomId === 'h4' ? 2 : 24;
           const occupiedSeats = new Set<number>();
-          const existingRoom = rooms.get(roomId);
           if (existingRoom) {
             for (const memberWs of existingRoom) {
               if (memberWs !== ws) {
@@ -1437,6 +1560,11 @@ wss.on('connection', (ws: WebSocket) => {
                   occupiedSeats.add(s);
                 }
               }
+            }
+          }
+          for (const rp of cleanRemotePeers) {
+            if (typeof rp.seatNumber === 'number' && rp.seatNumber >= 1) {
+              occupiedSeats.add(rp.seatNumber);
             }
           }
 
@@ -1486,29 +1614,31 @@ wss.on('connection', (ws: WebSocket) => {
             rooms.set(roomId, new Set());
           }
           rooms.get(roomId)!.add(ws);
+          void redisUpsertRoomPeer(roomId, clientData.userMeta);
 
-          // Collect all distinct current peers in this room except current user
+          // Collect all distinct current peers in this room (local + Redis remote instances) except current user
           const peersInRoom: PeerUser[] = [];
           const seenPeerAccounts = new Set<string>();
           const seenPeerSeats = new Set<number>();
+          const considerPeer = (meta?: PeerUser) => {
+            if (!meta || !meta.id || isSameAccountUser(meta.id, user.id)) return;
+            const baseKey = getBaseUserId(meta.id) || meta.id;
+            if (!baseKey.startsWith('guest') && seenPeerAccounts.has(baseKey)) return;
+            if (typeof meta.seatNumber === 'number' && seenPeerSeats.has(meta.seatNumber)) return;
+            seenPeerAccounts.add(baseKey);
+            if (typeof meta.seatNumber === 'number') {
+              seenPeerSeats.add(meta.seatNumber);
+            }
+            peersInRoom.push(meta);
+          };
+
           for (const memberWs of rooms.get(roomId)!) {
             if (memberWs !== ws) {
-              const meta = clients.get(memberWs)?.userMeta;
-              if (meta && meta.id && !isSameAccountUser(meta.id, user.id)) {
-                const baseKey = getBaseUserId(meta.id) || meta.id;
-                if (!baseKey.startsWith('guest') && seenPeerAccounts.has(baseKey)) {
-                  continue;
-                }
-                if (typeof meta.seatNumber === 'number' && seenPeerSeats.has(meta.seatNumber)) {
-                  continue;
-                }
-                seenPeerAccounts.add(baseKey);
-                if (typeof meta.seatNumber === 'number') {
-                  seenPeerSeats.add(meta.seatNumber);
-                }
-                peersInRoom.push(meta);
-              }
+              considerPeer(clients.get(memberWs)?.userMeta);
             }
+          }
+          for (const rp of cleanRemotePeers) {
+            considerPeer(rp);
           }
 
           const historyMsgs = await repoGetRoomMessages(roomId, 100).catch(
@@ -1540,43 +1670,37 @@ wss.on('connection', (ws: WebSocket) => {
         case 'webrtc-offer': {
           const { targetPeerId, sdp, caller } = payload;
           const sender = clients.get(ws);
-          const targetWs = findSocketByUserId(targetPeerId, sender?.roomId);
-          if (targetWs && targetWs.readyState === WebSocket.OPEN) {
-            targetWs.send(JSON.stringify({
-              type: 'webrtc-offer',
-              sdp,
-              callerId: caller?.id || sender?.userId,
-              caller: caller || sender?.userMeta
-            }));
-          }
+          if (!targetPeerId) break;
+          sendToPeer(sender?.roomId, String(targetPeerId), {
+            type: 'webrtc-offer',
+            sdp,
+            callerId: caller?.id || sender?.userId,
+            caller: caller || sender?.userMeta
+          });
           break;
         }
 
         case 'webrtc-answer': {
           const { targetPeerId, sdp, responderId } = payload;
           const sender = clients.get(ws);
-          const targetWs = findSocketByUserId(targetPeerId, sender?.roomId);
-          if (targetWs && targetWs.readyState === WebSocket.OPEN) {
-            targetWs.send(JSON.stringify({
-              type: 'webrtc-answer',
-              sdp,
-              responderId: responderId || sender?.userId
-            }));
-          }
+          if (!targetPeerId) break;
+          sendToPeer(sender?.roomId, String(targetPeerId), {
+            type: 'webrtc-answer',
+            sdp,
+            responderId: responderId || sender?.userId
+          });
           break;
         }
 
         case 'ice-candidate': {
           const { targetPeerId, candidate } = payload;
           const sender = clients.get(ws);
-          const targetWs = findSocketByUserId(targetPeerId, sender?.roomId);
-          if (targetWs && targetWs.readyState === WebSocket.OPEN) {
-            targetWs.send(JSON.stringify({
-              type: 'ice-candidate',
-              candidate,
-              senderId: sender?.userId
-            }));
-          }
+          if (!targetPeerId) break;
+          sendToPeer(sender?.roomId, String(targetPeerId), {
+            type: 'ice-candidate',
+            candidate,
+            senderId: sender?.userId
+          });
           break;
         }
 
@@ -1678,6 +1802,7 @@ wss.on('connection', (ws: WebSocket) => {
               }
             }
 
+            void redisUpsertRoomPeer(client.roomId, client.userMeta);
             broadcastToRoom(client.roomId, {
               type: 'peer-media-updated',
               peer: client.userMeta
@@ -1694,6 +1819,7 @@ wss.on('connection', (ws: WebSocket) => {
             if (payload.role) client.userMeta.role = String(payload.role);
             if (payload.preferredLang) client.userMeta.preferredLang = String(payload.preferredLang);
             if (client.roomId) {
+              void redisUpsertRoomPeer(client.roomId, client.userMeta);
               broadcastToRoom(client.roomId, {
                 type: 'peer-media-updated',
                 peer: client.userMeta
@@ -1708,6 +1834,7 @@ wss.on('connection', (ws: WebSocket) => {
           if (client && payload.preferredLang) {
             client.userMeta.preferredLang = String(payload.preferredLang);
             if (client.roomId) {
+              void redisUpsertRoomPeer(client.roomId, client.userMeta);
               broadcastToRoom(client.roomId, {
                 type: 'peer-media-updated',
                 peer: client.userMeta
@@ -1734,13 +1861,10 @@ wss.on('connection', (ws: WebSocket) => {
           const sender = clients.get(ws);
           const { targetPeerId } = payload;
           if (!sender?.userId || !targetPeerId) break;
-          const targetWs = findSocketByUserId(String(targetPeerId), sender.roomId);
-          if (targetWs && targetWs.readyState === WebSocket.OPEN) {
-            targetWs.send(JSON.stringify({
-              type: 'relay-requested',
-              fromPeerId: sender.userId
-            }));
-          }
+          sendToPeer(sender.roomId, String(targetPeerId), {
+            type: 'relay-requested',
+            fromPeerId: sender.userId
+          });
           break;
         }
 
@@ -1748,42 +1872,32 @@ wss.on('connection', (ws: WebSocket) => {
           const sender = clients.get(ws);
           const { targetPeerId } = payload;
           if (!sender?.userId || !targetPeerId) break;
-          const targetWs = findSocketByUserId(String(targetPeerId), sender.roomId);
-          if (targetWs && targetWs.readyState === WebSocket.OPEN) {
-            targetWs.send(JSON.stringify({
-              type: 'relay-stopped',
-              fromPeerId: sender.userId
-            }));
-          }
+          sendToPeer(sender.roomId, String(targetPeerId), {
+            type: 'relay-stopped',
+            fromPeerId: sender.userId
+          });
           break;
         }
 
         case 'relay-media-audio': {
           const sender = clients.get(ws);
           if (!sender?.roomId || !sender.userId || !payload.pcm16) break;
-          const outMsg = JSON.stringify({
+          const msgObj = {
             type: 'relay-media-audio',
             peerId: sender.userId,
             pcm16: payload.pcm16,
             sampleRate: Number(payload.sampleRate) || 16000
-          });
+          };
           const targets: string[] | undefined = Array.isArray(payload.targetPeerIds) ? payload.targetPeerIds : undefined;
           if (targets && targets.length > 0) {
             for (const tid of targets) {
-              const tWs = findSocketByUserId(String(tid), sender.roomId);
-              if (tWs && tWs !== ws && tWs.readyState === WebSocket.OPEN) {
-                try { tWs.send(outMsg); } catch {}
+              const targetId = String(tid);
+              if (targetId && targetId !== sender.userId) {
+                sendToPeer(sender.roomId, targetId, msgObj);
               }
             }
           } else {
-            const room = rooms.get(sender.roomId);
-            if (room) {
-              for (const memberWs of room) {
-                if (memberWs !== ws && memberWs.readyState === WebSocket.OPEN) {
-                  try { memberWs.send(outMsg); } catch {}
-                }
-              }
-            }
+            broadcastToRoom(sender.roomId, msgObj, ws);
           }
           break;
         }
@@ -1791,28 +1905,21 @@ wss.on('connection', (ws: WebSocket) => {
         case 'relay-media-video': {
           const sender = clients.get(ws);
           if (!sender?.roomId || !sender.userId || !payload.frame) break;
-          const outMsg = JSON.stringify({
+          const msgObj = {
             type: 'relay-media-video',
             peerId: sender.userId,
             frame: payload.frame
-          });
+          };
           const targets: string[] | undefined = Array.isArray(payload.targetPeerIds) ? payload.targetPeerIds : undefined;
           if (targets && targets.length > 0) {
             for (const tid of targets) {
-              const tWs = findSocketByUserId(String(tid), sender.roomId);
-              if (tWs && tWs !== ws && tWs.readyState === WebSocket.OPEN) {
-                try { tWs.send(outMsg); } catch {}
+              const targetId = String(tid);
+              if (targetId && targetId !== sender.userId) {
+                sendToPeer(sender.roomId, targetId, msgObj);
               }
             }
           } else {
-            const room = rooms.get(sender.roomId);
-            if (room) {
-              for (const memberWs of room) {
-                if (memberWs !== ws && memberWs.readyState === WebSocket.OPEN) {
-                  try { memberWs.send(outMsg); } catch {}
-                }
-              }
-            }
+            broadcastToRoom(sender.roomId, msgObj, ws);
           }
           break;
         }
@@ -1822,6 +1929,7 @@ wss.on('connection', (ws: WebSocket) => {
           if (sender?.roomId) {
             if (payload.hasAudio !== undefined) sender.userMeta.isMuted = payload.isMuted ?? sender.userMeta.isMuted;
             if (payload.isVideoOn !== undefined) sender.userMeta.isVideoOn = payload.isVideoOn;
+            void redisUpsertRoomPeer(sender.roomId, sender.userMeta);
             broadcastToRoom(sender.roomId, {
               type: 'peer-media-ready',
               peerId: sender.userId,

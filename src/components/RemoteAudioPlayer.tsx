@@ -20,6 +20,8 @@ export const RemoteAudioPlayer: React.FC<RemoteAudioPlayerProps> = ({ stream, su
   const dubbingDuckedRef = useRef<boolean>(false);
   const [autoplayBlocked, setAutoplayBlocked] = useState(false);
 
+  const autoplayBlockedRef = useRef<boolean>(false);
+  autoplayBlockedRef.current = autoplayBlocked;
   suppressRef.current = suppressRawAudio;
 
   useEffect(() => {
@@ -40,20 +42,24 @@ export const RemoteAudioPlayer: React.FC<RemoteAudioPlayerProps> = ({ stream, su
         .sort()
         .join(',');
 
-    const tryPlay = () => {
+    const tryPlay = (forcePlay = false) => {
       const target = audioRef.current;
       if (!target || !stream) return;
 
       const sig = getAudioSignature(stream);
-      if (target.srcObject !== stream && (!sig || sig !== lastAudioSigRef.current || !target.srcObject)) {
+      if (target.srcObject !== stream || (sig && sig !== lastAudioSigRef.current)) {
         lastAudioSigRef.current = sig;
-        target.srcObject = stream;
+        if (target.srcObject !== stream) {
+          target.srcObject = stream;
+        }
       }
 
       target.muted = suppressRef.current;
       target.volume = suppressRef.current ? 0 : (dubbingDuckedRef.current ? 0.12 : 1.0);
 
-      if (target.paused) {
+      if (stream.getAudioTracks().length === 0) return;
+
+      if (target.paused || forcePlay) {
         const playPromise = target.play();
         if (playPromise && typeof playPromise.then === 'function') {
           playPromise
@@ -66,7 +72,7 @@ export const RemoteAudioPlayer: React.FC<RemoteAudioPlayerProps> = ({ stream, su
     const handleGestureUnlock = () => {
       const target = audioRef.current;
       if (!target) return;
-      if (autoplayBlocked || target.paused) {
+      if (autoplayBlockedRef.current || target.paused) {
         target
           .play()
           .then(() => setAutoplayBlocked(false))
@@ -83,13 +89,26 @@ export const RemoteAudioPlayer: React.FC<RemoteAudioPlayerProps> = ({ stream, su
       target.volume = suppressRef.current ? 0 : (dubbingDuckedRef.current ? 0.12 : 1.0);
     };
 
+    const handleTrackUnmute = () => {
+      tryPlay(true);
+    };
+
+    const bindTrackListeners = () => {
+      stream.getAudioTracks().forEach((tr) => {
+        tr.removeEventListener('unmute', handleTrackUnmute);
+        tr.addEventListener('unmute', handleTrackUnmute);
+      });
+    };
+
     const handleTrackAdd = (ev: MediaStreamTrackEvent) => {
       if (ev.track.kind === 'audio') {
         lastAudioSigRef.current = '';
-        tryPlay();
+        bindTrackListeners();
+        tryPlay(true);
       }
     };
 
+    bindTrackListeners();
     tryPlay();
     stream.addEventListener('addtrack', handleTrackAdd);
     window.addEventListener('pointerdown', handleGestureUnlock, { passive: true });
@@ -98,13 +117,14 @@ export const RemoteAudioPlayer: React.FC<RemoteAudioPlayerProps> = ({ stream, su
     window.addEventListener('oneworld:dubbing-state', handleDubbingState as EventListener);
 
     return () => {
+      stream.getAudioTracks().forEach((tr) => tr.removeEventListener('unmute', handleTrackUnmute));
       stream.removeEventListener('addtrack', handleTrackAdd);
       window.removeEventListener('pointerdown', handleGestureUnlock);
       window.removeEventListener('touchstart', handleGestureUnlock);
       window.removeEventListener('click', handleGestureUnlock);
       window.removeEventListener('oneworld:dubbing-state', handleDubbingState as EventListener);
     };
-  }, [stream, autoplayBlocked]);
+  }, [stream]);
 
   if (!stream) return null;
 
@@ -120,7 +140,7 @@ export const RemoteAudioPlayer: React.FC<RemoteAudioPlayerProps> = ({ stream, su
             el.play().catch(() => {});
           }
         }}
-        className="hidden"
+        className="fixed -top-10 -left-10 w-px h-px opacity-0 pointer-events-none"
       />
       {autoplayBlocked && (
         <button

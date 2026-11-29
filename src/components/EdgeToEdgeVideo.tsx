@@ -81,6 +81,9 @@ export const EdgeToEdgeVideo: React.FC<EdgeToEdgeVideoProps> = ({
       return;
     }
 
+    video.muted = muted;
+    video.playsInline = true;
+    video.autoplay = true;
     const detachLiveKit = attachLiveKitVideoIfRegistered(stream, video);
     if (!detachLiveKit && video.srcObject !== stream) {
       video.srcObject = stream;
@@ -106,12 +109,23 @@ export const EdgeToEdgeVideo: React.FC<EdgeToEdgeVideoProps> = ({
       }
       recalculateCover();
     };
-    const vTrack = stream.getVideoTracks()[0];
-    vTrack?.addEventListener('unmute', handleTrackChange);
-    stream.addEventListener('addtrack', handleTrackChange);
+    const bindVideoTrackUnmute = () => {
+      stream.getVideoTracks().forEach((vt) => {
+        vt.removeEventListener('unmute', handleTrackChange);
+        vt.addEventListener('unmute', handleTrackChange);
+      });
+    };
+    const handleAddTrack = (ev: MediaStreamTrackEvent) => {
+      if (ev.track.kind === 'video') {
+        bindVideoTrackUnmute();
+        handleTrackChange();
+      }
+    };
+    bindVideoTrackUnmute();
+    stream.addEventListener('addtrack', handleAddTrack);
     return () => {
-      vTrack?.removeEventListener('unmute', handleTrackChange);
-      stream.removeEventListener('addtrack', handleTrackChange);
+      stream.getVideoTracks().forEach((vt) => vt.removeEventListener('unmute', handleTrackChange));
+      stream.removeEventListener('addtrack', handleAddTrack);
       detachLiveKit?.();
     };
   }, [stream, muted, recalculateCover]);
@@ -276,7 +290,7 @@ export const EdgeToEdgeVideo: React.FC<EdgeToEdgeVideoProps> = ({
         onPlaying={recalculateCover}
         style={{
           ...videoStyle,
-          opacity: hasLiveVideoStream ? 1 : 0
+          opacity: hasLiveVideoStream && (!showRelayOverlay || hasDecodedVideoFrame) ? 1 : 0
         }}
       />
       {showRelayOverlay && (
