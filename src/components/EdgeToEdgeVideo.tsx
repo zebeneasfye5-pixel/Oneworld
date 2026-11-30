@@ -4,6 +4,7 @@ import { attachLiveKitVideoIfRegistered, VideoClarityMode } from '../services/re
 interface EdgeToEdgeVideoProps {
   stream: MediaStream | null | undefined;
   fallbackFrame?: string | null;
+  posterUrl?: string | null;
   muted?: boolean;
   mirror?: boolean;
   zoom?: number;
@@ -28,6 +29,7 @@ function classifyLuminance(luma: number): LightCondition {
 export const EdgeToEdgeVideo: React.FC<EdgeToEdgeVideoProps> = ({
   stream,
   fallbackFrame = null,
+  posterUrl = null,
   muted = false,
   mirror = false,
   zoom = 1,
@@ -272,12 +274,22 @@ export const EdgeToEdgeVideo: React.FC<EdgeToEdgeVideoProps> = ({
       };
 
   const showRelayOverlay = !!fallbackFrame && (!hasLiveVideoStream || !hasDecodedVideoFrame);
+  const showConnectingPoster = !!posterUrl && !showRelayOverlay && (!hasLiveVideoStream || !hasDecodedVideoFrame);
 
   return (
     <div
       ref={containerRef}
-      className={`relative w-full h-full overflow-hidden bg-black ${className}`}
+      className={`relative w-full h-full overflow-hidden bg-slate-950 ${className}`}
     >
+      {showConnectingPoster && (
+        <div className="absolute inset-0 z-0 flex items-center justify-center bg-slate-950">
+          <img
+            src={posterUrl!}
+            alt=""
+            className="w-20 h-20 sm:w-24 sm:h-24 rounded-full object-cover border-2 border-emerald-400/70 animate-pulse shadow-2xl"
+          />
+        </div>
+      )}
       <video
         ref={videoRef}
         autoPlay
@@ -290,7 +302,7 @@ export const EdgeToEdgeVideo: React.FC<EdgeToEdgeVideoProps> = ({
         onPlaying={recalculateCover}
         style={{
           ...videoStyle,
-          opacity: hasLiveVideoStream && (!showRelayOverlay || hasDecodedVideoFrame) ? 1 : 0
+          opacity: hasLiveVideoStream && hasDecodedVideoFrame ? 1 : 0
         }}
       />
       {showRelayOverlay && (

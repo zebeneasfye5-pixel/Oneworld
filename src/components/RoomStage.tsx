@@ -564,6 +564,7 @@ export const RoomStage: React.FC<RoomStageProps> = ({
                       <EdgeToEdgeVideo
                         stream={primaryRemotePeer.stream}
                         fallbackFrame={primaryRemotePeer.relayVideoFrame}
+                        posterUrl={primaryRemotePeer.avatar}
                         muted={true}
                         mirror={false}
                         zoom={zoomScale}
@@ -822,6 +823,7 @@ export const RoomStage: React.FC<RoomStageProps> = ({
                         <EdgeToEdgeVideo
                           stream={primaryRemotePeer.stream}
                           fallbackFrame={primaryRemotePeer.relayVideoFrame}
+                          posterUrl={primaryRemotePeer.avatar}
                           muted={true}
                           mirror={false}
                           zoom={fullscreenZoom}
@@ -899,6 +901,7 @@ export const RoomStage: React.FC<RoomStageProps> = ({
                           <EdgeToEdgeVideo
                             stream={secondaryRemotePeer.stream}
                             fallbackFrame={secondaryRemotePeer.relayVideoFrame}
+                            posterUrl={secondaryRemotePeer.avatar}
                             muted={true}
                             mirror={false}
                             zoom={1}
@@ -1215,6 +1218,7 @@ export const RoomStage: React.FC<RoomStageProps> = ({
                             <EdgeToEdgeVideo
                               stream={chairStream}
                               fallbackFrame={chairRelayFrame}
+                              posterUrl={isUserSeat ? undefined : occupant.avatar}
                               muted={true}
                               mirror={isUserSeat && cameraFacing === 'user'}
                               zoom={1}

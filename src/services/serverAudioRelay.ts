@@ -46,13 +46,29 @@ if (typeof window !== 'undefined') {
 }
 
 let playbackUnlockBound = false;
+let lastRelayBlockedEmitted = false;
+
+function emitRelayBlockedState(blocked: boolean): void {
+  if (typeof window === 'undefined' || lastRelayBlockedEmitted === blocked) return;
+  lastRelayBlockedEmitted = blocked;
+  window.dispatchEvent(new CustomEvent('oneworld:relay-audio-blocked', { detail: { blocked } }));
+}
 
 function ensurePlaybackUnlockListeners(): void {
   if (playbackUnlockBound || typeof window === 'undefined') return;
   playbackUnlockBound = true;
   const unlock = () => {
     if (sharedRelayPlaybackCtx && sharedRelayPlaybackCtx.state === 'suspended') {
-      sharedRelayPlaybackCtx.resume().catch(() => {});
+      sharedRelayPlaybackCtx
+        .resume()
+        .then(() => {
+          if (sharedRelayPlaybackCtx?.state === 'running') {
+            emitRelayBlockedState(false);
+          }
+        })
+        .catch(() => {});
+    } else if (sharedRelayPlaybackCtx?.state === 'running') {
+      emitRelayBlockedState(false);
     }
     if (activeCaptureCtx && activeCaptureCtx.state === 'suspended') {
       activeCaptureCtx.resume().catch(() => {});
@@ -132,7 +148,14 @@ function getOrCreatePlaybackCtx(): AudioContext | null {
     }
 
     if (sharedRelayPlaybackCtx.state === 'suspended') {
-      sharedRelayPlaybackCtx.resume().catch(() => {});
+      sharedRelayPlaybackCtx
+        .resume()
+        .then(() => {
+          emitRelayBlockedState(sharedRelayPlaybackCtx?.state !== 'running');
+        })
+        .catch(() => emitRelayBlockedState(true));
+    } else if (sharedRelayPlaybackCtx.state === 'running') {
+      emitRelayBlockedState(false);
     }
     return sharedRelayPlaybackCtx;
   } catch {
@@ -141,7 +164,10 @@ function getOrCreatePlaybackCtx(): AudioContext | null {
 }
 
 export function resumeRelayPlaybackAudio(): void {
-  getOrCreatePlaybackCtx();
+  const ctx = getOrCreatePlaybackCtx();
+  if (ctx && ctx.state === 'running') {
+    emitRelayBlockedState(false);
+  }
   if (activeCaptureCtx && activeCaptureCtx.state === 'suspended') {
     activeCaptureCtx.resume().catch(() => {});
   }

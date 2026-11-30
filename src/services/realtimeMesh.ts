@@ -353,11 +353,14 @@ export function useRealtimeRoom({
   const livekitInitPromiseRef = useRef<Promise<boolean> | null>(null);
   const sfuConfiguredRef = useRef<boolean | null>(null);
   const lastAcquireFacingRef = useRef<'user' | 'environment'>('user');
+  const acquireInFlightRef = useRef<{ facing: 'user' | 'environment'; promise: Promise<MediaStream | null> } | null>(null);
+  const hiddenRelayVideoRef = useRef<HTMLVideoElement | null>(null);
   const triggerRelayFrameRef = useRef<(() => void) | null>(null);
 
   const peerConnectionsRef = useRef<Map<string, RTCPeerConnection>>(new Map());
   const negotiatedTracksRef = useRef<WeakMap<RTCPeerConnection, Set<string>>>(new WeakMap());
   const pendingSyncPeersRef = useRef<Set<string>>(new Set());
+  const syncingPeersRef = useRef<Set<string>>(new Set());
   const iceCandidateQueueRef = useRef<Map<string, RTCIceCandidateInit[]>>(new Map());
   const iceConfigRef = useRef<RTCConfiguration>(loadCachedIceConfig());
   const rtcConfigPromiseRef = useRef<Promise<void> | null>(null);
@@ -463,6 +466,9 @@ export function useRealtimeRoom({
         if (cancelled || !data) return;
         if (typeof data.sfuConfigured === 'boolean') {
           sfuConfiguredRef.current = data.sfuConfigured;
+          if (!data.sfuConfigured && livekitStatusRef.current === 'pending') {
+            livekitStatusRef.current = 'fallback';
+          }
         }
         if (Array.isArray(data.iceServers) && data.iceServers.length > 0) {
           const nextConfig: RTCConfiguration = {
@@ -483,88 +489,100 @@ export function useRealtimeRoom({
   }, []);
 
   // Synchronizes localStream tracks cleanly onto a PeerConnection & sends re-offer ONLY when stable & needed
-  const syncTracksToPeer = useCallback((pc: RTCPeerConnection, targetPeerId: string) => {
+  const syncTracksToPeer = useCallback(async (pc: RTCPeerConnection, targetPeerId: string): Promise<void> => {
     const stream = localStreamRef.current;
     if (!stream || stream.getTracks().length === 0 || pc.signalingState === 'closed') return;
 
-    if (pc.signalingState !== 'stable') {
+    if (pc.signalingState !== 'stable' || syncingPeersRef.current.has(targetPeerId)) {
       pendingSyncPeersRef.current.add(targetPeerId);
       return;
     }
     pendingSyncPeersRef.current.delete(targetPeerId);
+    syncingPeersRef.current.add(targetPeerId);
 
-    const lowBandwidth = isConstrainedNetwork();
-    const transceivers = pc.getTransceivers ? pc.getTransceivers() : [];
-    const senders = pc.getSenders();
-    let negotiated = negotiatedTracksRef.current.get(pc);
-    if (!negotiated) {
-      negotiated = new Set<string>();
-      negotiatedTracksRef.current.set(pc, negotiated);
-    }
-    let needsRenegotiation = false;
-
-    stream.getTracks().forEach((track) => {
-      const matchingTransceiver = transceivers.find(
-        (tr) => tr.sender?.track?.kind === track.kind || tr.receiver?.track?.kind === track.kind
-      );
-      const existingSender =
-        matchingTransceiver?.sender || senders.find((s) => s.track?.kind === track.kind);
-
-      if (existingSender) {
-        const hadNoTrack = !existingSender.track;
-        const wasNegotiated = negotiated!.has(track.id);
-        const directionWasRecvOrInactive =
-          matchingTransceiver &&
-          (matchingTransceiver.direction === 'recvonly' || matchingTransceiver.direction === 'inactive');
-
-        if (matchingTransceiver && directionWasRecvOrInactive) {
-          try {
-            matchingTransceiver.direction = 'sendrecv';
-          } catch {}
-          needsRenegotiation = true;
-        }
-        if (hadNoTrack || !wasNegotiated) {
-          needsRenegotiation = true;
-        }
-        if (existingSender.track?.id !== track.id) {
-          existingSender.replaceTrack(track).catch(() => {});
-        }
-        tuneSenderParams(existingSender, track.kind === 'audio' ? 'audio' : 'video', lowBandwidth);
-      } else {
-        const newSender = pc.addTrack(track, stream);
-        tuneSenderParams(newSender, track.kind === 'audio' ? 'audio' : 'video', lowBandwidth);
-        needsRenegotiation = true;
+    try {
+      const lowBandwidth = isConstrainedNetwork();
+      const transceivers = pc.getTransceivers ? pc.getTransceivers() : [];
+      const senders = pc.getSenders();
+      let negotiated = negotiatedTracksRef.current.get(pc);
+      if (!negotiated) {
+        negotiated = new Set<string>();
+        negotiatedTracksRef.current.set(pc, negotiated);
       }
-    });
+      let needsRenegotiation = false;
+      const replacePromises: Promise<void>[] = [];
 
-    if (needsRenegotiation && pc.signalingState === 'stable' && socketRef.current?.readyState === WebSocket.OPEN) {
-      const user = currentUserRef.current;
-      stream.getTracks().forEach((t) => negotiated!.add(t.id));
-      pc.createOffer()
-        .then((offer) => {
-          const tunedSdp = optimizeSdpForVoice(offer.sdp);
-          return pc.setLocalDescription({ type: offer.type, sdp: tunedSdp });
-        })
-        .then(() => {
-          if (socketRef.current?.readyState === WebSocket.OPEN) {
-            socketRef.current.send(JSON.stringify({
-              type: 'webrtc-offer',
-              targetPeerId,
-              sdp: pc.localDescription,
-              caller: {
-                id: selfPeerIdRef.current,
-                name: user.fullName,
-                avatar: user.avatarUrl,
-                role: user.roleTitle,
-                preferredLang: user.preferredLang,
-                isMuted: isMicMutedRef.current,
-                isVideoOn: !isVideoOffRef.current,
-                seatNumber: seatNumberRef.current
-              }
-            }));
+      stream.getTracks().forEach((track) => {
+        const matchingTransceiver = transceivers.find(
+          (tr) => tr.sender?.track?.kind === track.kind || tr.receiver?.track?.kind === track.kind
+        );
+        const existingSender =
+          matchingTransceiver?.sender || senders.find((s) => s.track?.kind === track.kind);
+
+        if (existingSender) {
+          const hadNoTrack = !existingSender.track;
+          const wasNegotiated = negotiated!.has(track.id);
+          const directionWasRecvOrInactive =
+            matchingTransceiver &&
+            (matchingTransceiver.direction === 'recvonly' || matchingTransceiver.direction === 'inactive');
+
+          if (matchingTransceiver && directionWasRecvOrInactive) {
+            try {
+              matchingTransceiver.direction = 'sendrecv';
+            } catch {}
+            needsRenegotiation = true;
           }
-        })
-        .catch(() => {});
+          if (hadNoTrack || !wasNegotiated) {
+            needsRenegotiation = true;
+          }
+          if (existingSender.track?.id !== track.id) {
+            replacePromises.push(
+              existingSender.replaceTrack(track).catch(() => {})
+            );
+          }
+          tuneSenderParams(existingSender, track.kind === 'audio' ? 'audio' : 'video', lowBandwidth);
+        } else {
+          const newSender = pc.addTrack(track, stream);
+          tuneSenderParams(newSender, track.kind === 'audio' ? 'audio' : 'video', lowBandwidth);
+          needsRenegotiation = true;
+        }
+      });
+
+      if (replacePromises.length > 0) {
+        await Promise.all(replacePromises);
+      }
+
+      if (needsRenegotiation && pc.signalingState === 'stable' && socketRef.current?.readyState === WebSocket.OPEN) {
+        const user = currentUserRef.current;
+        stream.getTracks().forEach((t) => negotiated!.add(t.id));
+        const offer = await pc.createOffer();
+        if (pc.signalingState !== 'stable') return;
+        const tunedSdp = optimizeSdpForVoice(offer.sdp);
+        await pc.setLocalDescription({ type: offer.type, sdp: tunedSdp });
+        if (socketRef.current?.readyState === WebSocket.OPEN) {
+          socketRef.current.send(JSON.stringify({
+            type: 'webrtc-offer',
+            targetPeerId,
+            sdp: pc.localDescription,
+            caller: {
+              id: selfPeerIdRef.current,
+              name: user.fullName,
+              avatar: user.avatarUrl,
+              role: user.roleTitle,
+              preferredLang: user.preferredLang,
+              isMuted: isMicMutedRef.current,
+              isVideoOn: !isVideoOffRef.current,
+              seatNumber: seatNumberRef.current
+            }
+          }));
+        }
+      }
+    } catch {
+    } finally {
+      syncingPeersRef.current.delete(targetPeerId);
+      if (pendingSyncPeersRef.current.has(targetPeerId) && pc.signalingState === 'stable') {
+        void syncTracksToPeer(pc, targetPeerId);
+      }
     }
   }, []);
 
@@ -762,7 +780,7 @@ export function useRealtimeRoom({
     });
   }, []);
 
-  // Instant Single-Shot Media Acquisition (reuse warm tracks across all 16 houses)
+  // Instant Single-Shot Media Acquisition (reuse warm tracks across all 16 houses & deduplicate StrictMode calls)
   // In LiveKit SFU mode, reuses LiveKit's hardware-accelerated capture pipeline cleanly.
   const acquireMedia = useCallback(async (facing: 'user' | 'environment' = 'user', preserveExistingAudio = false) => {
     if (livekitActiveRef.current && livekitRoomRef.current) {
@@ -795,6 +813,14 @@ export function useRealtimeRoom({
       return null;
     }
 
+    if (
+      !preserveExistingAudio &&
+      acquireInFlightRef.current &&
+      acquireInFlightRef.current.facing === facing
+    ) {
+      return acquireInFlightRef.current.promise;
+    }
+
     const existingLiveAudioTrack =
       localStreamRef.current?.getAudioTracks().find((t) => t.readyState === 'live') || null;
     const existingLiveVideoTrack =
@@ -814,36 +840,37 @@ export function useRealtimeRoom({
       }
       setCameraError(null);
       setLocalStream(localStreamRef.current);
-      peerConnectionsRef.current.forEach((pc, pid) => syncTracksToPeer(pc, pid));
+      peerConnectionsRef.current.forEach((pc, pid) => void syncTracksToPeer(pc, pid));
       return localStreamRef.current;
     }
 
-    const lowBandwidth = isConstrainedNetwork();
-    const isPortrait = typeof window !== 'undefined' && window.innerHeight > window.innerWidth;
+    const runAcquire = async (): Promise<MediaStream | null> => {
+      const lowBandwidth = isConstrainedNetwork();
+      const isPortrait = typeof window !== 'undefined' && window.innerHeight > window.innerWidth;
 
-    const audioConstraint: MediaTrackConstraints = {
-      echoCancellation: true,
-      noiseSuppression: true,
-      autoGainControl: true,
-      channelCount: 1
-    };
-    const videoConstraint: MediaTrackConstraints = lowBandwidth
-      ? {
-          width: { ideal: isPortrait ? 480 : 640, max: 960 },
-          height: { ideal: isPortrait ? 640 : 480, max: 960 },
-          frameRate: { ideal: 24, max: 24 },
-          facingMode: facing
-        }
-      : {
-          width: { ideal: isPortrait ? 720 : 1280, max: 1920 },
-          height: { ideal: isPortrait ? 1280 : 720, max: 1920 },
-          frameRate: { ideal: 30, min: 15, max: 30 },
-          facingMode: facing
-        };
+      const audioConstraint: MediaTrackConstraints = {
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+        channelCount: 1
+      };
+      const videoConstraint: MediaTrackConstraints = lowBandwidth
+        ? {
+            width: { ideal: isPortrait ? 480 : 640, max: 960 },
+            height: { ideal: isPortrait ? 640 : 480, max: 960 },
+            frameRate: { ideal: 24, max: 24 },
+            facingMode: facing
+          }
+        : {
+            width: { ideal: isPortrait ? 720 : 1280, max: 1920 },
+            height: { ideal: isPortrait ? 1280 : 720, max: 1920 },
+            frameRate: { ideal: 30, min: 15, max: 30 },
+            facingMode: facing
+          };
 
-    let activeAudioTrack: MediaStreamTrack | null = existingLiveAudioTrack;
-    let activeVideoTrack: MediaStreamTrack | null = null;
-    let combinedErr: any = null;
+      let activeAudioTrack: MediaStreamTrack | null = existingLiveAudioTrack;
+      let activeVideoTrack: MediaStreamTrack | null = null;
+      let combinedErr: any = null;
 
     // Fast path on initial open: request audio + video simultaneously in ONE hardware call (~120ms vs ~700ms sequential)
     if (!activeAudioTrack && !isVideoOffRef.current) {
@@ -930,21 +957,32 @@ export function useRealtimeRoom({
     ensureRelayAudioCapture(mergedStream);
     attachSpeakingAnalyser(mergedStream);
 
-    peerConnectionsRef.current.forEach((pc, pid) => syncTracksToPeer(pc, pid));
-    if (relayOutgoingTargetsRef.current.size > 0) {
-      triggerRelayFrameRef.current?.();
-    }
-    if (socketRef.current?.readyState === WebSocket.OPEN) {
-      socketRef.current.send(JSON.stringify({
-        type: 'media-ready',
-        hasAudio: !!activeAudioTrack,
-        hasVideo: finalTracks.some((t) => t.kind === 'video'),
-        isMuted: isMicMutedRef.current,
-        isVideoOn: !isVideoOffRef.current
-      }));
-    }
+      peerConnectionsRef.current.forEach((pc, pid) => void syncTracksToPeer(pc, pid));
+      if (relayOutgoingTargetsRef.current.size > 0) {
+        triggerRelayFrameRef.current?.();
+      }
+      if (socketRef.current?.readyState === WebSocket.OPEN) {
+        socketRef.current.send(JSON.stringify({
+          type: 'media-ready',
+          hasAudio: !!activeAudioTrack,
+          hasVideo: finalTracks.some((t) => t.kind === 'video'),
+          isMuted: isMicMutedRef.current,
+          isVideoOn: !isVideoOffRef.current
+        }));
+      }
 
-    return mergedStream;
+      return mergedStream;
+    };
+
+    const acquirePromise = runAcquire().finally(() => {
+      if (acquireInFlightRef.current?.promise === acquirePromise) {
+        acquireInFlightRef.current = null;
+      }
+    });
+    if (!preserveExistingAudio) {
+      acquireInFlightRef.current = { facing, promise: acquirePromise };
+    }
+    return acquirePromise;
   }, [attachSpeakingAnalyser, buildFarFieldAudioTrack, ensureRelayAudioCapture, syncLiveKitLocalStream, syncTracksToPeer]);
 
   // Adaptive smooth Video Relay Sender (STRICTLY disabled whenever LiveKit SFU is connected)
@@ -968,6 +1006,11 @@ export function useRealtimeRoom({
     hiddenVideo.style.cssText =
       'position:fixed;top:0;left:0;width:16px;height:16px;opacity:0.01;pointer-events:none;z-index:-1;';
     document.body.appendChild(hiddenVideo);
+    hiddenRelayVideoRef.current = hiddenVideo;
+    if (localStreamRef.current) {
+      hiddenVideo.srcObject = localStreamRef.current;
+      hiddenVideo.play().catch(() => {});
+    }
 
     let captureTrackId = '';
     let imageCaptureInstance: any = null;
@@ -1090,10 +1133,23 @@ export function useRealtimeRoom({
         window.clearInterval(relayVideoTimerRef.current);
         relayVideoTimerRef.current = null;
       }
+      if (hiddenRelayVideoRef.current === hiddenVideo) {
+        hiddenRelayVideoRef.current = null;
+      }
       hiddenVideo.srcObject = null;
       hiddenVideo.remove();
     };
   }, [enabled]);
+
+  // Pre-warm hidden relay video immediately when localStream becomes ready so first frame sends at 0ms
+  useEffect(() => {
+    if (!enabled || !localStream) return;
+    const hv = hiddenRelayVideoRef.current;
+    if (hv && hv.srcObject !== localStream) {
+      hv.srcObject = localStream;
+      hv.play().catch(() => {});
+    }
+  }, [enabled, localStream]);
 
   // Persistent local hardware stream cleanup ONLY on logout/unmount (never torn down when switching houses)
   useEffect(() => {
@@ -1140,7 +1196,8 @@ export function useRealtimeRoom({
   }, [enabled]);
 
   useEffect(() => {
-    return () => {
+    if (typeof window === 'undefined') return;
+    const releaseHardwareOnUnload = () => {
       if (speakingTimerRef.current) {
         window.clearInterval(speakingTimerRef.current);
         speakingTimerRef.current = null;
@@ -1157,6 +1214,10 @@ export function useRealtimeRoom({
         localStreamRef.current.getTracks().forEach((t) => t.stop());
         localStreamRef.current = null;
       }
+    };
+    window.addEventListener('pagehide', releaseHardwareOnUnload);
+    return () => {
+      window.removeEventListener('pagehide', releaseHardwareOnUnload);
     };
   }, []);
 
@@ -1480,13 +1541,13 @@ export function useRealtimeRoom({
       if (!hasAnyInboundP2P) {
         activateRelayForPeer(targetPeerId);
       }
-    }, hasTurnServer ? 2200 : 1000);
+    }, hasTurnServer ? 1800 : 650);
     p2pWatchdogTimersRef.current.set(targetPeerId, watchdog);
 
     pc.onsignalingstatechange = () => {
       if (pc.signalingState === 'stable') {
         if (pendingSyncPeersRef.current.has(targetPeerId) || localStreamRef.current?.getTracks().some((t) => !negotiatedTracksRef.current.get(pc)?.has(t.id))) {
-          syncTracksToPeer(pc, targetPeerId);
+          void syncTracksToPeer(pc, targetPeerId);
         }
       }
     };
@@ -1562,6 +1623,7 @@ export function useRealtimeRoom({
                     name: user.fullName,
                     avatar: user.avatarUrl,
                     role: user.roleTitle,
+                    preferredLang: user.preferredLang,
                     isMuted: isMicMutedRef.current,
                     isVideoOn: !isVideoOffRef.current,
                     seatNumber: seatNumberRef.current
@@ -1671,6 +1733,7 @@ export function useRealtimeRoom({
                 name: user.fullName,
                 avatar: user.avatarUrl,
                 role: user.roleTitle,
+                preferredLang: user.preferredLang,
                 isMuted: isMicMutedRef.current,
                 isVideoOn: !isVideoOffRef.current,
                 seatNumber: seatNumberRef.current
@@ -1840,14 +1903,16 @@ export function useRealtimeRoom({
                   callbacksRef.current.onRoomHistory(data.roomId || roomId, data.messages);
                 }
 
-                if (rtcConfigPromiseRef.current) {
-                  await Promise.race([rtcConfigPromiseRef.current, new Promise((r) => setTimeout(r, 700))]);
-                }
-                if (livekitStatusRef.current === 'pending' && livekitInitPromiseRef.current) {
-                  await Promise.race([livekitInitPromiseRef.current.catch(() => false), new Promise((r) => setTimeout(r, 900))]);
+                const usingLiveKitNow = livekitActiveRef.current;
+                const peerIdsToConnect: string[] = [];
+                if (Array.isArray(data.peers)) {
+                  data.peers.forEach((p: any) => {
+                    if (p?.id && p.id !== selfPeerIdRef.current && !isSameAccountId(p.id, currentUserRef.current.id)) {
+                      peerIdsToConnect.push(p.id);
+                    }
+                  });
                 }
 
-                const usingLiveKit = livekitActiveRef.current;
                 setRemotePeers((prev) => {
                   const map = new Map<string, RemotePeerData>();
                   const seenSeats = new Set<number>();
@@ -1874,18 +1939,16 @@ export function useRealtimeRoom({
                         role: p.role,
                         preferredLang: p.preferredLang || existing?.preferredLang || 'am',
                         seatNumber: resolvedSeat,
-                        isMuted: usingLiveKit && existing?.stream ? existing.isMuted : p.isMuted,
-                        isVideoOn: usingLiveKit && existing?.stream ? existing.isVideoOn : p.isVideoOn,
+                        isMuted: usingLiveKitNow && existing?.stream ? existing.isMuted : p.isMuted,
+                        isVideoOn: usingLiveKitNow && existing?.stream ? existing.isVideoOn : p.isVideoOn,
                         isSpeaking: existing?.isSpeaking || p.isSpeaking,
                         stream: existing?.stream,
-                        connectionMode: usingLiveKit ? 'p2p' : (existing?.connectionMode || 'connecting')
+                        relayVideoFrame: usingLiveKitNow ? undefined : existing?.relayVideoFrame,
+                        connectionMode: usingLiveKitNow ? 'p2p' : (existing?.connectionMode || 'connecting')
                       });
-                      if (!usingLiveKit) {
-                        createPeerConnection(p.id, true);
-                      }
                     });
                   }
-                  if (usingLiveKit) {
+                  if (usingLiveKitNow) {
                     for (const [eid, ePeer] of prev.entries()) {
                       if (
                         !map.has(eid) &&
@@ -1900,19 +1963,25 @@ export function useRealtimeRoom({
                   }
                   return map;
                 });
+
+                if (rtcConfigPromiseRef.current) {
+                  await Promise.race([rtcConfigPromiseRef.current, new Promise((r) => setTimeout(r, 250))]);
+                }
+                if (livekitStatusRef.current === 'pending' && livekitInitPromiseRef.current) {
+                  await Promise.race([livekitInitPromiseRef.current.catch(() => false), new Promise((r) => setTimeout(r, 450))]);
+                }
+                if (!livekitActiveRef.current) {
+                  peerIdsToConnect.forEach((pid) => {
+                    createPeerConnection(pid, true, true);
+                  });
+                }
                 break;
               }
 
               case 'user-joined': {
                 const p = data.peer;
                 if (!p || p.id === selfPeerIdRef.current || isSameAccountId(p.id, currentUserRef.current.id)) return;
-                if (rtcConfigPromiseRef.current) {
-                  await Promise.race([rtcConfigPromiseRef.current, new Promise((r) => setTimeout(r, 700))]);
-                }
-                if (livekitStatusRef.current === 'pending' && livekitInitPromiseRef.current) {
-                  await Promise.race([livekitInitPromiseRef.current.catch(() => false), new Promise((r) => setTimeout(r, 900))]);
-                }
-                const usingLiveKit = livekitActiveRef.current;
+                const usingLiveKitNow = livekitActiveRef.current;
                 setRemotePeers((prev) => {
                   const next = new Map(prev);
                   purgeDuplicateAccountPeers(next, p.id, currentUserRef.current.id);
@@ -1927,14 +1996,20 @@ export function useRealtimeRoom({
                     role: p.role,
                     preferredLang: p.preferredLang || existing?.preferredLang || 'am',
                     seatNumber: p.seatNumber,
-                    isMuted: usingLiveKit && existing?.stream ? existing.isMuted : p.isMuted,
-                    isVideoOn: usingLiveKit && existing?.stream ? existing.isVideoOn : p.isVideoOn,
+                    isMuted: usingLiveKitNow && existing?.stream ? existing.isMuted : p.isMuted,
+                    isVideoOn: usingLiveKitNow && existing?.stream ? existing.isVideoOn : p.isVideoOn,
                     isSpeaking: existing?.isSpeaking || p.isSpeaking,
-                    connectionMode: usingLiveKit ? 'p2p' : (existing?.connectionMode || 'connecting')
+                    connectionMode: usingLiveKitNow ? 'p2p' : (existing?.connectionMode || 'connecting')
                   });
                   return next;
                 });
-                if (!usingLiveKit && !peerConnectionsRef.current.has(p.id)) {
+                if (rtcConfigPromiseRef.current) {
+                  await Promise.race([rtcConfigPromiseRef.current, new Promise((r) => setTimeout(r, 250))]);
+                }
+                if (livekitStatusRef.current === 'pending' && livekitInitPromiseRef.current) {
+                  await Promise.race([livekitInitPromiseRef.current.catch(() => false), new Promise((r) => setTimeout(r, 450))]);
+                }
+                if (!livekitActiveRef.current && !peerConnectionsRef.current.has(p.id)) {
                   createPeerConnection(p.id, false);
                 }
                 break;
@@ -2042,7 +2117,7 @@ export function useRealtimeRoom({
                 }
 
                 if (rtcConfigPromiseRef.current) {
-                  await Promise.race([rtcConfigPromiseRef.current, new Promise((r) => setTimeout(r, 700))]);
+                  await Promise.race([rtcConfigPromiseRef.current, new Promise((r) => setTimeout(r, 250))]);
                 }
                 const pc = createPeerConnection(callerId, false, true);
                 if (!pc) break;

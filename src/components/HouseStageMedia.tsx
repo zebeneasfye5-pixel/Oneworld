@@ -713,6 +713,7 @@ export const HouseStageMedia: React.FC<HouseStageMediaProps> = ({
                 <EdgeToEdgeVideo
                   stream={primaryRemotePeer.stream}
                   fallbackFrame={primaryRemotePeer.relayVideoFrame}
+                  posterUrl={primaryRemotePeer.avatar}
                   muted={true}
                   mirror={false}
                   zoom={zoomScale}
@@ -1065,6 +1066,7 @@ export const HouseStageMedia: React.FC<HouseStageMediaProps> = ({
                       <EdgeToEdgeVideo
                         stream={chairStream}
                         fallbackFrame={chairRelayFrame}
+                        posterUrl={isTakenByMe ? undefined : avatarUrl}
                         muted={true}
                         mirror={isTakenByMe && cameraFacing === 'user'}
                         zoom={1}
@@ -1170,6 +1172,7 @@ export const HouseStageMedia: React.FC<HouseStageMediaProps> = ({
                   <EdgeToEdgeVideo
                     stream={primaryRemotePeer.stream}
                     fallbackFrame={primaryRemotePeer.relayVideoFrame}
+                    posterUrl={primaryRemotePeer.avatar}
                     muted={true}
                     mirror={false}
                     zoom={fullscreenZoom}
@@ -1247,6 +1250,7 @@ export const HouseStageMedia: React.FC<HouseStageMediaProps> = ({
                     <EdgeToEdgeVideo
                       stream={secondaryRemotePeer.stream}
                       fallbackFrame={secondaryRemotePeer.relayVideoFrame}
+                      posterUrl={secondaryRemotePeer.avatar}
                       muted={true}
                       mirror={false}
                       zoom={1}
