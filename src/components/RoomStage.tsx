@@ -132,7 +132,6 @@ export const RoomStage: React.FC<RoomStageProps> = ({
     return list;
   }, [remotePeers, currentUser?.idNumber]);
 
-  const [isUsingRealWebcam, setIsUsingRealWebcam] = useState(true);
   const [inputText, setInputText] = useState('');
   const [selectedRecipient, setSelectedRecipient] = useState<RoomOccupant | null>(null);
   const [isGiftModalOpen, setIsGiftModalOpen] = useState(false);
@@ -213,7 +212,7 @@ export const RoomStage: React.FC<RoomStageProps> = ({
 
   // Attach unified WebRTC localStream to video element cleanly
   useEffect(() => {
-    if (videoRef.current && localStream && isVideoOn && isUsingRealWebcam) {
+    if (videoRef.current && localStream && isVideoOn) {
       if (videoRef.current.srcObject !== localStream) {
         videoRef.current.srcObject = localStream;
       }
@@ -221,7 +220,7 @@ export const RoomStage: React.FC<RoomStageProps> = ({
       videoRef.current.playsInline = true;
       videoRef.current.play().catch(() => {});
     }
-  }, [localStream, isVideoOn, isUsingRealWebcam, isFullscreen]);
+  }, [localStream, isVideoOn, isFullscreen]);
 
   // Listen to voice/touch camera commands + cleanup speech recognition on unmount
   useEffect(() => {
@@ -540,9 +539,9 @@ export const RoomStage: React.FC<RoomStageProps> = ({
               />
             ))}
 
-            {/* Large Primary Single-Image Fixed Video Player Frame */}
+            {/* Large Primary Single-Image Fixed Video Player Frame (All Camera & Audio Permission Controls live ONLY inside here) */}
             <div
-              className="mx-auto mb-5 rounded-3xl border-2 border-amber-500/60 bg-black shadow-2xl relative w-full sm:w-[92%] h-[340px] sm:h-[460px] md:h-[520px]"
+              className="mx-auto mb-5 rounded-3xl border-2 border-amber-500/60 bg-black shadow-2xl relative w-full sm:w-[92%] h-[360px] sm:h-[460px] md:h-[520px]"
               style={{
                 maxWidth: '960px',
                 overflow: 'hidden'
@@ -562,7 +561,7 @@ export const RoomStage: React.FC<RoomStageProps> = ({
                         clarityMode={clarityMode}
                       />
                     ) : (
-                      <div className="w-full h-full flex flex-col items-center justify-center bg-slate-950 p-3">
+                      <div className="w-full h-full flex flex-col items-center justify-center bg-slate-950 p-3 pb-16">
                         <div className="relative mb-2">
                           <img
                             src={primaryRemotePeer.avatar || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=300&q=80'}
@@ -580,13 +579,13 @@ export const RoomStage: React.FC<RoomStageProps> = ({
                         <span className="text-white font-bold text-xs">{primaryRemotePeer.name}</span>
                       </div>
                     )}
-                    <span className="absolute bottom-2 left-2 z-10 px-2 py-0.5 rounded-lg bg-black/75 border border-emerald-500/60 text-[11px] font-black text-emerald-300 pointer-events-none">
+                    <span className="absolute top-3 left-3 z-20 px-2.5 py-1 rounded-xl bg-black/75 backdrop-blur-md border border-emerald-500/60 text-xs font-black text-emerald-300 pointer-events-none">
                       {primaryRemotePeer.seatNumber ? `${primaryRemotePeer.seatNumber} · ` : ''}{primaryRemotePeer.name}
                     </span>
                   </>
                 ) : (
                   <>
-                    {isVideoOn && isUsingRealWebcam && cameraActive && localStream ? (
+                    {isVideoOn && cameraActive && localStream ? (
                       <EdgeToEdgeVideo
                         stream={localStream}
                         muted={true}
@@ -594,8 +593,8 @@ export const RoomStage: React.FC<RoomStageProps> = ({
                         zoom={zoomScale}
                         clarityMode={clarityMode}
                       />
-                    ) : isVideoOn && isUsingRealWebcam && !cameraActive ? (
-                      <div className="w-full h-full bg-[#0a0d14] flex flex-col items-center justify-center p-4 gap-2 text-center">
+                    ) : isVideoOn && !cameraActive ? (
+                      <div className="w-full h-full bg-[#0a0d14] flex flex-col items-center justify-center p-4 pb-16 gap-2.5 text-center">
                         <img
                           src={currentUser?.avatarUrl || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=300&q=80'}
                           alt={currentUser?.fullName || 'እርስዎ'}
@@ -607,14 +606,15 @@ export const RoomStage: React.FC<RoomStageProps> = ({
                           <p className="text-xs text-amber-300/90 font-bold animate-pulse">📹 ካሜራ በቅፅበት በመከፈት ላይ...</p>
                         )}
                         <button
+                          type="button"
                           onClick={() => onRetryCamera?.()}
                           className="px-4 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black rounded-xl text-xs shadow-lg cursor-pointer transition"
                         >
                           📹 ካሜራዬን አብራ
                         </button>
                       </div>
-                    ) : !isVideoOn ? (
-                      <div className="w-full h-full bg-[#0a0d14] flex flex-col items-center justify-center p-3">
+                    ) : (
+                      <div className="w-full h-full bg-[#0a0d14] flex flex-col items-center justify-center p-3 pb-16">
                         <div className="relative mb-2">
                           <img
                             src={currentUser?.avatarUrl || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=300&q=80'}
@@ -630,101 +630,86 @@ export const RoomStage: React.FC<RoomStageProps> = ({
                           )}
                         </div>
                         <button
+                          type="button"
                           onClick={() => toggleVideo()}
                           className="px-3.5 py-1.5 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black rounded-xl text-xs cursor-pointer shadow-md transition"
                         >
                           ካሜራ አብራ
                         </button>
                       </div>
-                    ) : (
-                      <div
-                        className="w-full h-full bg-cover bg-center transition-transform duration-200"
-                        style={{
-                          backgroundImage: `url('${currentUser?.avatarUrl || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=800&q=80'}')`,
-                          transform: `scale(${zoomScale})`
-                        }}
-                      />
                     )}
-                    {remotePeersList.length > 0 && (
-                      <span className="absolute bottom-2 left-2 z-10 px-2 py-0.5 rounded-lg bg-black/75 border border-amber-500/50 text-[11px] font-black text-amber-300 pointer-events-none">
-                        {userSeatedNumber ? `${userSeatedNumber} · ` : ''}{currentUser?.fullName?.split(' ')[0] || 'እርስዎ'}
-                      </span>
-                    )}
+                    <span className="absolute top-3 left-3 z-20 px-2.5 py-1 rounded-xl bg-black/75 backdrop-blur-md border border-amber-500/50 text-xs font-black text-amber-300 pointer-events-none">
+                      {userSeatedNumber ? `${userSeatedNumber} · ` : ''}{currentUser?.fullName?.split(' ')[0] || 'እርስዎ'}
+                    </span>
                   </>
                 )}
-              </div>
-            </div>
 
-            {/* Speaker Info & Camera Flip Strip OUTSIDE Fixed Video Frame */}
-            <div className="mx-auto mb-5 w-full sm:w-[92%] flex flex-wrap items-center justify-between gap-3 bg-slate-950/90 border border-slate-800 rounded-2xl px-3.5 sm:px-4 py-3" style={{ maxWidth: '960px' }}>
-              <div className="flex items-center gap-3 flex-wrap">
-                <span className="bg-amber-500 text-slate-950 font-black text-xs px-2.5 py-1 rounded-xl shadow-md flex items-center gap-1">
-                  <Armchair className="w-3.5 h-3.5" />
-                  {userSeatedNumber ? `${t.chairs.youOnSeat} ${userSeatedNumber}` : t.chairs.youParticipant}
-                </span>
-                <div>
-                  <h4 className="text-white font-black text-sm sm:text-base">{currentUser?.fullName || t.chairs.you}</h4>
-                  <p className="text-xs text-slate-300 font-medium">{currentUser?.roleTitle || t.chairs.activeMember}</p>
-                </div>
-                {isMicOn ? (
-                  <div className="flex items-center gap-1.5 bg-amber-950/90 border border-amber-500/70 text-white text-xs px-2.5 py-1 rounded-xl font-black">
-                    <Mic className="w-3.5 h-3.5 text-amber-400 animate-pulse" />
-                    <span>{t.chairs.micLive}</span>
-                  </div>
-                ) : (
-                  <span className="flex items-center gap-1 bg-red-950/90 border border-red-500/60 text-white text-xs px-2.5 py-1 rounded-xl font-bold">
-                    <MicOff className="w-3.5 h-3.5 text-red-400" />
-                    <span>{t.chairs.micMuted}</span>
-                  </span>
-                )}
-              </div>
-
-              <div className="flex items-center gap-2 flex-wrap">
-                {cameraActive && (
+                {/* Bottom contrast scrim & exclusive in-frame Audio / Video / Camera Permission Dock */}
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-black/80 via-black/35 to-transparent z-10"
+                />
+                <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 bg-black/80 backdrop-blur-xl px-3 py-2 rounded-2xl border border-white/20 shadow-2xl flex items-center gap-2">
                   <button
-                    onClick={handleFlipCamera}
-                    className="bg-slate-900 hover:bg-slate-800 text-xs text-white font-bold px-3 py-1.5 rounded-xl border border-slate-700 flex items-center gap-1.5 cursor-pointer transition shadow-md"
-                    title="የፊት እና የኋላ ካሜራ ቀይር"
+                    type="button"
+                    onClick={toggleMicrophone}
+                    aria-label={isMicOn ? 'ድምፅ አጥፋ' : 'ድምፅ አብራ'}
+                    title={isMicOn ? 'ድምፅ አጥፋ (Mute Mic)' : 'ድምፅ አብራ (Unmute Mic)'}
+                    className={`min-w-[44px] min-h-[44px] px-3 rounded-xl flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                      isMicOn
+                        ? 'bg-amber-500 hover:bg-amber-400 text-slate-950 shadow-md shadow-amber-500/30'
+                        : 'bg-white/10 hover:bg-white/20 text-white border border-white/15'
+                    }`}
                   >
-                    <RefreshCw className="w-3.5 h-3.5 text-amber-400" />
-                    <span>{cameraFacing === 'user' ? 'የፊት' : 'የኋላ'}</span>
+                    {isMicOn ? <Mic className="w-5 h-5" /> : <MicOff className="w-5 h-5 text-red-400" />}
                   </button>
-                )}
-                <button
-                  onClick={() => {
-                    if (!cameraActive) {
-                      onRetryCamera?.();
-                    } else {
-                      setIsUsingRealWebcam(!isUsingRealWebcam);
-                    }
-                  }}
-                  className="bg-slate-900 hover:bg-slate-800 text-xs text-white font-bold px-3 py-1.5 rounded-xl border border-slate-700 cursor-pointer transition shadow-md"
-                >
-                  {cameraActive && isUsingRealWebcam ? '📸 ካሜራ' : '👤 ፎቶ'}
-                </button>
-                <button
-                  onClick={() => {
-                    setIsFullscreen(true);
-                  }}
-                  title="በሙሉ ስክሪን ክፈት"
-                  className="p-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 cursor-pointer transition shadow"
-                >
-                  <Maximize2 className="w-4 h-4" />
-                </button>
-                {remotePeersList.map((peer) => (
+
                   <button
-                    key={`fs-${peer.id}`}
+                    type="button"
                     onClick={() => {
-                      setFullscreenTargetId(peer.id);
-                      setIsFullscreen(true);
+                      if (isVideoOn && !cameraActive) {
+                        onRetryCamera?.();
+                      } else {
+                        toggleVideo();
+                      }
                     }}
-                    className="bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/50 text-xs font-black px-3 py-1.5 rounded-xl flex items-center gap-1.5 cursor-pointer transition"
-                    title="በሙሉ ስክሪን ክፈት"
+                    aria-label={isVideoOn && cameraActive ? 'ካሜራ አጥፋ' : 'ካሜራ አብራ'}
+                    title={isVideoOn && cameraActive ? 'ካሜራ አጥፋ (Turn Off Camera)' : 'ካሜራ አብራ (Turn On Camera)'}
+                    className={`min-w-[44px] min-h-[44px] px-3 rounded-xl flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                      isVideoOn && cameraActive
+                        ? 'bg-amber-500 hover:bg-amber-400 text-slate-950 shadow-md shadow-amber-500/30'
+                        : 'bg-white/10 hover:bg-white/20 text-white border border-white/15'
+                    }`}
                   >
-                    <Maximize2 className="w-3.5 h-3.5" />
-                    <span>{peer.seatNumber || 2} {peer.name}</span>
+                    {isVideoOn && cameraActive ? (
+                      <Video className="w-5 h-5" />
+                    ) : (
+                      <VideoOff className="w-5 h-5 text-red-400" />
+                    )}
                   </button>
-                ))}
+
+                  {cameraActive && isVideoOn && (
+                    <button
+                      type="button"
+                      onClick={handleFlipCamera}
+                      aria-label="ካሜራ ቀይር"
+                      title="የፊት እና የኋላ ካሜራ ቀይር"
+                      className="min-w-[44px] min-h-[44px] px-3 rounded-xl bg-white/10 hover:bg-white/20 text-amber-300 border border-white/15 flex items-center justify-center cursor-pointer transition-all"
+                    >
+                      <RefreshCw className="w-5 h-5" />
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={toggleFullscreen}
+                    aria-label="በሙሉ ስክሪን ክፈት"
+                    title="በሙሉ ስክሪን ክፈት"
+                    className="min-w-[44px] min-h-[44px] px-3 rounded-xl bg-white/10 hover:bg-white/20 text-white border border-white/15 flex items-center justify-center cursor-pointer transition-all"
+                  >
+                    <Maximize2 className="w-5 h-5 text-amber-400" />
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -831,7 +816,7 @@ export const RoomStage: React.FC<RoomStageProps> = ({
                           />
                         </div>
                       )
-                    ) : isVideoOn && isUsingRealWebcam && cameraActive && localStream ? (
+                    ) : isVideoOn && cameraActive && localStream ? (
                       <EdgeToEdgeVideo
                         stream={localStream}
                         muted={true}
@@ -870,7 +855,7 @@ export const RoomStage: React.FC<RoomStageProps> = ({
                       className="absolute bottom-36 right-3 sm:bottom-6 sm:right-6 z-50 w-24 h-32 sm:w-32 sm:h-44 rounded-2xl overflow-hidden border-2 border-amber-400/80 bg-slate-950 shadow-2xl cursor-pointer hover:scale-105 transition-transform"
                     >
                       {secondaryPipTargetId === 'local' ? (
-                        isVideoOn && isUsingRealWebcam && cameraActive && localStream ? (
+                        isVideoOn && cameraActive && localStream ? (
                           <EdgeToEdgeVideo
                             stream={localStream}
                             muted={true}
@@ -1034,64 +1019,27 @@ export const RoomStage: React.FC<RoomStageProps> = ({
               );
             })(), document.body)}
 
-            {/* Primary Controls Bar: Sleek Icon Buttons with Zero Text Clutter */}
-            <div className="flex flex-wrap items-center justify-between gap-3 bg-[#0a0d14] p-3.5 rounded-2xl border border-slate-800 shadow-xl">
-              <div className="flex items-center gap-2">
+            {/* Social Room Actions Bar (All mic/video/camera controls live exclusively inside the video frame) */}
+            <div className="mx-auto w-full sm:w-[92%] flex flex-wrap items-center justify-center sm:justify-between gap-2.5 bg-[#0a0d14] p-3.5 rounded-2xl border border-slate-800 shadow-xl" style={{ maxWidth: '960px' }}>
+              {userSeatedNumber ? (
                 <button
-                  onClick={toggleMicrophone}
-                  className={`p-3.5 rounded-2xl transition-all cursor-pointer shadow-md ${
-                    isMicOn
-                      ? 'bg-amber-500 hover:bg-amber-400 text-slate-950 ring-2 ring-amber-400 shadow-amber-500/20'
-                      : 'bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-700'
-                  }`}
-                  title={isMicOn ? 'ድምፅ አጥፋ (Mute Mic)' : 'ድምፅ አብራ (Unmute Mic)'}
+                  onClick={onLeaveSeat}
+                  className="flex items-center gap-2 px-4 py-3 bg-slate-900 hover:bg-red-950/70 hover:text-red-200 text-slate-200 border border-slate-700 rounded-2xl text-sm font-black transition-colors cursor-pointer shadow-md"
                 >
-                  {isMicOn ? <Mic className="w-5 h-5 text-slate-950" /> : <MicOff className="w-5 h-5 text-red-400" />}
+                  <Armchair className="w-4 h-4 text-amber-400" />
+                  <span>{userSeatedNumber} {t.roomStage.leaveTheSeat}</span>
                 </button>
-
+              ) : (
                 <button
-                  onClick={toggleVideo}
-                  className={`p-3.5 rounded-2xl transition-all cursor-pointer shadow-md ${
-                    isVideoOn && cameraActive
-                      ? 'bg-amber-500 hover:bg-amber-400 text-slate-950 ring-2 ring-amber-400 shadow-amber-500/20'
-                      : 'bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-700'
-                  }`}
-                  title={isVideoOn && cameraActive ? 'ካሜራ አጥፋ (Turn Off Camera)' : 'ካሜራ አብራ (Turn On Camera)'}
+                  onClick={() => onClaimSeat(firstOpenSeatNum)}
+                  className="flex items-center gap-2 px-5 py-3 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 text-slate-950 font-black rounded-2xl text-sm transition-all shadow-md shadow-amber-950 cursor-pointer"
                 >
-                  {isVideoOn && cameraActive ? <Video className="w-5 h-5 text-slate-950" /> : <VideoOff className="w-5 h-5 text-red-400" />}
+                  <Armchair className="w-4 h-4" />
+                  <span>{t.roomStage.takeASeat} ({firstOpenSeatNum})</span>
                 </button>
+              )}
 
-                {cameraActive && (
-                  <button
-                    onClick={handleFlipCamera}
-                    className="p-3.5 bg-slate-900 hover:bg-slate-800 text-amber-400 rounded-2xl border border-slate-700 transition cursor-pointer shadow-md"
-                    title="ካሜራ አዙር (የፊት / የኋላ)"
-                  >
-                    <RefreshCw className="w-5 h-5" />
-                  </button>
-                )}
-              </div>
-
-              {/* Seating controls & Gift */}
               <div className="flex items-center gap-2 flex-wrap">
-                {userSeatedNumber ? (
-                  <button
-                    onClick={onLeaveSeat}
-                    className="flex items-center gap-2 px-4 py-3 bg-slate-900 hover:bg-red-950/70 hover:text-red-200 text-slate-200 border border-slate-700 rounded-2xl text-sm font-black transition-colors cursor-pointer shadow-md"
-                  >
-                    <Armchair className="w-4 h-4 text-amber-400" />
-                    <span>{userSeatedNumber} {t.roomStage.leaveTheSeat}</span>
-                  </button>
-                ) : (
-                  <button
-                    onClick={() => onClaimSeat(firstOpenSeatNum)}
-                    className="flex items-center gap-2 px-5 py-3 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 text-slate-950 font-black rounded-2xl text-sm transition-all shadow-md shadow-amber-950 cursor-pointer"
-                  >
-                    <Armchair className="w-4 h-4" />
-                    <span>{t.roomStage.takeASeat} ({firstOpenSeatNum})</span>
-                  </button>
-                )}
-
                 {onOpenInvite && (
                   <button
                     onClick={onOpenInvite}
@@ -1144,7 +1092,7 @@ export const RoomStage: React.FC<RoomStageProps> = ({
                   ? remotePeersList.find((p) => p.id === occupant.id || p.seatNumber === seatNum)
                   : undefined;
                 const chairStream = isUserSeat
-                  ? (isVideoOn && isUsingRealWebcam && cameraActive ? localStream : null)
+                  ? (isVideoOn && cameraActive ? localStream : null)
                   : (remotePeer?.stream && (remotePeer.isVideoOn || remotePeer.stream.getVideoTracks().length > 0) ? remotePeer.stream : null);
                 const chairRelayFrame = isUserSeat ? null : (remotePeer?.relayVideoFrame || null);
 
@@ -1380,18 +1328,6 @@ export const RoomStage: React.FC<RoomStageProps> = ({
                   onChange={(e) => setInputText(e.target.value)}
                   className="flex-1 bg-slate-900 border border-slate-700 rounded-xl px-4 py-3 text-sm font-medium text-white placeholder-slate-400 focus:outline-none focus:border-amber-500 shadow-inner"
                 />
-                <button
-                  type="button"
-                  onClick={toggleMicrophone}
-                  className={`p-3 rounded-xl border transition-colors cursor-pointer shadow-md ${
-                    isMicOn
-                      ? 'bg-amber-500 border-amber-400 text-slate-950 animate-pulse ring-2 ring-amber-400'
-                      : 'bg-slate-900 border-slate-700 text-slate-200 hover:text-white'
-                  }`}
-                  title="በድምፅ ይናገሩ (Voice Speech Input)"
-                >
-                  <Mic className="w-5 h-5" />
-                </button>
                 <button
                   type="submit"
                   disabled={!inputText.trim()}
