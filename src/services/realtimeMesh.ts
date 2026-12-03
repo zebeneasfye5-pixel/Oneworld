@@ -240,7 +240,7 @@ function tuneSenderParams(sender: RTCRtpSender, kind: 'audio' | 'video', lowBand
 
 function applyHardwareCameraEnhancements(
   track: MediaStreamTrack | null | undefined,
-  clarityMode: VideoClarityMode
+  _clarityMode: VideoClarityMode
 ) {
   if (!track || track.kind !== 'video' || track.readyState !== 'live') return;
   try {
@@ -248,47 +248,8 @@ function applyHardwareCameraEnhancements(
       track.contentHint = 'motion';
     }
   } catch {}
-
-  try {
-    const caps = (typeof track.getCapabilities === 'function' ? track.getCapabilities() : null) as any;
-    if (!caps || typeof track.applyConstraints !== 'function') return;
-
-    const advancedConstraint: Record<string, any> = {};
-
-    if (Array.isArray(caps.focusMode) && caps.focusMode.includes('continuous')) {
-      advancedConstraint.focusMode = 'continuous';
-    }
-    if (Array.isArray(caps.exposureMode) && caps.exposureMode.includes('continuous')) {
-      advancedConstraint.exposureMode = 'continuous';
-    }
-    if (Array.isArray(caps.whiteBalanceMode) && caps.whiteBalanceMode.includes('continuous')) {
-      advancedConstraint.whiteBalanceMode = 'continuous';
-    }
-
-    if (
-      caps.exposureCompensation &&
-      typeof caps.exposureCompensation.min === 'number' &&
-      typeof caps.exposureCompensation.max === 'number'
-    ) {
-      const { min, max } = caps.exposureCompensation;
-      const desired = clarityMode === 'night' ? 1.2 : clarityMode === 'auto' ? 0.35 : 0;
-      advancedConstraint.exposureCompensation = Math.min(max, Math.max(min, desired));
-    }
-
-    if (caps.sharpness && typeof caps.sharpness.min === 'number' && typeof caps.sharpness.max === 'number') {
-      const { min, max } = caps.sharpness;
-      advancedConstraint.sharpness = min + (max - min) * 0.68;
-    }
-
-    if (caps.contrast && typeof caps.contrast.min === 'number' && typeof caps.contrast.max === 'number') {
-      const { min, max } = caps.contrast;
-      advancedConstraint.contrast = min + (max - min) * (clarityMode === 'night' ? 0.58 : 0.54);
-    }
-
-    if (Object.keys(advancedConstraint).length > 0) {
-      track.applyConstraints({ advanced: [advancedConstraint as any] }).catch(() => {});
-    }
-  } catch {}
+  // Note: Day/Night HD exposure, contrast, and color balance are rendered cleanly via GPU CSS filters
+  // in EdgeToEdgeVideo so Android/Samsung Camera2 drivers are never reconfigured or aborted mid-stream.
 }
 
 function isConstrainedNetwork(): boolean {
@@ -361,6 +322,9 @@ export function useRealtimeRoom({
   const acquireInFlightRef = useRef<{ facing: 'user' | 'environment'; startedAt: number; promise: Promise<MediaStream | null> } | null>(null);
   const hiddenRelayVideoRef = useRef<HTMLVideoElement | null>(null);
   const triggerRelayFrameRef = useRef<(() => void) | null>(null);
+  const trackEndedRetryRef = useRef<{ count: number; lastAt: number }>({ count: 0, lastAt: 0 });
+  const enabledRef = useRef(enabled);
+  enabledRef.current = enabled;
 
   const peerConnectionsRef = useRef<Map<string, RTCPeerConnection>>(new Map());
   const negotiatedTracksRef = useRef<WeakMap<RTCPeerConnection, Set<string>>>(new WeakMap());
@@ -875,24 +839,25 @@ export function useRealtimeRoom({
 
     const runAcquire = async (): Promise<MediaStream | null> => {
       const lowBandwidth = isConstrainedNetwork();
-      const isPortrait = typeof window !== 'undefined' && window.innerHeight > window.innerWidth;
+      const prevFacing = lastAcquireFacingRef.current;
 
       const audioConstraint: MediaTrackConstraints = {
         echoCancellation: true,
         noiseSuppression: true,
         autoGainControl: true
       };
+      // Use native camera sensor aspect & flexible ideal framerate (never invert W/H or set max framerate caps)
       const videoConstraint: MediaTrackConstraints = lowBandwidth
         ? {
-            width: { ideal: isPortrait ? 480 : 640 },
-            height: { ideal: isPortrait ? 640 : 480 },
-            frameRate: { ideal: 24, max: 24 },
+            width: { ideal: 640 },
+            height: { ideal: 480 },
+            frameRate: { ideal: 24 },
             facingMode: facing
           }
         : {
-            width: { ideal: isPortrait ? 720 : 1280 },
-            height: { ideal: isPortrait ? 1280 : 720 },
-            frameRate: { ideal: 30, max: 30 },
+            width: { ideal: 1280 },
+            height: { ideal: 720 },
+            frameRate: { ideal: 24 },
             facingMode: facing
           };
 
@@ -951,12 +916,19 @@ export function useRealtimeRoom({
       };
 
       let activeAudioTrack: MediaStreamTrack | null = existingLiveAudioTrack;
-      let activeVideoTrack: MediaStreamTrack | null = null;
+      // Preserve an already-live video track for the same camera facing so a follow-up call never steals/kills it
+      let activeVideoTrack: MediaStreamTrack | null =
+        existingLiveVideoTrack &&
+        existingLiveVideoTrack.readyState === 'live' &&
+        facing === prevFacing &&
+        !isVideoOffRef.current
+          ? existingLiveVideoTrack
+          : null;
       let combinedErr: any = null;
       let videoErr: any = null;
 
-      // Fast path on initial open: request audio + video simultaneously in ONE hardware call
-      if (!activeAudioTrack && !isVideoOffRef.current) {
+      // Fast path on initial open: request audio + video simultaneously ONLY when neither track is already open
+      if (!activeAudioTrack && !activeVideoTrack && !isVideoOffRef.current) {
         try {
           const combinedStream = await navigator.mediaDevices.getUserMedia({
             audio: audioConstraint,
@@ -975,8 +947,7 @@ export function useRealtimeRoom({
       }
 
       // Sequential per-device fallback prevents Android Camera2 / WebView concurrent HAL lock
-      const prevFacing = lastAcquireFacingRef.current;
-      if (!isVideoOffRef.current && !activeVideoTrack) {
+      if (!isVideoOffRef.current && (!activeVideoTrack || activeVideoTrack.readyState !== 'live')) {
         if (prevFacing !== facing && existingLiveVideoTrack) {
           try {
             existingLiveVideoTrack.stop();
@@ -1030,7 +1001,8 @@ export function useRealtimeRoom({
         finalTracks.push(existingLiveVideoTrack);
       }
 
-      const hasLiveVideoInFinal = finalTracks.some((t) => t.kind === 'video');
+      const liveVideoTrack = finalTracks.find((t) => t.kind === 'video') || null;
+      const hasLiveVideoInFinal = !!liveVideoTrack;
       if (!isVideoOffRef.current && !hasLiveVideoInFinal) {
         const err = videoErr || combinedErr;
         const denied = isPermissionDeniedErr(err);
@@ -1050,6 +1022,32 @@ export function useRealtimeRoom({
       if (localStreamRef.current) {
         localStreamRef.current.getTracks().forEach((t) => {
           if (!keptIds.has(t.id)) t.stop();
+        });
+      }
+
+      // Attach unexpected-ended recovery listener so OS/HAL camera hiccup recovers cleanly instead of dying silently
+      if (liveVideoTrack && !(liveVideoTrack as any).__owEndedHooked) {
+        (liveVideoTrack as any).__owEndedHooked = true;
+        liveVideoTrack.addEventListener('ended', () => {
+          if (!enabledRef.current || isVideoOffRef.current) return;
+          const stillActiveTrack = localStreamRef.current?.getVideoTracks().some((t) => t.id === liveVideoTrack.id);
+          if (!stillActiveTrack) return;
+          const now = Date.now();
+          if (now - trackEndedRetryRef.current.lastAt > 8000) {
+            trackEndedRetryRef.current.count = 0;
+          }
+          if (trackEndedRetryRef.current.count < 2) {
+            trackEndedRetryRef.current.count += 1;
+            trackEndedRetryRef.current.lastAt = now;
+            window.setTimeout(() => {
+              if (enabledRef.current && !isVideoOffRef.current && !livekitActiveRef.current) {
+                void acquireMedia(lastAcquireFacingRef.current, true, false);
+              }
+            }, 200);
+          } else {
+            // Reflect actual stopped state cleanly in React
+            setLocalStream((prev) => (prev ? new MediaStream(prev.getTracks().filter((t) => t.readyState === 'live')) : null));
+          }
         });
       }
 
@@ -1108,10 +1106,6 @@ export function useRealtimeRoom({
       'position:fixed;top:0;left:0;width:2px;height:2px;opacity:0.02;pointer-events:none;z-index:0;';
     document.body.appendChild(hiddenVideo);
     hiddenRelayVideoRef.current = hiddenVideo;
-    if (localStreamRef.current) {
-      hiddenVideo.srcObject = localStreamRef.current;
-      hiddenVideo.play().catch(() => {});
-    }
 
     let captureTrackId = '';
     let imageCaptureInstance: any = null;
@@ -1155,6 +1149,9 @@ export function useRealtimeRoom({
         sock.bufferedAmount > maxBufferedBytes ||
         !ctx
       ) {
+        if (hiddenVideo.srcObject && relayOutgoingTargetsRef.current.size === 0) {
+          hiddenVideo.srcObject = null;
+        }
         return;
       }
       const videoTrack = localStreamRef.current.getVideoTracks().find((t) => t.readyState === 'live' && t.enabled);
@@ -1242,9 +1239,9 @@ export function useRealtimeRoom({
     };
   }, [enabled]);
 
-  // Pre-warm hidden relay video immediately when localStream becomes ready so first frame sends at 0ms
+  // Pre-warm hidden relay video ONLY when outbound relay targets are active
   useEffect(() => {
-    if (!enabled || !localStream) return;
+    if (!enabled || !localStream || relayOutgoingTargetsRef.current.size === 0) return;
     const hv = hiddenRelayVideoRef.current;
     if (hv && hv.srcObject !== localStream) {
       hv.srcObject = localStream;
