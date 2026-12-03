@@ -58,7 +58,6 @@ interface RoomStageProps {
   isVideoOff?: boolean;
   isSpeaking?: boolean;
   cameraFacing?: 'user' | 'environment';
-  cameraError?: string | null;
   clarityMode?: VideoClarityMode;
   onCycleClarityMode?: () => void;
   onOpenInvite?: () => void;
@@ -94,7 +93,6 @@ export const RoomStage: React.FC<RoomStageProps> = ({
   isVideoOff = false,
   isSpeaking = false,
   cameraFacing = 'user',
-  cameraError = null,
   clarityMode = 'auto',
   onCycleClarityMode,
   onOpenInvite,
@@ -593,29 +591,9 @@ export const RoomStage: React.FC<RoomStageProps> = ({
                         zoom={zoomScale}
                         clarityMode={clarityMode}
                       />
-                    ) : isVideoOn && !cameraActive ? (
-                      <div className="w-full h-full bg-[#0a0d14] flex flex-col items-center justify-center p-4 pb-16 gap-2.5 text-center">
-                        <img
-                          src={currentUser?.avatarUrl || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=300&q=80'}
-                          alt={currentUser?.fullName || 'እርስዎ'}
-                          className="w-20 h-20 rounded-full object-cover border-2 border-amber-500/60 shadow-lg"
-                        />
-                        {cameraError ? (
-                          <p className="text-xs text-amber-300 max-w-xs leading-relaxed">{cameraError}</p>
-                        ) : (
-                          <p className="text-xs text-amber-300/90 font-bold animate-pulse">📹 ካሜራ በቅፅበት በመከፈት ላይ...</p>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => onRetryCamera?.()}
-                          className="px-4 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black rounded-xl text-xs shadow-lg cursor-pointer transition"
-                        >
-                          📹 ካሜራዬን አብራ
-                        </button>
-                      </div>
                     ) : (
                       <div className="w-full h-full bg-[#0a0d14] flex flex-col items-center justify-center p-3 pb-16">
-                        <div className="relative mb-2">
+                        <div className="relative">
                           <img
                             src={currentUser?.avatarUrl || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=300&q=80'}
                             alt={currentUser?.fullName || 'እርስዎ'}
@@ -629,13 +607,6 @@ export const RoomStage: React.FC<RoomStageProps> = ({
                             <span className="absolute inset-0 rounded-full border-2 border-amber-400 animate-ping pointer-events-none" />
                           )}
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => toggleVideo()}
-                          className="px-3.5 py-1.5 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black rounded-xl text-xs cursor-pointer shadow-md transition"
-                        >
-                          ካሜራ አብራ
-                        </button>
                       </div>
                     )}
                     <span className="absolute top-3 left-3 z-20 px-2.5 py-1 rounded-xl bg-black/75 backdrop-blur-md border border-amber-500/50 text-xs font-black text-amber-300 pointer-events-none">
@@ -699,16 +670,6 @@ export const RoomStage: React.FC<RoomStageProps> = ({
                       <RefreshCw className="w-5 h-5" />
                     </button>
                   )}
-
-                  <button
-                    type="button"
-                    onClick={toggleFullscreen}
-                    aria-label="በሙሉ ስክሪን ክፈት"
-                    title="በሙሉ ስክሪን ክፈት"
-                    className="min-w-[44px] min-h-[44px] px-3 rounded-xl bg-white/10 hover:bg-white/20 text-white border border-white/15 flex items-center justify-center cursor-pointer transition-all"
-                  >
-                    <Maximize2 className="w-5 h-5 text-amber-400" />
-                  </button>
                 </div>
               </div>
             </div>
@@ -825,7 +786,7 @@ export const RoomStage: React.FC<RoomStageProps> = ({
                         clarityMode={clarityMode}
                       />
                     ) : (
-                      <div className="w-full h-full bg-slate-950 flex flex-col items-center justify-center p-4 gap-4">
+                      <div className="w-full h-full bg-slate-950 flex flex-col items-center justify-center p-4">
                         <img
                           src={currentUser?.avatarUrl || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=400&q=80'}
                           alt={currentUser?.fullName || 'እርስዎ'}
@@ -833,15 +794,6 @@ export const RoomStage: React.FC<RoomStageProps> = ({
                             isMicOn && isSpeaking ? 'border-amber-400 ring-8 ring-amber-400/40' : 'border-slate-700'
                           }`}
                         />
-                        {isVideoOn && !cameraActive && (
-                          <button
-                            onClick={() => onRetryCamera?.()}
-                            className="p-4 bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-2xl shadow-2xl cursor-pointer transition"
-                            title="ካሜራዎን ያብሩ"
-                          >
-                            <Video className="w-7 h-7" />
-                          </button>
-                        )}
                       </div>
                     )}
                   </div>
@@ -954,15 +906,21 @@ export const RoomStage: React.FC<RoomStageProps> = ({
                     </button>
 
                     <button
-                      onClick={toggleVideo}
-                      title={isVideoOn ? 'ካሜራ አጥፋ' : 'ካሜራ አብራ'}
+                      onClick={() => {
+                        if (isVideoOn && !cameraActive) {
+                          onRetryCamera?.();
+                        } else {
+                          toggleVideo();
+                        }
+                      }}
+                      title={isVideoOn && cameraActive ? 'ካሜራ አጥፋ' : 'ካሜራ አብራ'}
                       className={`p-3.5 rounded-full transition-all cursor-pointer ${
-                        isVideoOn
+                        isVideoOn && cameraActive
                           ? 'bg-amber-500 text-slate-950 shadow-lg shadow-amber-500/30'
                           : 'bg-white/10 hover:bg-white/20 text-white'
                       }`}
                     >
-                      {isVideoOn ? <Video className="w-5 h-5" /> : <VideoOff className="w-5 h-5 text-red-400" />}
+                      {isVideoOn && cameraActive ? <Video className="w-5 h-5" /> : <VideoOff className="w-5 h-5 text-red-400" />}
                     </button>
 
                     <button

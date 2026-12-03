@@ -77,6 +77,7 @@ function ensurePlaybackUnlockListeners(): void {
   window.addEventListener('pointerdown', unlock, { passive: true });
   window.addEventListener('touchstart', unlock, { passive: true });
   window.addEventListener('click', unlock, { passive: true });
+  window.addEventListener('keydown', unlock, { passive: true });
 }
 
 function getOrCreatePlaybackCtx(): AudioContext | null {
@@ -264,9 +265,13 @@ export function startRelayAudioCapture(
         captureCtx.resume().catch(() => {});
       }
     };
+    if (captureCtx.state === 'suspended') {
+      captureCtx.resume().catch(() => {});
+    }
     window.addEventListener('pointerdown', unlockCaptureCtx, { passive: true });
     window.addEventListener('touchstart', unlockCaptureCtx, { passive: true });
     window.addEventListener('click', unlockCaptureCtx, { passive: true });
+    window.addEventListener('keydown', unlockCaptureCtx, { passive: true });
 
     let sampleAccumulator: number[] = [];
     const SEND_FRAME_SAMPLES = 1280; // 80ms @ 16kHz (~2.5KB per packet for ultra-smooth low-latency flow)
@@ -314,6 +319,7 @@ export function startRelayAudioCapture(
       window.removeEventListener('pointerdown', unlockCaptureCtx);
       window.removeEventListener('touchstart', unlockCaptureCtx);
       window.removeEventListener('click', unlockCaptureCtx);
+      window.removeEventListener('keydown', unlockCaptureCtx);
       if (activeCaptureCtx === captureCtx) {
         activeCaptureCtx = null;
       }

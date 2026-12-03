@@ -554,11 +554,11 @@ export function useRealtimeRoom({
 
       if (needsRenegotiation && pc.signalingState === 'stable' && socketRef.current?.readyState === WebSocket.OPEN) {
         const user = currentUserRef.current;
-        stream.getTracks().forEach((t) => negotiated!.add(t.id));
         const offer = await pc.createOffer();
         if (pc.signalingState !== 'stable') return;
         const tunedSdp = optimizeSdpForVoice(offer.sdp);
         await pc.setLocalDescription({ type: offer.type, sdp: tunedSdp });
+        stream.getTracks().forEach((t) => negotiated!.add(t.id));
         if (socketRef.current?.readyState === WebSocket.OPEN) {
           socketRef.current.send(JSON.stringify({
             type: 'webrtc-offer',
@@ -786,13 +786,25 @@ export function useRealtimeRoom({
     if (livekitActiveRef.current && livekitRoomRef.current) {
       const lkRoom = livekitRoomRef.current;
       try {
-        await lkRoom.localParticipant.setCameraEnabled(!isVideoOffRef.current, {
-          resolution: VideoPresets.h720.resolution,
-          frameRate: 30,
-          facingMode: facing
-        });
+        if (!isVideoOffRef.current) {
+          try {
+            await lkRoom.localParticipant.setCameraEnabled(true, {
+              resolution: VideoPresets.h720.resolution,
+              frameRate: 30,
+              facingMode: facing
+            });
+          } catch (camErr: any) {
+            const camDenied = camErr?.name === 'NotAllowedError' || camErr?.name === 'PermissionDeniedError';
+            if (camDenied) throw camErr;
+            await lkRoom.localParticipant
+              .setCameraEnabled(true, { facingMode: facing })
+              .catch(() => lkRoom.localParticipant.setCameraEnabled(true));
+          }
+        } else {
+          await lkRoom.localParticipant.setCameraEnabled(false).catch(() => {});
+        }
         if (!isMicMutedRef.current) {
-          await lkRoom.localParticipant.setMicrophoneEnabled(true);
+          await lkRoom.localParticipant.setMicrophoneEnabled(true).catch(() => {});
         }
         setCameraError(null);
         lastAcquireFacingRef.current = facing;
@@ -851,80 +863,106 @@ export function useRealtimeRoom({
       const audioConstraint: MediaTrackConstraints = {
         echoCancellation: true,
         noiseSuppression: true,
-        autoGainControl: true,
-        channelCount: 1
+        autoGainControl: true
       };
       const videoConstraint: MediaTrackConstraints = lowBandwidth
         ? {
-            width: { ideal: isPortrait ? 480 : 640, max: 960 },
-            height: { ideal: isPortrait ? 640 : 480, max: 960 },
+            width: { ideal: isPortrait ? 480 : 640 },
+            height: { ideal: isPortrait ? 640 : 480 },
             frameRate: { ideal: 24, max: 24 },
             facingMode: facing
           }
         : {
-            width: { ideal: isPortrait ? 720 : 1280, max: 1920 },
-            height: { ideal: isPortrait ? 1280 : 720, max: 1920 },
-            frameRate: { ideal: 30, min: 15, max: 30 },
+            width: { ideal: isPortrait ? 720 : 1280 },
+            height: { ideal: isPortrait ? 1280 : 720 },
+            frameRate: { ideal: 30, max: 30 },
             facingMode: facing
           };
+
+      const isPermissionDeniedErr = (err: any) =>
+        err?.name === 'NotAllowedError' || err?.name === 'PermissionDeniedError';
+
+      const acquireAudioWithFallback = async (): Promise<MediaStream> => {
+        try {
+          return await navigator.mediaDevices.getUserMedia({ audio: audioConstraint, video: false });
+        } catch (err: any) {
+          if (isPermissionDeniedErr(err)) throw err;
+          return await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+        }
+      };
+
+      const acquireVideoWithFallback = async (): Promise<MediaStream> => {
+        try {
+          return await navigator.mediaDevices.getUserMedia({ audio: false, video: videoConstraint });
+        } catch (err1: any) {
+          if (isPermissionDeniedErr(err1)) throw err1;
+          try {
+            return await navigator.mediaDevices.getUserMedia({
+              audio: false,
+              video: { facingMode: facing }
+            });
+          } catch (err2: any) {
+            if (isPermissionDeniedErr(err2)) throw err2;
+            return await navigator.mediaDevices.getUserMedia({ audio: false, video: true });
+          }
+        }
+      };
 
       let activeAudioTrack: MediaStreamTrack | null = existingLiveAudioTrack;
       let activeVideoTrack: MediaStreamTrack | null = null;
       let combinedErr: any = null;
 
-    // Fast path on initial open: request audio + video simultaneously in ONE hardware call (~120ms vs ~700ms sequential)
-    if (!activeAudioTrack && !isVideoOffRef.current) {
-      try {
-        const combinedStream = await navigator.mediaDevices.getUserMedia({
-          audio: audioConstraint,
-          video: videoConstraint
-        });
-        const rawAudio = combinedStream.getAudioTracks()[0] || null;
-        if (rawAudio) {
-          rawAudio.enabled = !isMicMutedRef.current;
-          activeAudioTrack = buildFarFieldAudioTrack(rawAudio);
-          activeAudioTrack.enabled = !isMicMutedRef.current;
-        }
-        activeVideoTrack = combinedStream.getVideoTracks()[0] || null;
-      } catch (err: any) {
-        combinedErr = err;
-      }
-    }
-
-    // Fallback: acquire missing audio or video independently in parallel
-    if (!activeAudioTrack || (!isVideoOffRef.current && !activeVideoTrack)) {
-      const [audioRes, videoRes] = await Promise.allSettled([
-        activeAudioTrack
-          ? Promise.resolve<MediaStream | null>(null)
-          : navigator.mediaDevices.getUserMedia({ audio: audioConstraint, video: false }),
-        isVideoOffRef.current || activeVideoTrack
-          ? Promise.resolve<MediaStream | null>(null)
-          : navigator.mediaDevices.getUserMedia({ audio: false, video: videoConstraint })
-      ]);
-
-      if (!activeAudioTrack && audioRes.status === 'fulfilled' && audioRes.value) {
-        const rawAudio = audioRes.value.getAudioTracks()[0] || null;
-        if (rawAudio) {
-          rawAudio.enabled = !isMicMutedRef.current;
-          activeAudioTrack = buildFarFieldAudioTrack(rawAudio);
-          activeAudioTrack.enabled = !isMicMutedRef.current;
+      // Fast path on initial open: request audio + video simultaneously in ONE hardware call (~120ms vs ~700ms sequential)
+      if (!activeAudioTrack && !isVideoOffRef.current) {
+        try {
+          const combinedStream = await navigator.mediaDevices.getUserMedia({
+            audio: audioConstraint,
+            video: videoConstraint
+          });
+          const rawAudio = combinedStream.getAudioTracks()[0] || null;
+          if (rawAudio) {
+            rawAudio.enabled = !isMicMutedRef.current;
+            activeAudioTrack = buildFarFieldAudioTrack(rawAudio);
+            activeAudioTrack.enabled = !isMicMutedRef.current;
+          }
+          activeVideoTrack = combinedStream.getVideoTracks()[0] || null;
+        } catch (err: any) {
+          combinedErr = err;
         }
       }
 
-      if (!activeVideoTrack && videoRes.status === 'fulfilled' && videoRes.value) {
-        activeVideoTrack = videoRes.value.getVideoTracks()[0] || null;
-      } else if (!activeVideoTrack && !activeAudioTrack) {
-        const err = (videoRes.status === 'rejected' ? videoRes.reason : combinedErr) as any;
-        const denied = err?.name === 'NotAllowedError' || err?.name === 'PermissionDeniedError';
-        setCameraError(
-          denied
-            ? 'የካሜራ ወይም የድምፅ ፍቃድ አልተሰጠም። እባክዎ በስልክዎ/ብራውዘርዎ ፍቃድ ይስጡ።'
-            : 'ካሜራ ወይም ማይክሮፎን ማግኘት አልተቻለም።'
-        );
-      }
-    }
+      // Progressive per-device fallback: handles missing camera, missing mic, OverconstrainedError, or desktop/mobile HAL quirks
+      if (!activeAudioTrack || (!isVideoOffRef.current && !activeVideoTrack)) {
+        const [audioRes, videoRes] = await Promise.allSettled([
+          activeAudioTrack ? Promise.resolve<MediaStream | null>(null) : acquireAudioWithFallback(),
+          isVideoOffRef.current || activeVideoTrack
+            ? Promise.resolve<MediaStream | null>(null)
+            : acquireVideoWithFallback()
+        ]);
 
-    lastAcquireFacingRef.current = facing;
+        if (!activeAudioTrack && audioRes.status === 'fulfilled' && audioRes.value) {
+          const rawAudio = audioRes.value.getAudioTracks()[0] || null;
+          if (rawAudio) {
+            rawAudio.enabled = !isMicMutedRef.current;
+            activeAudioTrack = buildFarFieldAudioTrack(rawAudio);
+            activeAudioTrack.enabled = !isMicMutedRef.current;
+          }
+        }
+
+        if (!activeVideoTrack && videoRes.status === 'fulfilled' && videoRes.value) {
+          activeVideoTrack = videoRes.value.getVideoTracks()[0] || null;
+        } else if (!activeVideoTrack && !activeAudioTrack) {
+          const err = (videoRes.status === 'rejected' ? videoRes.reason : combinedErr) as any;
+          const denied = isPermissionDeniedErr(err);
+          setCameraError(
+            denied
+              ? 'የካሜራ ወይም የድምፅ ፍቃድ አልተሰጠም። እባክዎ በስልክዎ/ብራውዘርዎ ፍቃድ ይስጡ።'
+              : 'ካሜራ ወይም ማይክሮፎን ማግኘት አልተቻለም።'
+          );
+        }
+      }
+
+      lastAcquireFacingRef.current = facing;
 
     const finalTracks: MediaStreamTrack[] = [];
     if (activeAudioTrack && activeAudioTrack.readyState === 'live') {
@@ -1742,6 +1780,55 @@ export function useRealtimeRoom({
           }
         })
         .catch((err) => console.error('Error creating offer:', err));
+    } else {
+      // Responder safety net: if initial offer from joiner never arrives within 1.6s, break any glare/race deadlock
+      window.setTimeout(() => {
+        if (
+          !livekitActiveRef.current &&
+          pc.signalingState === 'stable' &&
+          !pc.remoteDescription &&
+          peerConnectionsRef.current.get(targetPeerId) === pc &&
+          socketRef.current?.readyState === WebSocket.OPEN
+        ) {
+          const user = currentUserRef.current;
+          if (pc.getSenders().length === 0 && !localStreamRef.current?.getTracks().length) {
+            try {
+              pc.addTransceiver('audio', { direction: 'sendrecv' });
+              pc.addTransceiver('video', { direction: 'sendrecv' });
+            } catch {}
+          } else if (localStreamRef.current && localStreamRef.current.getTracks().length > 0) {
+            localStreamRef.current.getTracks().forEach((track) => {
+              if (!pc.getSenders().some((s) => s.track?.id === track.id)) {
+                const sender = pc.addTrack(track, localStreamRef.current!);
+                negotiatedSet.add(track.id);
+                tuneSenderParams(sender, track.kind === 'audio' ? 'audio' : 'video', lowBandwidth);
+              }
+            });
+          }
+          pc.createOffer({ offerToReceiveAudio: true, offerToReceiveVideo: true })
+            .then((offer) => pc.setLocalDescription({ type: offer.type, sdp: optimizeSdpForVoice(offer.sdp) }))
+            .then(() => {
+              if (socketRef.current?.readyState === WebSocket.OPEN && pc.localDescription) {
+                socketRef.current.send(JSON.stringify({
+                  type: 'webrtc-offer',
+                  targetPeerId,
+                  sdp: pc.localDescription,
+                  caller: {
+                    id: selfPeerIdRef.current,
+                    name: user.fullName,
+                    avatar: user.avatarUrl,
+                    role: user.roleTitle,
+                    preferredLang: user.preferredLang,
+                    isMuted: isMicMutedRef.current,
+                    isVideoOn: !isVideoOffRef.current,
+                    seatNumber: seatNumberRef.current
+                  }
+                }));
+              }
+            })
+            .catch(() => {});
+        }
+      }, 1600);
     }
 
     return pc;
@@ -1778,13 +1865,13 @@ export function useRealtimeRoom({
 
           if (audioFlowing || (anyMediaFlowing && audioBytes > 0)) {
             verifiedP2PAudioPeersRef.current.add(peerId);
-          } else if (!anyMediaFlowing) {
+          } else if (audioBytes === 0 || pc.iceConnectionState === 'disconnected' || pc.iceConnectionState === 'failed') {
             verifiedP2PAudioPeersRef.current.delete(peerId);
           }
 
           if (videoFlowing || (anyMediaFlowing && videoFrames > 0)) {
             verifiedP2PVideoPeersRef.current.add(peerId);
-          } else if (!anyMediaFlowing) {
+          } else if (videoFrames === 0 || pc.iceConnectionState === 'disconnected' || pc.iceConnectionState === 'failed') {
             verifiedP2PVideoPeersRef.current.delete(peerId);
           }
 
@@ -2077,6 +2164,7 @@ export function useRealtimeRoom({
                   if (existing && !verifiedP2PVideoPeersRef.current.has(peerId)) {
                     next.set(peerId, {
                       ...existing,
+                      isVideoOn: true,
                       relayVideoFrame: frame,
                       connectionMode: existing.connectionMode === 'p2p' ? 'p2p' : 'relay'
                     });
@@ -2404,8 +2492,9 @@ export function useRealtimeRoom({
   // Toggle Microphone (LiveKit SFU primary OR shared-AudioContext fallback)
   const toggleMic = useCallback(async () => {
     resumeRelayPlaybackAudio();
-    if (sharedAudioCtxRef.current?.state === 'suspended') {
-      sharedAudioCtxRef.current.resume().catch(() => {});
+    const sharedCtx = getSharedAudioContext();
+    if (sharedCtx?.state === 'suspended') {
+      sharedCtx.resume().catch(() => {});
     }
     const newMutedState = !isMicMutedRef.current;
     setIsMicMuted(newMutedState);
@@ -2416,7 +2505,8 @@ export function useRealtimeRoom({
       await lkRoom.localParticipant.setMicrophoneEnabled(!newMutedState).catch(() => {});
       syncLiveKitLocalStream(lkRoom);
     } else {
-      if (!localStreamRef.current || localStreamRef.current.getAudioTracks().length === 0) {
+      const hasLiveAudio = !!localStreamRef.current?.getAudioTracks().some((t) => t.readyState === 'live');
+      if (!newMutedState && !hasLiveAudio) {
         await acquireMedia(cameraFacing, false);
       }
 
@@ -2436,27 +2526,38 @@ export function useRealtimeRoom({
         isMuted: newMutedState
       }));
     }
-  }, [acquireMedia, cameraFacing, syncLiveKitLocalStream]);
+  }, [acquireMedia, cameraFacing, getSharedAudioContext, syncLiveKitLocalStream]);
 
   // Toggle Video Camera
   const toggleVideo = useCallback(async () => {
     resumeRelayPlaybackAudio();
+    const sharedCtx = getSharedAudioContext();
+    if (sharedCtx?.state === 'suspended') {
+      sharedCtx.resume().catch(() => {});
+    }
     const newOffState = !isVideoOffRef.current;
     setIsVideoOff(newOffState);
 
     if (livekitActiveRef.current && livekitRoomRef.current) {
       const lkRoom = livekitRoomRef.current;
       lkRoom.startAudio().catch(() => {});
-      await lkRoom.localParticipant
-        .setCameraEnabled(!newOffState, {
+      try {
+        await lkRoom.localParticipant.setCameraEnabled(!newOffState, {
           resolution: VideoPresets.h720.resolution,
           frameRate: 30,
           facingMode: cameraFacing
-        })
-        .catch(() => {});
+        });
+      } catch {
+        if (!newOffState) {
+          await lkRoom.localParticipant
+            .setCameraEnabled(true, { facingMode: cameraFacing })
+            .catch(() => lkRoom.localParticipant.setCameraEnabled(true).catch(() => {}));
+        }
+      }
       syncLiveKitLocalStream(lkRoom);
     } else {
-      if (!newOffState && (!localStreamRef.current || localStreamRef.current.getVideoTracks().length === 0)) {
+      const hasLiveVideo = !!localStreamRef.current?.getVideoTracks().some((t) => t.readyState === 'live');
+      if (!newOffState && !hasLiveVideo) {
         await acquireMedia(cameraFacing, true);
       }
 
@@ -2468,6 +2569,9 @@ export function useRealtimeRoom({
           }
         });
       }
+      if (!newOffState && relayOutgoingTargetsRef.current.size > 0) {
+        triggerRelayFrameRef.current?.();
+      }
     }
 
     if (socketRef.current?.readyState === WebSocket.OPEN) {
@@ -2476,7 +2580,7 @@ export function useRealtimeRoom({
         isVideoOn: !newOffState
       }));
     }
-  }, [acquireMedia, cameraFacing, syncLiveKitLocalStream]);
+  }, [acquireMedia, cameraFacing, getSharedAudioContext, syncLiveKitLocalStream]);
 
   // Flip Front / Back Camera cleanly WITHOUT interrupting live microphone audio
   const flipCamera = useCallback(async () => {

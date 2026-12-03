@@ -779,67 +779,40 @@ export default function App() {
     ).filter((l) => l !== (currentLang as LanguageCode));
 
     let usingVadServerCapture = false;
-    let gotBrowserSpeechResult = false;
-    let silentWatchdog: ReturnType<typeof setTimeout> | null = null;
+    let usingBrowserSpeech = false;
 
-    const startVadServerCapture = () => {
-      if (usingVadServerCapture || !realtime.localStream) return;
-      usingVadServerCapture = true;
-      stopSpeechRecognition();
-      if (silentWatchdog) {
-        clearTimeout(silentWatchdog);
-        silentWatchdog = null;
-      }
-      startAudioChunkTranscription(
-        realtime.localStream,
+    const startBrowserSpeechFallback = () => {
+      if (usingBrowserSpeech || !isSpeechRecognitionSupported()) return;
+      usingBrowserSpeech = true;
+      stopAudioChunkTranscription();
+      startSpeechRecognition(
         currentLang as LanguageCode,
-        (transcript, preTranslated) => handleBroadcastSpokenUtterance(transcript, preTranslated),
-        () => {},
-        activePeerLangs
+        (finalText) => handleBroadcastSpokenUtterance(finalText),
+        () => {}
       );
     };
 
-    // Ethiopian languages (am, om, ti) fail/stall frequently on mobile browser SpeechRecognition while WebRTC holds the mic;
-    // route directly through Gemini 16kHz VAD WAV transcription + translation on the server.
-    const preferGeminiTranscription =
-      currentLang === 'am' || currentLang === 'om' || currentLang === 'ti';
-
-    if (!preferGeminiTranscription && isSpeechRecognitionSupported()) {
-      const started = startSpeechRecognition(
+    // Prefer tapping the already-open WebRTC MediaStream via AudioContext VAD across all 9 languages
+    // so mobile Chrome SpeechRecognition never locks hardware microphone focus away from WebRTC audio.
+    if (realtime.localStream && realtime.localStream.getAudioTracks().some((t) => t.readyState === 'live')) {
+      usingVadServerCapture = startAudioChunkTranscription(
+        realtime.localStream,
         currentLang as LanguageCode,
-        (finalText) => {
-          gotBrowserSpeechResult = true;
-          handleBroadcastSpokenUtterance(finalText);
-        },
+        (transcript, preTranslated) => handleBroadcastSpokenUtterance(transcript, preTranslated),
         (err) => {
-          if (
-            err === 'language-not-supported' ||
-            err === 'service-not-allowed' ||
-            err === 'SpeechRecognitionNotSupported' ||
-            err === 'network' ||
-            err === 'audio-capture' ||
-            err === 'aborted'
-          ) {
-            startVadServerCapture();
+          if (err && err.toLowerCase().includes('unconfigured') && currentLang !== 'am' && currentLang !== 'om' && currentLang !== 'ti') {
+            startBrowserSpeechFallback();
           }
-        }
+        },
+        activePeerLangs
       );
-      if (!started) {
-        startVadServerCapture();
-      } else {
-        // Safety watchdog: if Android/iOS browser SpeechRecognition locks silently for 4.5s, switch cleanly to Gemini VAD
-        silentWatchdog = setTimeout(() => {
-          if (!gotBrowserSpeechResult && !usingVadServerCapture) {
-            startVadServerCapture();
-          }
-        }, 4500);
-      }
-    } else {
-      startVadServerCapture();
+    }
+
+    if (!usingVadServerCapture && currentLang !== 'am' && currentLang !== 'om' && currentLang !== 'ti') {
+      startBrowserSpeechFallback();
     }
 
     return () => {
-      if (silentWatchdog) clearTimeout(silentWatchdog);
       stopSpeechRecognition();
       stopAudioChunkTranscription();
     };
@@ -1199,7 +1172,6 @@ export default function App() {
             isVideoOff={realtime.isVideoOff}
             isSpeaking={realtime.isSpeaking}
             cameraFacing={realtime.cameraFacing}
-            cameraError={realtime.cameraError}
             clarityMode={realtime.videoClarityMode}
             onCycleClarityMode={realtime.cycleVideoClarityMode}
             onOpenInvite={() => setIsInviteOpen(true)}
@@ -1248,7 +1220,6 @@ export default function App() {
               isVideoOff={realtime.isVideoOff}
               isSpeaking={realtime.isSpeaking}
               cameraFacing={realtime.cameraFacing}
-              cameraError={realtime.cameraError}
               clarityMode={realtime.videoClarityMode}
               onCycleClarityMode={realtime.cycleVideoClarityMode}
               onOpenInvite={() => setIsInviteOpen(true)}
