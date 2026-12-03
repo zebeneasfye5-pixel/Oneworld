@@ -189,7 +189,6 @@ export const RoomStage: React.FC<RoomStageProps> = ({
     };
   }, [isFullscreen]);
 
-  const videoRef = useRef<HTMLVideoElement | null>(null);
   const messagesContainerRef = useRef<HTMLDivElement | null>(null);
   const prevMsgCountRef = useRef<number>(0);
 
@@ -207,18 +206,6 @@ export const RoomStage: React.FC<RoomStageProps> = ({
       el.scrollTop = el.scrollHeight;
     }
   }, [messages.length]);
-
-  // Attach unified WebRTC localStream to video element cleanly
-  useEffect(() => {
-    if (videoRef.current && localStream && isVideoOn) {
-      if (videoRef.current.srcObject !== localStream) {
-        videoRef.current.srcObject = localStream;
-      }
-      videoRef.current.muted = true;
-      videoRef.current.playsInline = true;
-      videoRef.current.play().catch(() => {});
-    }
-  }, [localStream, isVideoOn, isFullscreen]);
 
   // Listen to voice/touch camera commands + cleanup speech recognition on unmount
   useEffect(() => {

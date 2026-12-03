@@ -594,6 +594,17 @@ export default function App() {
 
   selfPeerIdRef.current = realtime.selfPeerId;
 
+  const handleRetryCamera = React.useCallback(async () => {
+    const stream = await realtime.acquireMedia(realtime.cameraFacing, false, true);
+    const hasVideo = !!stream?.getVideoTracks().some((t) => t.readyState === 'live');
+    if (!hasVideo) {
+      showToast(
+        realtime.getCameraError?.() ||
+          'የካሜራ ፍቃድ አልተሰጠም ወይም ካሜራ አልተገኘም። እባክዎ የብራውዘር ካሜራ ፍቃድ ይፍቀዱ።'
+      );
+    }
+  }, [realtime, showToast]);
+
   // Silence raw server-relayed PCM voice from speakers using another language when auto-dubbing is ON
   useEffect(() => {
     const suppressed = new Set<string>();
@@ -1178,7 +1189,7 @@ export default function App() {
             onToggleMic={realtime.toggleMic}
             onToggleVideo={realtime.toggleVideo}
             onFlipCamera={realtime.flipCamera}
-            onRetryCamera={() => realtime.acquireMedia(realtime.cameraFacing)}
+            onRetryCamera={handleRetryCamera}
             onTranslationComplete={handleTranslationComplete}
             onSendMessage={handleSendMessage}
             onSendGift={handleSendGift}
@@ -1226,7 +1237,7 @@ export default function App() {
               onToggleMic={realtime.toggleMic}
               onToggleVideo={realtime.toggleVideo}
               onFlipCamera={realtime.flipCamera}
-              onRetryCamera={() => realtime.acquireMedia(realtime.cameraFacing)}
+              onRetryCamera={handleRetryCamera}
               userSeat={realtime.seatNumber}
               onClaimSeat={handleClaimSeat}
               onLeaveSeat={handleLeaveSeat}

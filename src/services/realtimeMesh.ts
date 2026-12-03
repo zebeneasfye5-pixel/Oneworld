@@ -322,6 +322,11 @@ export function useRealtimeRoom({
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [cameraFacing, setCameraFacing] = useState<'user' | 'environment'>('user');
   const [cameraError, setCameraError] = useState<string | null>(null);
+  const cameraErrorRef = useRef<string | null>(null);
+  const setCameraErrorSafe = useCallback((err: string | null) => {
+    cameraErrorRef.current = err;
+    setCameraError(err);
+  }, []);
   const [zoomLevel, setZoomLevel] = useState<number>(1);
   const [videoClarityMode, setVideoClarityModeState] = useState<VideoClarityMode>(loadSavedClarityMode);
   const [remotePeers, setRemotePeers] = useState<Map<string, RemotePeerData>>(new Map());
@@ -353,7 +358,7 @@ export function useRealtimeRoom({
   const livekitInitPromiseRef = useRef<Promise<boolean> | null>(null);
   const sfuConfiguredRef = useRef<boolean | null>(null);
   const lastAcquireFacingRef = useRef<'user' | 'environment'>('user');
-  const acquireInFlightRef = useRef<{ facing: 'user' | 'environment'; promise: Promise<MediaStream | null> } | null>(null);
+  const acquireInFlightRef = useRef<{ facing: 'user' | 'environment'; startedAt: number; promise: Promise<MediaStream | null> } | null>(null);
   const hiddenRelayVideoRef = useRef<HTMLVideoElement | null>(null);
   const triggerRelayFrameRef = useRef<(() => void) | null>(null);
 
@@ -782,7 +787,17 @@ export function useRealtimeRoom({
 
   // Instant Single-Shot Media Acquisition (reuse warm tracks across all 16 houses & deduplicate StrictMode calls)
   // In LiveKit SFU mode, reuses LiveKit's hardware-accelerated capture pipeline cleanly.
-  const acquireMedia = useCallback(async (facing: 'user' | 'environment' = 'user', preserveExistingAudio = false) => {
+  const acquireMedia = useCallback(async (
+    facing: 'user' | 'environment' = 'user',
+    preserveExistingAudio = false,
+    forceRetry = false
+  ) => {
+    if (forceRetry) {
+      isVideoOffRef.current = false;
+      setIsVideoOff(false);
+      setCameraErrorSafe(null);
+    }
+
     if (livekitActiveRef.current && livekitRoomRef.current) {
       const lkRoom = livekitRoomRef.current;
       try {
@@ -806,12 +821,12 @@ export function useRealtimeRoom({
         if (!isMicMutedRef.current) {
           await lkRoom.localParticipant.setMicrophoneEnabled(true).catch(() => {});
         }
-        setCameraError(null);
+        setCameraErrorSafe(null);
         lastAcquireFacingRef.current = facing;
         syncLiveKitLocalStream(lkRoom);
       } catch (err: any) {
         const denied = err?.name === 'NotAllowedError' || err?.name === 'PermissionDeniedError';
-        setCameraError(
+        setCameraErrorSafe(
           denied
             ? 'የካሜራ ወይም የድምፅ ፍቃድ አልተሰጠም። እባክዎ በስልክዎ/ብራውዘርዎ ፍቃድ ይስጡ።'
             : 'ካሜራ ወይም ማይክሮፎን ማግኘት አልተቻለም።'
@@ -821,14 +836,16 @@ export function useRealtimeRoom({
     }
 
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
-      setCameraError('ይህ ብራውዘር ወይም ዌብቪው ካሜራ/ማይክሮፎን አይደግፍም። እባክዎ በChrome ወይም Safari ይክፈቱ።');
+      setCameraErrorSafe('ይህ ብራውዘር ወይም ዌብቪው ካሜራ/ማይክሮፎን አይደግፍም። እባክዎ በChrome ወይም Safari ይክፈቱ።');
       return null;
     }
 
     if (
       !preserveExistingAudio &&
+      !forceRetry &&
       acquireInFlightRef.current &&
-      acquireInFlightRef.current.facing === facing
+      acquireInFlightRef.current.facing === facing &&
+      Date.now() - acquireInFlightRef.current.startedAt < 4000
     ) {
       return acquireInFlightRef.current.promise;
     }
@@ -842,7 +859,7 @@ export function useRealtimeRoom({
     if (
       !preserveExistingAudio &&
       existingLiveAudioTrack &&
-      (isVideoOffRef.current || existingLiveVideoTrack) &&
+      (existingLiveVideoTrack || (isVideoOffRef.current && !forceRetry)) &&
       lastAcquireFacingRef.current === facing
     ) {
       existingLiveAudioTrack.enabled = !isMicMutedRef.current;
@@ -850,7 +867,7 @@ export function useRealtimeRoom({
         existingLiveVideoTrack.enabled = !isVideoOffRef.current;
         applyHardwareCameraEnhancements(existingLiveVideoTrack, videoClarityModeRef.current);
       }
-      setCameraError(null);
+      setCameraErrorSafe(null);
       setLocalStream(localStreamRef.current);
       peerConnectionsRef.current.forEach((pc, pid) => void syncTracksToPeer(pc, pid));
       return localStreamRef.current;
@@ -903,7 +920,32 @@ export function useRealtimeRoom({
             });
           } catch (err2: any) {
             if (isPermissionDeniedErr(err2)) throw err2;
-            return await navigator.mediaDevices.getUserMedia({ audio: false, video: true });
+            try {
+              return await navigator.mediaDevices.getUserMedia({
+                audio: false,
+                video: { facingMode: { ideal: facing } }
+              });
+            } catch (err3: any) {
+              if (isPermissionDeniedErr(err3)) throw err3;
+              try {
+                return await navigator.mediaDevices.getUserMedia({ audio: false, video: true });
+              } catch (err4: any) {
+                if (isPermissionDeniedErr(err4)) throw err4;
+                // Final hardware recovery: brief pause then pick first available videoinput deviceId
+                await new Promise((r) => setTimeout(r, 120));
+                if (navigator.mediaDevices.enumerateDevices) {
+                  const devs = await navigator.mediaDevices.enumerateDevices().catch(() => []);
+                  const cam = devs.find((d) => d.kind === 'videoinput' && d.deviceId);
+                  if (cam?.deviceId) {
+                    return await navigator.mediaDevices.getUserMedia({
+                      audio: false,
+                      video: { deviceId: { exact: cam.deviceId } }
+                    });
+                  }
+                }
+                return await navigator.mediaDevices.getUserMedia({ audio: false, video: true });
+              }
+            }
           }
         }
       };
@@ -911,8 +953,9 @@ export function useRealtimeRoom({
       let activeAudioTrack: MediaStreamTrack | null = existingLiveAudioTrack;
       let activeVideoTrack: MediaStreamTrack | null = null;
       let combinedErr: any = null;
+      let videoErr: any = null;
 
-      // Fast path on initial open: request audio + video simultaneously in ONE hardware call (~120ms vs ~700ms sequential)
+      // Fast path on initial open: request audio + video simultaneously in ONE hardware call
       if (!activeAudioTrack && !isVideoOffRef.current) {
         try {
           const combinedStream = await navigator.mediaDevices.getUserMedia({
@@ -931,69 +974,89 @@ export function useRealtimeRoom({
         }
       }
 
-      // Progressive per-device fallback: handles missing camera, missing mic, OverconstrainedError, or desktop/mobile HAL quirks
-      if (!activeAudioTrack || (!isVideoOffRef.current && !activeVideoTrack)) {
-        const [audioRes, videoRes] = await Promise.allSettled([
-          activeAudioTrack ? Promise.resolve<MediaStream | null>(null) : acquireAudioWithFallback(),
-          isVideoOffRef.current || activeVideoTrack
-            ? Promise.resolve<MediaStream | null>(null)
-            : acquireVideoWithFallback()
-        ]);
+      // Sequential per-device fallback prevents Android Camera2 / WebView concurrent HAL lock
+      const prevFacing = lastAcquireFacingRef.current;
+      if (!isVideoOffRef.current && !activeVideoTrack) {
+        if (prevFacing !== facing && existingLiveVideoTrack) {
+          try {
+            existingLiveVideoTrack.stop();
+          } catch {}
+        }
+        if (combinedErr?.name === 'NotReadableError' || combinedErr?.name === 'AbortError' || prevFacing !== facing) {
+          await new Promise((r) => setTimeout(r, 80));
+        }
+        try {
+          const vStream = await acquireVideoWithFallback();
+          activeVideoTrack = vStream.getVideoTracks()[0] || null;
+        } catch (err: any) {
+          videoErr = err;
+        }
+      }
 
-        if (!activeAudioTrack && audioRes.status === 'fulfilled' && audioRes.value) {
-          const rawAudio = audioRes.value.getAudioTracks()[0] || null;
+      if (!activeAudioTrack) {
+        try {
+          const aStream = await acquireAudioWithFallback();
+          const rawAudio = aStream.getAudioTracks()[0] || null;
           if (rawAudio) {
             rawAudio.enabled = !isMicMutedRef.current;
             activeAudioTrack = buildFarFieldAudioTrack(rawAudio);
             activeAudioTrack.enabled = !isMicMutedRef.current;
           }
-        }
-
-        if (!activeVideoTrack && videoRes.status === 'fulfilled' && videoRes.value) {
-          activeVideoTrack = videoRes.value.getVideoTracks()[0] || null;
-        } else if (!activeVideoTrack && !activeAudioTrack) {
-          const err = (videoRes.status === 'rejected' ? videoRes.reason : combinedErr) as any;
-          const denied = isPermissionDeniedErr(err);
-          setCameraError(
-            denied
-              ? 'የካሜራ ወይም የድምፅ ፍቃድ አልተሰጠም። እባክዎ በስልክዎ/ብራውዘርዎ ፍቃድ ይስጡ።'
-              : 'ካሜራ ወይም ማይክሮፎን ማግኘት አልተቻለም።'
-          );
+        } catch {
+          // Audio optional when camera-only succeeds
         }
       }
 
       lastAcquireFacingRef.current = facing;
 
-    const finalTracks: MediaStreamTrack[] = [];
-    if (activeAudioTrack && activeAudioTrack.readyState === 'live') {
-      activeAudioTrack.enabled = !isMicMutedRef.current;
-      finalTracks.push(activeAudioTrack);
-    }
-    if (activeVideoTrack && activeVideoTrack.readyState === 'live') {
-      activeVideoTrack.enabled = !isVideoOffRef.current;
-      applyHardwareCameraEnhancements(activeVideoTrack, videoClarityModeRef.current);
-      finalTracks.push(activeVideoTrack);
-    } else if (existingLiveVideoTrack && !preserveExistingAudio && !isVideoOffRef.current) {
-      existingLiveVideoTrack.enabled = true;
-      applyHardwareCameraEnhancements(existingLiveVideoTrack, videoClarityModeRef.current);
-      finalTracks.push(existingLiveVideoTrack);
-    }
+      const finalTracks: MediaStreamTrack[] = [];
+      if (activeAudioTrack && activeAudioTrack.readyState === 'live') {
+        activeAudioTrack.enabled = !isMicMutedRef.current;
+        finalTracks.push(activeAudioTrack);
+      }
+      if (activeVideoTrack && activeVideoTrack.readyState === 'live') {
+        activeVideoTrack.enabled = !isVideoOffRef.current;
+        applyHardwareCameraEnhancements(activeVideoTrack, videoClarityModeRef.current);
+        finalTracks.push(activeVideoTrack);
+      } else if (
+        existingLiveVideoTrack &&
+        existingLiveVideoTrack.readyState === 'live' &&
+        !preserveExistingAudio &&
+        !isVideoOffRef.current &&
+        facing === prevFacing
+      ) {
+        existingLiveVideoTrack.enabled = true;
+        applyHardwareCameraEnhancements(existingLiveVideoTrack, videoClarityModeRef.current);
+        finalTracks.push(existingLiveVideoTrack);
+      }
 
-    if (finalTracks.length === 0) return localStreamRef.current;
+      const hasLiveVideoInFinal = finalTracks.some((t) => t.kind === 'video');
+      if (!isVideoOffRef.current && !hasLiveVideoInFinal) {
+        const err = videoErr || combinedErr;
+        const denied = isPermissionDeniedErr(err);
+        setCameraErrorSafe(
+          denied
+            ? 'የካሜራ ፍቃድ አልተሰጠም። እባክዎ በስልክዎ/ብራውዘርዎ ፍቃድ ይስጡ።'
+            : 'ካሜራ ማግኘት አልተቻለም። እባክዎ እንደገና ይሞክሩ።'
+        );
+      } else {
+        setCameraErrorSafe(null);
+      }
 
-    const mergedStream = new MediaStream(finalTracks);
-    const keptIds = new Set(mergedStream.getTracks().map((t) => t.id));
-    if (localStreamRef.current) {
-      localStreamRef.current.getTracks().forEach((t) => {
-        if (!keptIds.has(t.id)) t.stop();
-      });
-    }
+      if (finalTracks.length === 0) return localStreamRef.current;
 
-    setCameraError(null);
-    localStreamRef.current = mergedStream;
-    setLocalStream(mergedStream);
-    ensureRelayAudioCapture(mergedStream);
-    attachSpeakingAnalyser(mergedStream);
+      const mergedStream = new MediaStream(finalTracks);
+      const keptIds = new Set(mergedStream.getTracks().map((t) => t.id));
+      if (localStreamRef.current) {
+        localStreamRef.current.getTracks().forEach((t) => {
+          if (!keptIds.has(t.id)) t.stop();
+        });
+      }
+
+      localStreamRef.current = mergedStream;
+      setLocalStream(mergedStream);
+      ensureRelayAudioCapture(mergedStream);
+      attachSpeakingAnalyser(mergedStream);
 
       peerConnectionsRef.current.forEach((pc, pid) => void syncTracksToPeer(pc, pid));
       if (relayOutgoingTargetsRef.current.size > 0) {
@@ -1003,9 +1066,9 @@ export function useRealtimeRoom({
         socketRef.current.send(JSON.stringify({
           type: 'media-ready',
           hasAudio: !!activeAudioTrack,
-          hasVideo: finalTracks.some((t) => t.kind === 'video'),
+          hasVideo: hasLiveVideoInFinal,
           isMuted: isMicMutedRef.current,
-          isVideoOn: !isVideoOffRef.current
+          isVideoOn: !isVideoOffRef.current && hasLiveVideoInFinal
         }));
       }
 
@@ -1018,10 +1081,10 @@ export function useRealtimeRoom({
       }
     });
     if (!preserveExistingAudio) {
-      acquireInFlightRef.current = { facing, promise: acquirePromise };
+      acquireInFlightRef.current = { facing, startedAt: Date.now(), promise: acquirePromise };
     }
     return acquirePromise;
-  }, [attachSpeakingAnalyser, buildFarFieldAudioTrack, ensureRelayAudioCapture, syncLiveKitLocalStream, syncTracksToPeer]);
+  }, [attachSpeakingAnalyser, buildFarFieldAudioTrack, ensureRelayAudioCapture, setCameraErrorSafe, syncLiveKitLocalStream, syncTracksToPeer]);
 
   // Adaptive smooth Video Relay Sender (STRICTLY disabled whenever LiveKit SFU is connected)
   useEffect(() => {
@@ -1042,7 +1105,7 @@ export function useRealtimeRoom({
     hiddenVideo.autoplay = true;
     hiddenVideo.setAttribute('playsinline', 'true');
     hiddenVideo.style.cssText =
-      'position:fixed;top:0;left:0;width:16px;height:16px;opacity:0.01;pointer-events:none;z-index:-1;';
+      'position:fixed;top:0;left:0;width:2px;height:2px;opacity:0.02;pointer-events:none;z-index:0;';
     document.body.appendChild(hiddenVideo);
     hiddenRelayVideoRef.current = hiddenVideo;
     if (localStreamRef.current) {
@@ -1425,16 +1488,12 @@ export function useRealtimeRoom({
           } catch (err: any) {
             const denied = err?.name === 'NotAllowedError' || err?.name === 'PermissionDeniedError';
             if (denied) {
-              setCameraError('የካሜራ ወይም የድምፅ ፍቃድ አልተሰጠም። እባክዎ በስልክዎ/ብራውዘርዎ ፍቃድ ይስጡ።');
+              setCameraErrorSafe('የካሜራ ወይም የድምፅ ፍቃድ አልተሰጠም። እባክዎ በስልክዎ/ብራውዘርዎ ፍቃድ ይስጡ።');
             } else {
-              await new Promise((r) => setTimeout(r, 250));
+              await new Promise((r) => setTimeout(r, 200));
               await lkRoom.localParticipant
-                .setCameraEnabled(!isVideoOffRef.current, {
-                  resolution: VideoPresets.h720.resolution,
-                  frameRate: 30,
-                  facingMode: cameraFacingRef.current
-                })
-                .catch(() => {});
+                .setCameraEnabled(!isVideoOffRef.current, { facingMode: cameraFacingRef.current })
+                .catch(() => lkRoom.localParticipant.setCameraEnabled(!isVideoOffRef.current).catch(() => {}));
             }
           }
 
@@ -1618,19 +1677,24 @@ export function useRealtimeRoom({
           window.clearTimeout(wd);
           p2pWatchdogTimersRef.current.delete(targetPeerId);
         }
-        relayIncomingPeersRef.current.delete(targetPeerId);
-        relayOutgoingTargetsRef.current.delete(targetPeerId);
-        if (socketRef.current?.readyState === WebSocket.OPEN) {
-          socketRef.current.send(JSON.stringify({ type: 'stop-relay', targetPeerId }));
-        }
-        setRemotePeers((prev) => {
-          const next = new Map(prev);
-          const existing = next.get(targetPeerId);
-          if (existing) {
-            next.set(targetPeerId, { ...existing, connectionMode: 'p2p', relayVideoFrame: undefined });
+        const existingPeer = remotePeersRef.current.get(targetPeerId);
+        const videoVerified =
+          !existingPeer?.isVideoOn || verifiedP2PVideoPeersRef.current.has(targetPeerId);
+        if (videoVerified) {
+          relayIncomingPeersRef.current.delete(targetPeerId);
+          relayOutgoingTargetsRef.current.delete(targetPeerId);
+          if (socketRef.current?.readyState === WebSocket.OPEN) {
+            socketRef.current.send(JSON.stringify({ type: 'stop-relay', targetPeerId }));
           }
-          return next;
-        });
+          setRemotePeers((curr) => {
+            const next = new Map(curr);
+            const existing = next.get(targetPeerId);
+            if (existing) {
+              next.set(targetPeerId, { ...existing, connectionMode: 'p2p', relayVideoFrame: undefined });
+            }
+            return next;
+          });
+        }
       }
     };
 
@@ -1880,7 +1944,11 @@ export function useRealtimeRoom({
             pc.iceConnectionState === 'connected' ||
             pc.iceConnectionState === 'completed';
 
-          if (iceReady && anyMediaFlowing) {
+          const existingPeer = remotePeersRef.current.get(peerId);
+          const videoReadyOrOff =
+            !existingPeer?.isVideoOn || verifiedP2PVideoPeersRef.current.has(peerId);
+
+          if (iceReady && anyMediaFlowing && videoReadyOrOff) {
             if (relayIncomingPeersRef.current.has(peerId)) {
               relayIncomingPeersRef.current.delete(peerId);
               relayOutgoingTargetsRef.current.delete(peerId);
@@ -2497,6 +2565,7 @@ export function useRealtimeRoom({
       sharedCtx.resume().catch(() => {});
     }
     const newMutedState = !isMicMutedRef.current;
+    isMicMutedRef.current = newMutedState;
     setIsMicMuted(newMutedState);
 
     if (livekitActiveRef.current && livekitRoomRef.current) {
@@ -2507,7 +2576,7 @@ export function useRealtimeRoom({
     } else {
       const hasLiveAudio = !!localStreamRef.current?.getAudioTracks().some((t) => t.readyState === 'live');
       if (!newMutedState && !hasLiveAudio) {
-        await acquireMedia(cameraFacing, false);
+        await acquireMedia(cameraFacing, false, true);
       }
 
       if (rawAudioTrackRef.current) {
@@ -2536,6 +2605,7 @@ export function useRealtimeRoom({
       sharedCtx.resume().catch(() => {});
     }
     const newOffState = !isVideoOffRef.current;
+    isVideoOffRef.current = newOffState;
     setIsVideoOff(newOffState);
 
     if (livekitActiveRef.current && livekitRoomRef.current) {
@@ -2558,7 +2628,7 @@ export function useRealtimeRoom({
     } else {
       const hasLiveVideo = !!localStreamRef.current?.getVideoTracks().some((t) => t.readyState === 'live');
       if (!newOffState && !hasLiveVideo) {
-        await acquireMedia(cameraFacing, true);
+        await acquireMedia(cameraFacing, true, true);
       }
 
       if (localStreamRef.current) {
@@ -2741,6 +2811,7 @@ export function useRealtimeRoom({
     isSpeaking,
     cameraFacing,
     cameraError,
+    getCameraError: () => cameraErrorRef.current,
     acquireMedia,
     flipCamera,
     toggleMic,

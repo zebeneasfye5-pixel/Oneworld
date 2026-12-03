@@ -43,11 +43,17 @@ export const EdgeToEdgeVideo: React.FC<EdgeToEdgeVideoProps> = ({
 
   const [boxSize, setBoxSize] = useState<{ w: number; h: number } | null>(null);
   const [hasDecodedVideoFrame, setHasDecodedVideoFrame] = useState(false);
+  const [trackRevision, setTrackRevision] = useState(0);
   const [autoCondition, setAutoCondition] = useState<LightCondition>('indoor');
 
-  const hasLiveVideoStream = !!(
-    stream &&
-    stream.getVideoTracks().some((tr) => tr.readyState === 'live')
+  const hasLiveVideoStream = useMemo(
+    () =>
+      !!(
+        stream &&
+        stream.getVideoTracks().some((tr) => tr.readyState === 'live')
+      ),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [stream, trackRevision]
   );
 
   const recalculateCover = useCallback(() => {
@@ -64,10 +70,11 @@ export const EdgeToEdgeVideo: React.FC<EdgeToEdgeVideoProps> = ({
       const cH = container.clientHeight;
       if (cW > 0 && cH > 0) {
         const coverScale = Math.max(cW / vW, cH / vH);
-        setBoxSize({
-          w: Math.ceil(vW * coverScale) + 2,
-          h: Math.ceil(vH * coverScale) + 2,
-        });
+        const nextW = Math.ceil(vW * coverScale) + 2;
+        const nextH = Math.ceil(vH * coverScale) + 2;
+        setBoxSize((prev) =>
+          prev && prev.w === nextW && prev.h === nextH ? prev : { w: nextW, h: nextH }
+        );
       }
     }
   }, []);
@@ -83,6 +90,17 @@ export const EdgeToEdgeVideo: React.FC<EdgeToEdgeVideoProps> = ({
       return;
     }
 
+    const tryPlay = () => {
+      const v = videoRef.current;
+      if (!v) return;
+      v.muted = muted;
+      v.playsInline = true;
+      v.autoplay = true;
+      if (v.paused) {
+        v.play().catch(() => {});
+      }
+    };
+
     video.muted = muted;
     video.playsInline = true;
     video.autoplay = true;
@@ -90,44 +108,79 @@ export const EdgeToEdgeVideo: React.FC<EdgeToEdgeVideoProps> = ({
     if (!detachLiveKit && video.srcObject !== stream) {
       video.srcObject = stream;
     }
-    video.muted = muted;
-    video.playsInline = true;
-    video.autoplay = true;
-    video.play().catch(() => {});
+    tryPlay();
 
-    if (video.videoWidth > 0 && video.videoHeight > 0) {
+    if (video.videoWidth > 0 && video.videoHeight > 0 && video.readyState >= 2) {
       setHasDecodedVideoFrame(true);
     } else {
       setHasDecodedVideoFrame(false);
     }
     recalculateCover();
 
+    // Active lightweight poll in case mobile WebView/Safari decodes first frame without re-firing events
+    let pollCount = 0;
+    const decodePoll = window.setInterval(() => {
+      pollCount++;
+      const v = videoRef.current;
+      if (!v) return;
+      if (v.paused && stream.getVideoTracks().some((t) => t.readyState === 'live')) {
+        v.play().catch(() => {});
+      }
+      if (v.videoWidth > 0 && v.videoHeight > 0) {
+        recalculateCover();
+        window.clearInterval(decodePoll);
+      } else if (pollCount >= 45) {
+        window.clearInterval(decodePoll);
+      }
+    }, 90);
+
+    const handleGesturePlay = () => {
+      const v = videoRef.current;
+      if (v && v.paused) {
+        v.play().catch(() => {});
+      }
+      recalculateCover();
+    };
+    window.addEventListener('pointerdown', handleGesturePlay, { passive: true });
+    window.addEventListener('touchstart', handleGesturePlay, { passive: true });
+
     const handleTrackChange = () => {
+      setTrackRevision((r) => r + 1);
       if (videoRef.current) {
         if (!detachLiveKit && videoRef.current.srcObject !== stream) {
           videoRef.current.srcObject = stream;
         }
-        videoRef.current.play().catch(() => {});
+        tryPlay();
       }
       recalculateCover();
     };
-    const bindVideoTrackUnmute = () => {
+    const bindVideoTrackListeners = () => {
       stream.getVideoTracks().forEach((vt) => {
         vt.removeEventListener('unmute', handleTrackChange);
+        vt.removeEventListener('ended', handleTrackChange);
         vt.addEventListener('unmute', handleTrackChange);
+        vt.addEventListener('ended', handleTrackChange);
       });
     };
-    const handleAddTrack = (ev: MediaStreamTrackEvent) => {
+    const handleAddOrRemoveTrack = (ev: MediaStreamTrackEvent) => {
       if (ev.track.kind === 'video') {
-        bindVideoTrackUnmute();
+        bindVideoTrackListeners();
         handleTrackChange();
       }
     };
-    bindVideoTrackUnmute();
-    stream.addEventListener('addtrack', handleAddTrack);
+    bindVideoTrackListeners();
+    stream.addEventListener('addtrack', handleAddOrRemoveTrack);
+    stream.addEventListener('removetrack', handleAddOrRemoveTrack);
     return () => {
-      stream.getVideoTracks().forEach((vt) => vt.removeEventListener('unmute', handleTrackChange));
-      stream.removeEventListener('addtrack', handleAddTrack);
+      window.clearInterval(decodePoll);
+      window.removeEventListener('pointerdown', handleGesturePlay);
+      window.removeEventListener('touchstart', handleGesturePlay);
+      stream.getVideoTracks().forEach((vt) => {
+        vt.removeEventListener('unmute', handleTrackChange);
+        vt.removeEventListener('ended', handleTrackChange);
+      });
+      stream.removeEventListener('addtrack', handleAddOrRemoveTrack);
+      stream.removeEventListener('removetrack', handleAddOrRemoveTrack);
       detachLiveKit?.();
     };
   }, [stream, muted, recalculateCover]);
@@ -273,8 +326,11 @@ export const EdgeToEdgeVideo: React.FC<EdgeToEdgeVideoProps> = ({
         filter: clarityFilter,
       };
 
+  const hasBackdropFallback = Boolean(fallbackFrame || posterUrl);
   const showRelayOverlay = !!fallbackFrame && (!hasLiveVideoStream || !hasDecodedVideoFrame);
   const showConnectingPoster = !!posterUrl && !showRelayOverlay && (!hasLiveVideoStream || !hasDecodedVideoFrame);
+  // Never trap local or un-postered live video at opacity: 0 waiting on a browser decode event
+  const videoVisible = hasLiveVideoStream && (hasDecodedVideoFrame || !hasBackdropFallback);
 
   return (
     <div
@@ -300,9 +356,10 @@ export const EdgeToEdgeVideo: React.FC<EdgeToEdgeVideoProps> = ({
         onCanPlay={recalculateCover}
         onResize={recalculateCover}
         onPlaying={recalculateCover}
+        onTimeUpdate={recalculateCover}
         style={{
           ...videoStyle,
-          opacity: hasLiveVideoStream && hasDecodedVideoFrame ? 1 : 0
+          opacity: videoVisible ? 1 : 0
         }}
       />
       {showRelayOverlay && (
@@ -326,4 +383,3 @@ export const EdgeToEdgeVideo: React.FC<EdgeToEdgeVideoProps> = ({
     </div>
   );
 };
-
