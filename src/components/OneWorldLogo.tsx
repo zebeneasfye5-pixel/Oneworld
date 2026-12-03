@@ -3,12 +3,14 @@ import React from 'react';
 interface OneWorldLogoProps {
   size?: 'sm' | 'md' | 'lg' | 'xl';
   showText?: boolean;
+  showSubtitle?: boolean;
   className?: string;
 }
 
 export const OneWorldLogo: React.FC<OneWorldLogoProps> = ({
   size = 'md',
   showText = true,
+  showSubtitle = true,
   className = ''
 }) => {
   const sizeMap = {
@@ -99,9 +101,11 @@ export const OneWorldLogo: React.FC<OneWorldLogoProps> = ({
               Oneworld
             </span>
           </div>
-          <span className={`text-slate-400 font-medium tracking-wide mt-0.5 ${currentSize.sub}`}>
-            16ቱ ዋና ዋና ቤቶች ማህበራዊ አጎራ
-          </span>
+          {showSubtitle && (
+            <span className={`text-slate-400 font-medium tracking-wide mt-0.5 ${currentSize.sub}`}>
+              16ቱ ዋና ዋና ቤቶች ማህበራዊ አጎራ
+            </span>
+          )}
         </div>
       )}
     </div>

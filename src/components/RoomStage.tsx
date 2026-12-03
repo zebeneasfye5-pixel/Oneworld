@@ -15,7 +15,6 @@ import {
   Volume2, 
   Send, 
   Gift, 
-  Plus, 
   Radio, 
   Globe2, 
   Sparkles, 
@@ -39,7 +38,6 @@ import { translateBatchWithGemini } from '../services/geminiService';
 import { speakText, unlockAudioPlayback } from '../services/speechService';
 import { cameraManager } from '../services/cameraManager';
 import { GiftModal } from './GiftModal';
-import { PersonalRoomModal } from './PersonalRoomModal';
 import { TRANSLATIONS, AppLanguage } from '../i18n/translations';
 import { RemotePeerData, VideoClarityMode, getBaseUserId, isSameAccountId } from '../services/realtimeMesh';
 import { EdgeToEdgeVideo } from './EdgeToEdgeVideo';
@@ -138,8 +136,6 @@ export const RoomStage: React.FC<RoomStageProps> = ({
   const [inputText, setInputText] = useState('');
   const [selectedRecipient, setSelectedRecipient] = useState<RoomOccupant | null>(null);
   const [isGiftModalOpen, setIsGiftModalOpen] = useState(false);
-  const [isCreateRoomModalOpen, setIsCreateRoomModalOpen] = useState(false);
-  const [activeTabCategory, setActiveTabCategory] = useState<string>('all');
   const [handRaised, setHandRaised] = useState(false);
 
   const [zoomScale, setZoomScale] = useState<number>(1);
@@ -148,7 +144,6 @@ export const RoomStage: React.FC<RoomStageProps> = ({
   const [fullscreenZoom, setFullscreenZoom] = useState<number>(0.85);
   const [fullscreenTargetId, setFullscreenTargetId] = useState<'local' | string | null>(null);
   const [showStageDetails, setShowStageDetails] = useState(false);
-  const [isSubRoomsOpen, setIsSubRoomsOpen] = useState(false);
   const [floatingReactions, setFloatingReactions] = useState<Array<{ id: number; emoji: string; left: number }>>([]);
 
   // Single primary speaker for main frame & fullscreen; second stream only renders in bottom-right PiP during fullscreen
@@ -328,10 +323,6 @@ export const RoomStage: React.FC<RoomStageProps> = ({
     zh: '🇨🇳 中文',
     de: '🇩🇪 Deutsch'
   };
-
-  const filteredRooms = activeTabCategory === 'all'
-    ? rooms
-    : rooms.filter((r) => r.category === activeTabCategory);
 
   // Generate 24 numbered seats with strict single-seat-per-account collision-free resolution
   const totalChairs = 24;
@@ -1287,14 +1278,9 @@ export const RoomStage: React.FC<RoomStageProps> = ({
           <div className="p-4 border-b border-slate-800 bg-[#0a0d14] rounded-t-3xl flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
               <Globe2 className="w-5 h-5 text-amber-400 flex-shrink-0" />
-              <div className="min-w-0">
-                <h3 className="text-sm sm:text-base font-black text-white truncate">
-                  {t.announcements.liveTranslatorTitle}
-                </h3>
-                <p className="text-xs font-bold text-slate-300 truncate">
-                  {t.announcements.liveTranslatorSubtitle}
-                </p>
-              </div>
+              <h3 className="text-sm sm:text-base font-black text-white truncate">
+                {t.announcements.liveTranslatorTitle}
+              </h3>
             </div>
             {onToggleAutoDub && (
               <button
@@ -1414,130 +1400,9 @@ export const RoomStage: React.FC<RoomStageProps> = ({
                   <Send className="w-5 h-5" />
                 </button>
               </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-1 text-xs font-bold text-amber-300 px-1">
-                <span className="flex items-center gap-1.5">
-                  <Sparkles className="w-3.5 h-3.5 text-amber-400 flex-shrink-0" />
-                  <span>በGemini AI የላቀ አውቶማቲክ ትርጉም የሚሰራ</span>
-                </span>
-                <span className="text-slate-300">ወደ 8 የአለም ቋንቋዎች በቀጥታ ይሰራጫል</span>
-              </div>
             </form>
           </div>
         </div>
-      </div>
-
-      {/* 2. Sub-Halls Collapsible Section (Placed cleanly beneath stage to protect viewport) */}
-      <div className="bg-[#0f1422] border-2 border-slate-800 rounded-3xl p-4 sm:p-5 shadow-xl">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-10 h-10 rounded-2xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-xl flex-shrink-0">
-              🏛️
-            </div>
-            <div className="min-w-0">
-              <h3 className="text-base sm:text-lg font-black text-amber-400 break-words">
-                ተጓዳኝ ንዑስ አዳራሾች ({filteredRooms.length})
-              </h3>
-              <p className="text-xs text-slate-300 font-medium break-words">
-                የተለያዩ ርዕሰ-ጉዳይ ያላቸው የቀጥታ ውይይት ክፍሎች
-              </p>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              onClick={() => setIsCreateRoomModalOpen(true)}
-              className="flex items-center gap-1.5 px-3 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-xl text-xs font-black shadow cursor-pointer transition"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>{t.roomStage.openSubHall}</span>
-            </button>
-            <button
-              onClick={() => setIsSubRoomsOpen(!isSubRoomsOpen)}
-              className="flex items-center gap-1.5 px-3 py-2 bg-slate-900 hover:bg-slate-800 text-white border border-slate-700 rounded-xl text-xs font-bold cursor-pointer transition"
-            >
-              <span>{isSubRoomsOpen ? 'አዳራሾችን ደብቅ' : 'አዳራሾችን አሳይ'}</span>
-              {isSubRoomsOpen ? <ChevronUp className="w-4 h-4 text-amber-400" /> : <ChevronDown className="w-4 h-4 text-amber-400" />}
-            </button>
-          </div>
-        </div>
-
-        {/* Collapsible Sub-Rooms Drawer */}
-        {isSubRoomsOpen && (
-          <div className="mt-4 pt-4 border-t border-slate-800 space-y-4 animate-fadeIn">
-            {/* Category Filter — wraps cleanly on small phones */}
-            <div className="flex flex-wrap items-center gap-2 pb-1">
-              {(['all', 'philosophy', 'tech', 'politics', 'charity', 'community'] as const).map((cat) => (
-                <button
-                  key={cat}
-                  onClick={() => setActiveTabCategory(cat)}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-black transition-colors cursor-pointer ${
-                    activeTabCategory === cat
-                      ? 'bg-amber-500 text-slate-950 ring-2 ring-amber-400'
-                      : 'text-white hover:text-amber-300 bg-slate-900 border border-slate-700'
-                  }`}
-                >
-                  {cat === 'all' && t.roomStage.allHalls}
-                  {cat === 'philosophy' && t.roomStage.philosophy}
-                  {cat === 'tech' && t.roomStage.tech}
-                  {cat === 'politics' && t.roomStage.politics}
-                  {cat === 'charity' && t.roomStage.charity}
-                  {cat === 'community' && t.roomStage.community}
-                </button>
-              ))}
-            </div>
-
-            {/* Room Cards Grid */}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-              {filteredRooms.map((room) => {
-                const isSelected = room.id === currentRoom.id;
-                return (
-                  <div
-                    key={room.id}
-                    onClick={() => {
-                      onSelectRoom(room);
-                      window.scrollTo({ top: 0, behavior: 'smooth' });
-                    }}
-                    className={`p-3.5 rounded-2xl border-2 transition-all cursor-pointer ${
-                      isSelected
-                        ? 'bg-gradient-to-br from-amber-950/50 to-slate-900 border-amber-500 shadow-xl ring-2 ring-amber-400/50'
-                        : 'bg-slate-900/80 border-slate-800 hover:border-amber-500/60 hover:bg-slate-900'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2 mb-1.5">
-                      <span className="text-[11px] font-black text-amber-400 uppercase tracking-wider">
-                        {room.categoryLabelAm}
-                      </span>
-                      {room.isLive && (
-                        <span className="flex items-center gap-1 text-[10px] text-amber-300 font-black bg-amber-950/80 border border-amber-700/60 px-2 py-0.5 rounded-full">
-                          <Radio className="w-2.5 h-2.5 animate-pulse text-amber-400" />
-                          {t.chairs.liveBadge}
-                        </span>
-                      )}
-                    </div>
-                    <h4 className="text-sm font-black text-white line-clamp-1 mb-1">
-                      {getRoomTitle(room)}
-                    </h4>
-                    <p className="text-xs text-slate-300 line-clamp-1 mb-2">
-                      {getRoomDesc(room)}
-                    </p>
-                    <div className="flex items-center justify-between text-xs font-bold text-slate-300 pt-2 border-t border-slate-800">
-                      <div className="flex items-center gap-1.5">
-                        <img
-                          src={room.hostAvatar}
-                          alt={room.hostName}
-                          className="w-4 h-4 rounded-full object-cover border border-amber-500/50"
-                        />
-                        <span className="truncate max-w-[110px] text-white font-bold">{room.hostName}</span>
-                      </div>
-                      <span className="text-amber-400 font-mono font-black">{room.totalAudience.toLocaleString()} {t.chairs.audienceCount}</span>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        )}
       </div>
 
       {/* Gift Modal */}
@@ -1551,13 +1416,6 @@ export const RoomStage: React.FC<RoomStageProps> = ({
           onSendGift(gift, recipient);
           setIsGiftModalOpen(false);
         }}
-      />
-
-      {/* Personal Sub-hall Creation Modal */}
-      <PersonalRoomModal
-        isOpen={isCreateRoomModalOpen}
-        onClose={() => setIsCreateRoomModalOpen(false)}
-        onCreateRoom={onCreatePersonalRoom}
       />
     </div>
   );

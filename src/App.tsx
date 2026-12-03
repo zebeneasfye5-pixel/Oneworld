@@ -11,7 +11,7 @@ import {
 } from './data/initialData';
 import { AppLanguage, TRANSLATIONS } from './i18n/translations';
 import { Header } from './components/Header';
-import { Navigation, MainNavigationTarget } from './components/Navigation';
+import type { MainNavigationTarget } from './components/Navigation';
 import { MasterDrawer, HouseId } from './components/MasterDrawer';
 import type { UserProfile } from './components/AuthModal';
 import type { HouseMemberRecord } from './components/HouseStageMedia';
@@ -50,6 +50,7 @@ const HouseSelectorModal = lazy(() => import('./components/HouseSelectorModal').
 const RevenueFormulaModal = lazy(() => import('./components/RevenueFormulaModal').then((m) => ({ default: m.RevenueFormulaModal })));
 const AdminAuditDashboard = lazy(() => import('./admin/AdminAuditDashboard').then((m) => ({ default: m.AdminAuditDashboard })));
 const InviteAndShareModal = lazy(() => import('./components/InviteAndShareModal').then((m) => ({ default: m.InviteAndShareModal })));
+const PersonalRoomModal = lazy(() => import('./components/PersonalRoomModal').then((m) => ({ default: m.PersonalRoomModal })));
 
 // Primary Foreground Live Social Agora: House 1 (Rendered eagerly)
 import { RoomStage } from './components/RoomStage';
@@ -127,6 +128,7 @@ export default function App() {
   const [isRevenueFormulaOpen, setIsRevenueFormulaOpen] = useState(false);
   const [isAdminAuditOpen, setIsAdminAuditOpen] = useState(false);
   const [isInviteOpen, setIsInviteOpen] = useState(false);
+  const [isCreateRoomOpen, setIsCreateRoomOpen] = useState(false);
 
   // PWA Install State
   const [deferredInstallPrompt, setDeferredInstallPrompt] = useState<any>(null);
@@ -1035,43 +1037,14 @@ export default function App() {
         </div>
       )}
 
-      {/* Offline Mode Active Banner */}
-      {!isOnline && (
-        <div className="bg-gradient-to-r from-amber-600 via-amber-500 to-amber-600 text-slate-950 font-black text-xs py-2 px-4 text-center flex items-center justify-center gap-2 shadow-lg z-50">
-          <span>⚡</span>
-          <span>ኢንተርኔት የለም — መተግበሪያው ሙሉ በሙሉ ከመስመር ውጭ (100% Offline Mode) ያለገደብ በመስራት ላይ ነው</span>
-        </div>
-      )}
-
-      {/* Global Top Header with 3-bar hamburger & 8 languages */}
+      {/* Global Top Header (Dashboard Drawer Trigger + Primary Title + Live Counter) */}
       <Header
         currentLang={currentLang}
-        onLanguageChange={handleLanguageChange}
-        balanceETB={balanceETB}
-        balanceUSD={balanceUSD}
-        royaltyPoints={royaltyPoints}
         onlineCount={realtime.onlineCount}
-        onOpenWallet={() => setActiveTarget('bank')}
         onOpenDrawer={() => setIsDrawerOpen(true)}
-        onOpenBuilderVault={() => setIsBuilderVaultOpen(true)}
-        onOpenAuth={() => setIsAuthOpen(true)}
-        onOpenInvite={() => setIsInviteOpen(true)}
-        user={currentUser}
-        onInstallPwa={handleInstallPwa}
-        isInstallable={isInstallable}
       />
 
-      {/* Quick Navigation Ribbon */}
-      <Navigation
-        activeTarget={activeTarget}
-        onSelectTarget={setActiveTarget}
-        currentLang={currentLang}
-        onOpenHouseHub={() => setIsHouseHubOpen(true)}
-        onOpenCharter={() => setIsCharterOpen(true)}
-        onOpenRevenueFormula={() => setIsRevenueFormulaOpen(true)}
-      />
-
-      {/* Master Left-Side 3-Bar Drawer */}
+      {/* Master Left-Side 3-Bar Dashboard Drawer */}
       <MasterDrawer
         isOpen={isDrawerOpen}
         onClose={() => setIsDrawerOpen(false)}
@@ -1090,8 +1063,15 @@ export default function App() {
         onOpenAuth={() => setIsAuthOpen(true)}
         onOpenBuilderVault={() => setIsBuilderVaultOpen(true)}
         onOpenCharter={() => setIsCharterOpen(true)}
+        onOpenRevenueFormula={() => setIsRevenueFormulaOpen(true)}
         onOpenAdminAudit={() => setIsAdminAuditOpen(true)}
         onOpenInvite={() => setIsInviteOpen(true)}
+        onSelectAuxTarget={(target) => setActiveTarget(target)}
+        rooms={rooms}
+        currentRoomId={currentRoom?.id}
+        onSelectRoom={(room) => setCurrentRoom(room)}
+        onOpenCreateRoom={() => setIsCreateRoomOpen(true)}
+        isOnline={isOnline}
         onInstallPwa={handleInstallPwa}
         isInstallable={isInstallable}
         onLogout={handleLogout}
@@ -1183,10 +1163,19 @@ export default function App() {
             onShowToast={showToast}
           />
         )}
+
+        {/* Personal Sub-Hall Creation Modal (opened from Dashboard Drawer) */}
+        {isCreateRoomOpen && (
+          <PersonalRoomModal
+            isOpen={isCreateRoomOpen}
+            onClose={() => setIsCreateRoomOpen(false)}
+            onCreateRoom={handleCreatePersonalRoom}
+          />
+        )}
       </Suspense>
 
       {/* Main Content Dashboard */}
-      <main className="flex-1 pb-16 pt-2">
+      <main className="flex-1 pb-10 pt-2">
         <Suspense fallback={
           <div className="max-w-7xl mx-auto px-4 lg:px-8 py-16 flex flex-col items-center justify-center space-y-4">
             <div className="w-12 h-12 border-4 border-amber-500/30 border-t-amber-500 rounded-full animate-spin shadow-lg" />
@@ -1313,6 +1302,18 @@ export default function App() {
         )}
 
         {/* Aux Modules */}
+        {(activeTarget === 'equb' || activeTarget === 'games' || activeTarget === 'bank') && (
+          <div className="max-w-7xl mx-auto px-4 lg:px-8 pt-2 pb-1">
+            <button
+              type="button"
+              onClick={() => setActiveTarget('h1')}
+              className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-amber-500/40 text-amber-300 text-xs font-black cursor-pointer transition"
+            >
+              ← ወደ ዋናው ቤት ተመለስ
+            </button>
+          </div>
+        )}
+
         {activeTarget === 'equb' && (
           <EqubAndLottery
             userBalanceETB={balanceETB}
@@ -1340,22 +1341,6 @@ export default function App() {
         )}
         </Suspense>
       </main>
-
-      {/* Platform Sovereign Footer strictly branded Oneworld */}
-      <footer className="bg-[#090c13] border-t border-slate-800/80 py-8 px-4 text-center text-xs text-slate-500">
-        <div className="max-w-5xl mx-auto space-y-3">
-          <div className="flex flex-wrap items-center justify-center gap-6 text-slate-400 font-medium">
-            <span>Oneworld · መስራች፡ ዘበነ አስፍዬ (Zebene Asfye)</span>
-            <span>·</span>
-            <span>16ቱ ዋና ዋና ቤቶች (16 Sovereign Houses)</span>
-            <span>·</span>
-            <span>ሉዓላዊ ካዝና እና አለም አቀፍ የክፍያ ጥበቃ</span>
-          </div>
-          <p className="text-[11px] text-slate-600">
-            የአለማችን ህዝቦች በሁለንተናዊ መልካም አስተሳሰብ፣ በቴክኖሎጂ እውቀት፣ በስጋ ዝምድና፣ በሰርግ ውል፣ በፍትህና በጋራ ልማት ተሳስረው የሚኖሩበት አለም አቀፍ ሉዓላዊ አጎራ።
-          </p>
-        </div>
-      </footer>
     </div>
   );
 }

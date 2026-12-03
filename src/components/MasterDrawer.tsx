@@ -25,11 +25,17 @@ import {
   ShieldCheck,
   Wallet,
   Globe,
-  UserPlus
+  UserPlus,
+  Gamepad2,
+  Coins,
+  Landmark,
+  Plus,
+  Radio
 } from 'lucide-react';
 import { AppLanguage, TRANSLATIONS, APP_LANGUAGES } from '../i18n/translations';
 import { UserProfile } from './AuthModal';
 import { OneWorldLogo } from './OneWorldLogo';
+import { Room } from '../types';
 
 export type HouseId = 
   | 'h1'  // የሁሉም የጋራ ቤት
@@ -64,8 +70,15 @@ interface MasterDrawerProps {
   onOpenAuth: () => void;
   onOpenBuilderVault: () => void;
   onOpenCharter: () => void;
+  onOpenRevenueFormula?: () => void;
   onOpenAdminAudit?: () => void;
   onOpenInvite?: () => void;
+  onSelectAuxTarget?: (target: 'games' | 'equb' | 'bank') => void;
+  rooms?: Room[];
+  currentRoomId?: string;
+  onSelectRoom?: (room: Room) => void;
+  onOpenCreateRoom?: () => void;
+  isOnline?: boolean;
   onInstallPwa: () => void;
   isInstallable: boolean;
   onLogout?: () => void;
@@ -80,19 +93,26 @@ export const MasterDrawer: React.FC<MasterDrawerProps> = ({
   onLanguageChange,
   user,
   balanceETB = 0,
-  balanceUSD = 0,
   royaltyPoints = 0,
   onOpenWallet,
   onOpenAuth,
   onOpenBuilderVault,
   onOpenCharter,
+  onOpenRevenueFormula,
   onOpenAdminAudit,
   onOpenInvite,
+  onSelectAuxTarget,
+  rooms = [],
+  currentRoomId,
+  onSelectRoom,
+  onOpenCreateRoom,
+  isOnline = true,
   onInstallPwa,
   isInstallable,
   onLogout
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
+  const [showSubRoomsInDrawer, setShowSubRoomsInDrawer] = useState(false);
   const t = TRANSLATIONS[currentLang];
 
   if (!isOpen) return null;
@@ -302,10 +322,106 @@ export const MasterDrawer: React.FC<MasterDrawerProps> = ({
               </button>
             );
           })}
+
+          {/* Sub-Halls & Personal Room Creation (Moved cleanly behind Dashboard) */}
+          {rooms.length > 0 && onSelectRoom && (
+            <div className="pt-3 mt-2 border-t border-slate-800/80 space-y-2">
+              <div className="flex items-center justify-between gap-2 px-1">
+                <button
+                  type="button"
+                  onClick={() => setShowSubRoomsInDrawer((prev) => !prev)}
+                  className="text-[11px] font-black text-amber-400 hover:text-amber-300 flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Radio className="w-3.5 h-3.5" />
+                  <span>ተጓዳኝ ንዑስ አዳራሾች ({rooms.length})</span>
+                </button>
+                {onOpenCreateRoom && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenCreateRoom();
+                    }}
+                    className="px-2 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-[10px] flex items-center gap-1 cursor-pointer"
+                  >
+                    <Plus className="w-3 h-3" />
+                    <span>የግል አዳራሽ ክፈት</span>
+                  </button>
+                )}
+              </div>
+
+              {showSubRoomsInDrawer && (
+                <div className="space-y-1.5">
+                  {rooms.map((room) => (
+                    <button
+                      key={room.id}
+                      type="button"
+                      onClick={() => {
+                        onSelectRoom(room);
+                        onSelectHouse('h1');
+                        onClose();
+                      }}
+                      className={`w-full p-2 rounded-xl border text-left transition flex items-center justify-between gap-2 cursor-pointer ${
+                        room.id === currentRoomId
+                          ? 'bg-amber-500/15 border-amber-500/60 text-amber-200'
+                          : 'bg-slate-900/50 border-slate-800 text-slate-200 hover:bg-slate-800/70'
+                      }`}
+                    >
+                      <span className="text-xs font-bold truncate">
+                        {currentLang === 'am' ? room.titleAm : (room.titleEn || room.titleAm)}
+                      </span>
+                      <span className="text-[10px] font-mono text-amber-400 flex-shrink-0">
+                        {room.totalAudience.toLocaleString()}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Quick Platform Modules (Games, Equb, Bank) */}
+          {onSelectAuxTarget && (
+            <div className="pt-3 mt-2 border-t border-slate-800/80 grid grid-cols-3 gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  onSelectAuxTarget('games');
+                  onClose();
+                }}
+                className="p-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 flex flex-col items-center gap-1 text-[10px] font-black text-slate-200 cursor-pointer"
+              >
+                <Gamepad2 className="w-4 h-4 text-amber-400" />
+                <span>ውድድሮች</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onSelectAuxTarget('equb');
+                  onClose();
+                }}
+                className="p-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 flex flex-col items-center gap-1 text-[10px] font-black text-slate-200 cursor-pointer"
+              >
+                <Coins className="w-4 h-4 text-amber-400" />
+                <span>እቁብና ሎተሪ</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onSelectAuxTarget('bank');
+                  onClose();
+                }}
+                className="p-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 flex flex-col items-center gap-1 text-[10px] font-black text-slate-200 cursor-pointer"
+              >
+                <Landmark className="w-4 h-4 text-amber-400" />
+                <span>ባንክና ቦርሳ</span>
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Bottom Drawer Actions */}
-        <div className="p-3.5 border-t border-slate-800 bg-[#0f1422] space-y-2.5">
+        <div className="p-3.5 border-t border-slate-800 bg-[#0f1422] space-y-2">
           {/* Invite Contacts & Social Share */}
           {onOpenInvite && (
             <button
@@ -325,13 +441,39 @@ export const MasterDrawer: React.FC<MasterDrawerProps> = ({
             </button>
           )}
 
+          {/* Revenue Formula & Charter Quick Row */}
+          <div className="grid grid-cols-2 gap-2">
+            {onOpenRevenueFormula && (
+              <button
+                onClick={() => {
+                  onClose();
+                  onOpenRevenueFormula();
+                }}
+                className="flex items-center gap-1.5 p-2.5 bg-slate-900 hover:bg-slate-800 border border-slate-800 rounded-2xl text-[11px] font-extrabold text-amber-300 cursor-pointer transition-colors"
+              >
+                <Scale className="w-3.5 h-3.5 text-amber-400 flex-shrink-0" />
+                <span className="truncate">የገቢ ቀመር (80/10/10)</span>
+              </button>
+            )}
+            <button
+              onClick={() => {
+                onClose();
+                onOpenCharter();
+              }}
+              className="flex items-center gap-1.5 p-2.5 bg-slate-900 hover:bg-slate-800 border border-slate-800 rounded-2xl text-[11px] font-extrabold text-slate-200 cursor-pointer transition-colors"
+            >
+              <BookOpen className="w-3.5 h-3.5 text-amber-400 flex-shrink-0" />
+              <span className="truncate">{t.announcements.charterBtn}</span>
+            </button>
+          </div>
+
           {/* Builder Sovereign Vault */}
           <button
             onClick={() => {
               onClose();
               onOpenBuilderVault();
             }}
-            className="w-full flex flex-wrap items-center justify-between gap-2 p-2.5 sm:p-3 bg-amber-950/40 hover:bg-amber-950/60 border border-amber-600/50 rounded-2xl text-xs font-black text-amber-300 cursor-pointer transition-colors shadow-sm"
+            className="w-full flex flex-wrap items-center justify-between gap-2 p-2.5 bg-amber-950/40 hover:bg-amber-950/60 border border-amber-600/50 rounded-2xl text-xs font-black text-amber-300 cursor-pointer transition-colors shadow-sm"
           >
             <div className="flex items-center gap-2 min-w-0">
               <Lock className="w-4 h-4 text-amber-400 flex-shrink-0" />
@@ -340,18 +482,6 @@ export const MasterDrawer: React.FC<MasterDrawerProps> = ({
             <span className="text-xs font-mono font-bold bg-amber-900/60 text-amber-300 px-2 py-0.5 rounded-lg border border-amber-500/30 flex-shrink-0">
               ቀጥታ መግቢያ
             </span>
-          </button>
-
-          {/* Founding Charter */}
-          <button
-            onClick={() => {
-              onClose();
-              onOpenCharter();
-            }}
-            className="w-full flex items-center gap-2 p-2.5 bg-slate-900 hover:bg-slate-800 border border-slate-800 rounded-2xl text-xs font-extrabold text-slate-200 cursor-pointer transition-colors"
-          >
-            <BookOpen className="w-4 h-4 text-amber-400 flex-shrink-0" />
-            <span className="break-words text-left">{t.announcements.charterBtn}</span>
           </button>
 
           {/* Admin Audit Dashboard */}
@@ -384,11 +514,11 @@ export const MasterDrawer: React.FC<MasterDrawerProps> = ({
             </button>
           )}
 
-          {/* Offline Ready Indicator */}
-          <div className="flex flex-wrap items-center justify-between gap-1 text-xs font-bold text-slate-400 pt-1">
-            <span className="flex items-center gap-1.5 text-emerald-400">
-              <CheckCircle2 className="w-3.5 h-3.5 flex-shrink-0" />
-              <span>{t.announcements.offlineReadyNotice}</span>
+          {/* Offline Ready & Reserve Rule Indicator */}
+          <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] font-bold text-slate-400 pt-1">
+            <span className={`flex items-center gap-1.5 ${isOnline ? 'text-emerald-400' : 'text-amber-400'}`}>
+              {isOnline ? <CheckCircle2 className="w-3.5 h-3.5 flex-shrink-0" /> : <WifiOff className="w-3.5 h-3.5 flex-shrink-0" />}
+              <span>{isOnline ? t.announcements.offlineReadyNotice : 'ከመስመር ውጭ (Offline Mode)'}</span>
             </span>
             <span className="text-amber-400">ዘበነ አስፍዬ (Zebene Asfye)</span>
           </div>
