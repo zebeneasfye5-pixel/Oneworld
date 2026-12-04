@@ -60,7 +60,7 @@ export const RemoteAudioPlayer: React.FC<RemoteAudioPlayerProps> = ({ stream, su
       if (!target || !stream) return;
 
       const sig = getAudioSignature(stream);
-      if (target.srcObject !== stream || (sig && sig !== lastAudioSigRef.current)) {
+      if (!target.srcObject || (sig && sig !== lastAudioSigRef.current)) {
         lastAudioSigRef.current = sig;
         if (target.srcObject !== stream) {
           target.srcObject = stream;

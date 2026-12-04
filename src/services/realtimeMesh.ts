@@ -463,6 +463,14 @@ export function useRealtimeRoom({
     if (!stream || stream.getTracks().length === 0 || pc.signalingState === 'closed') return;
 
     if (pc.signalingState !== 'stable' || syncingPeersRef.current.has(targetPeerId)) {
+      // Even while signaling is mid-handshake, immediately bind live tracks to empty sendrecv senders
+      const senders = pc.getSenders();
+      stream.getTracks().forEach((track) => {
+        const s = senders.find((sender) => sender.track?.kind === track.kind || (!sender.track && sender.dtmf !== undefined === (track.kind === 'audio')));
+        if (s && !s.track) {
+          s.replaceTrack(track).catch(() => {});
+        }
+      });
       pendingSyncPeersRef.current.add(targetPeerId);
       return;
     }
@@ -489,11 +497,12 @@ export function useRealtimeRoom({
           matchingTransceiver?.sender || senders.find((s) => s.track?.kind === track.kind);
 
         if (existingSender) {
-          const hadNoTrack = !existingSender.track;
-          const wasNegotiated = negotiated!.has(track.id);
           const directionWasRecvOrInactive =
             matchingTransceiver &&
-            (matchingTransceiver.direction === 'recvonly' || matchingTransceiver.direction === 'inactive');
+            (matchingTransceiver.direction === 'recvonly' ||
+              matchingTransceiver.direction === 'inactive' ||
+              matchingTransceiver.currentDirection === 'recvonly' ||
+              matchingTransceiver.currentDirection === 'inactive');
 
           if (matchingTransceiver && directionWasRecvOrInactive) {
             try {
@@ -501,7 +510,7 @@ export function useRealtimeRoom({
             } catch {}
             needsRenegotiation = true;
           }
-          if (hadNoTrack || !wasNegotiated) {
+          if (!matchingTransceiver) {
             needsRenegotiation = true;
           }
           if (existingSender.track?.id !== track.id) {
@@ -509,6 +518,7 @@ export function useRealtimeRoom({
               existingSender.replaceTrack(track).catch(() => {})
             );
           }
+          negotiated!.add(track.id);
           tuneSenderParams(existingSender, track.kind === 'audio' ? 'audio' : 'video', lowBandwidth);
         } else {
           const newSender = pc.addTrack(track, stream);
@@ -1213,6 +1223,7 @@ export function useRealtimeRoom({
       localStreamRef.current = mergedStream;
       setLocalStream(mergedStream);
       ensureRelayAudioCapture(mergedStream);
+      resumeRelayPlaybackAudio();
       attachSpeakingAnalyser(mergedStream);
 
       peerConnectionsRef.current.forEach((pc, pid) => void syncTracksToPeer(pc, pid));
@@ -1271,7 +1282,7 @@ export function useRealtimeRoom({
     hiddenVideo.autoplay = true;
     hiddenVideo.setAttribute('playsinline', 'true');
     hiddenVideo.style.cssText =
-      'position:fixed;top:0;left:0;width:2px;height:2px;opacity:0.02;pointer-events:none;z-index:0;';
+      'position:fixed;top:0;left:0;width:16px;height:12px;opacity:0.01;pointer-events:none;z-index:-1;';
     document.body.appendChild(hiddenVideo);
     hiddenRelayVideoRef.current = hiddenVideo;
 
@@ -1366,6 +1377,12 @@ export function useRealtimeRoom({
         if (sent || livekitActiveRef.current) return;
 
         if (hiddenVideo.srcObject !== localStreamRef.current) {
+          hiddenVideo.onloadeddata = () => {
+            hiddenVideo.onloadeddata = null;
+            if (relayOutgoingTargetsRef.current.size > 0 && !livekitActiveRef.current) {
+              triggerRelayFrameRef.current?.();
+            }
+          };
           hiddenVideo.srcObject = localStreamRef.current;
           hiddenVideo.play().catch(() => {});
         }
@@ -1553,39 +1570,7 @@ export function useRealtimeRoom({
             }
           });
 
-          await lkRoom.connect(data.url, data.token);
-          if (!active) {
-            lkRoom.disconnect().catch(() => {});
-            return false;
-          }
-
-          if (warmAcquirePromise) {
-            await Promise.race([
-              warmAcquirePromise.catch(() => null),
-              new Promise((r) => setTimeout(r, 1500))
-            ]);
-          }
-
-          // Capture already-warm live tracks BEFORE modifying refs so camera NEVER flashes off!
-          const warmVideoTrack =
-            localStreamRef.current?.getVideoTracks().find((t) => t.readyState === 'live') || null;
-          const warmAudioTrack =
-            localStreamRef.current?.getAudioTracks().find((t) => t.readyState === 'live') || null;
-
-          livekitRoomRef.current = lkRoom;
-          livekitActiveRef.current = true;
-          livekitStatusRef.current = 'active';
-
-          // Pause WebSocket media relay & any legacy peer connections while LiveKit SFU is active
-          if (stopRelayAudioCaptureRef.current) {
-            stopRelayAudioCaptureRef.current();
-            stopRelayAudioCaptureRef.current = null;
-          }
-          relayIncomingPeersRef.current.clear();
-          relayOutgoingTargetsRef.current.clear();
-          peerConnectionsRef.current.forEach((pc) => pc.close());
-          peerConnectionsRef.current.clear();
-
+          // Attach all LiveKit room listeners BEFORE connect() so zero TrackSubscribed/Participant events are missed
           lkRoom.on(RoomEvent.ParticipantConnected, (participant) => {
             syncLiveKitParticipant(participant);
           });
@@ -1602,6 +1587,7 @@ export function useRealtimeRoom({
           });
           lkRoom.on(RoomEvent.TrackSubscribed, (_track, _pub, participant) => {
             syncLiveKitParticipant(participant);
+            lkRoom.startAudio().catch(() => {});
           });
           lkRoom.on(RoomEvent.TrackUnsubscribed, (track, _pub, participant) => {
             if (track.mediaStreamTrack?.id) {
@@ -1646,7 +1632,42 @@ export function useRealtimeRoom({
             });
           });
 
+          await lkRoom.connect(data.url, data.token);
+          if (!active) {
+            lkRoom.disconnect().catch(() => {});
+            return false;
+          }
+
+          livekitRoomRef.current = lkRoom;
+          livekitActiveRef.current = true;
+          livekitStatusRef.current = 'active';
+
+          // Pause WebSocket media relay & legacy peer connections while LiveKit SFU is active
+          if (stopRelayAudioCaptureRef.current) {
+            stopRelayAudioCaptureRef.current();
+            stopRelayAudioCaptureRef.current = null;
+          }
+          relayIncomingPeersRef.current.clear();
+          relayOutgoingTargetsRef.current.clear();
+          peerConnectionsRef.current.forEach((pc) => pc.close());
+          peerConnectionsRef.current.clear();
+
+          // Sync existing remote participants & unlock LiveKit audio IMMEDIATELY without waiting for local camera
           lkRoom.remoteParticipants.forEach((p) => syncLiveKitParticipant(p));
+          lkRoom.startAudio().catch(() => {});
+
+          if (warmAcquirePromise) {
+            await Promise.race([
+              warmAcquirePromise.catch(() => null),
+              new Promise((r) => setTimeout(r, 900))
+            ]);
+          }
+
+          // Capture already-warm live tracks BEFORE modifying refs so camera NEVER flashes off!
+          const warmVideoTrack =
+            localStreamRef.current?.getVideoTracks().find((t) => t.readyState === 'live') || null;
+          const warmAudioTrack =
+            localStreamRef.current?.getAudioTracks().find((t) => t.readyState === 'live') || null;
 
           // Publish warm tracks directly into LiveKit (zero camera teardown/re-open flash!)
           let publishFailed = false;
@@ -1749,8 +1770,23 @@ export function useRealtimeRoom({
 
     livekitInitPromiseRef.current = initMediaTransport();
 
+    const unlockMobileLiveAudio = () => {
+      resumeRelayPlaybackAudio();
+      const sharedCtx = getSharedAudioContext();
+      if (sharedCtx?.state === 'suspended') {
+        sharedCtx.resume().catch(() => {});
+      }
+      livekitRoomRef.current?.startAudio().catch(() => {});
+    };
+    window.addEventListener('pointerdown', unlockMobileLiveAudio, { passive: true });
+    window.addEventListener('touchstart', unlockMobileLiveAudio, { passive: true });
+    window.addEventListener('click', unlockMobileLiveAudio, { passive: true });
+
     return () => {
       active = false;
+      window.removeEventListener('pointerdown', unlockMobileLiveAudio);
+      window.removeEventListener('touchstart', unlockMobileLiveAudio);
+      window.removeEventListener('click', unlockMobileLiveAudio);
       const wasLiveKit = livekitActiveRef.current;
       livekitActiveRef.current = false;
       livekitStatusRef.current = sfuConfiguredRef.current === false ? 'fallback' : 'pending';
@@ -1772,6 +1808,7 @@ export function useRealtimeRoom({
     acquireMedia,
     downgradeLiveKitToFallback,
     ensureRelayAudioCapture,
+    getSharedAudioContext,
     setCameraErrorSafe,
     syncLiveKitLocalStream,
     syncLiveKitParticipant
@@ -1870,7 +1907,7 @@ export function useRealtimeRoom({
       if (!hasAnyInboundP2P) {
         activateRelayForPeer(targetPeerId);
       }
-    }, hasTurnServer ? 1800 : 650);
+    }, hasTurnServer ? 550 : 120);
     p2pWatchdogTimersRef.current.set(targetPeerId, watchdog);
 
     pc.onsignalingstatechange = () => {
@@ -2008,19 +2045,28 @@ export function useRealtimeRoom({
         let streamToUse: MediaStream;
 
         if (peer?.stream) {
-          // Mutate existing MediaStream in-place so adding video never interrupts live audio
-          const existingTrackIds = new Set(peer.stream.getTracks().map((t) => t.id));
+          // Always create a new MediaStream reference when adding tracks because MediaStream.addTrack()
+          // does NOT dispatch 'addtrack' in browsers, so React & EdgeToEdgeVideo otherwise miss new video/audio tracks!
+          const existingTracks = peer.stream.getTracks();
+          const existingTrackIds = new Set(existingTracks.map((t) => t.id));
+          const mergedTracks = [...existingTracks];
+          let addedNew = false;
+
           if (!existingTrackIds.has(event.track.id)) {
-            peer.stream.addTrack(event.track);
+            mergedTracks.push(event.track);
+            existingTrackIds.add(event.track.id);
+            addedNew = true;
           }
           if (incomingStream) {
             incomingStream.getTracks().forEach((t) => {
               if (!existingTrackIds.has(t.id)) {
-                peer.stream!.addTrack(t);
+                mergedTracks.push(t);
+                existingTrackIds.add(t.id);
+                addedNew = true;
               }
             });
           }
-          streamToUse = peer.stream;
+          streamToUse = addedNew ? new MediaStream(mergedTracks) : peer.stream;
         } else if (incomingStream) {
           streamToUse = new MediaStream(incomingStream.getTracks());
         } else {
@@ -2124,7 +2170,7 @@ export function useRealtimeRoom({
             })
             .catch(() => {});
         }
-      }, 1600);
+      }, 800);
     }
 
     return pc;
@@ -2351,11 +2397,19 @@ export function useRealtimeRoom({
                   return map;
                 });
 
-                if (rtcConfigPromiseRef.current) {
-                  await Promise.race([rtcConfigPromiseRef.current, new Promise((r) => setTimeout(r, 250))]);
+                const hasTurnAlready = (iceConfigRef.current.iceServers || []).some((srv) => {
+                  const urls = Array.isArray(srv.urls) ? srv.urls.join(',') : String(srv.urls || '');
+                  return urls.includes('turn:') || urls.includes('turns:');
+                });
+                if (!hasTurnAlready && rtcConfigPromiseRef.current) {
+                  await Promise.race([rtcConfigPromiseRef.current, new Promise((r) => setTimeout(r, 120))]);
                 }
-                if (livekitStatusRef.current === 'pending' && livekitInitPromiseRef.current) {
-                  await Promise.race([livekitInitPromiseRef.current.catch(() => false), new Promise((r) => setTimeout(r, 450))]);
+                if (
+                  sfuConfiguredRef.current !== false &&
+                  livekitStatusRef.current === 'pending' &&
+                  livekitInitPromiseRef.current
+                ) {
+                  await Promise.race([livekitInitPromiseRef.current.catch(() => false), new Promise((r) => setTimeout(r, 750))]);
                 }
                 if (!livekitActiveRef.current) {
                   peerIdsToConnect.forEach((pid) => {
@@ -2390,11 +2444,19 @@ export function useRealtimeRoom({
                   });
                   return next;
                 });
-                if (rtcConfigPromiseRef.current) {
-                  await Promise.race([rtcConfigPromiseRef.current, new Promise((r) => setTimeout(r, 250))]);
+                const hasTurnNow = (iceConfigRef.current.iceServers || []).some((srv) => {
+                  const urls = Array.isArray(srv.urls) ? srv.urls.join(',') : String(srv.urls || '');
+                  return urls.includes('turn:') || urls.includes('turns:');
+                });
+                if (!hasTurnNow && rtcConfigPromiseRef.current) {
+                  await Promise.race([rtcConfigPromiseRef.current, new Promise((r) => setTimeout(r, 120))]);
                 }
-                if (livekitStatusRef.current === 'pending' && livekitInitPromiseRef.current) {
-                  await Promise.race([livekitInitPromiseRef.current.catch(() => false), new Promise((r) => setTimeout(r, 450))]);
+                if (
+                  sfuConfiguredRef.current !== false &&
+                  livekitStatusRef.current === 'pending' &&
+                  livekitInitPromiseRef.current
+                ) {
+                  await Promise.race([livekitInitPromiseRef.current.catch(() => false), new Promise((r) => setTimeout(r, 750))]);
                 }
                 if (!livekitActiveRef.current && !peerConnectionsRef.current.has(p.id)) {
                   createPeerConnection(p.id, false);
@@ -2427,6 +2489,17 @@ export function useRealtimeRoom({
                 const { fromPeerId } = data;
                 if (fromPeerId) {
                   relayOutgoingTargetsRef.current.add(String(fromPeerId));
+                  const hv = hiddenRelayVideoRef.current;
+                  if (hv && localStreamRef.current && hv.srcObject !== localStreamRef.current) {
+                    hv.onloadeddata = () => {
+                      hv.onloadeddata = null;
+                      if (relayOutgoingTargetsRef.current.size > 0 && !livekitActiveRef.current) {
+                        triggerRelayFrameRef.current?.();
+                      }
+                    };
+                    hv.srcObject = localStreamRef.current;
+                    hv.play().catch(() => {});
+                  }
                   triggerRelayFrameRef.current?.();
                 }
                 break;

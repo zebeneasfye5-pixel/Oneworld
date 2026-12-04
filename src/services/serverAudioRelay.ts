@@ -95,7 +95,7 @@ function getOrCreatePlaybackCtx(): AudioContext | null {
       sharedRelayGain.connect(sharedRelayPlaybackCtx.destination);
 
       const ctxRate = sharedRelayPlaybackCtx.sampleRate || 48000;
-      const prefillTarget = Math.max(1024, Math.round(ctxRate * 0.09)); // 90ms smooth jitter buffer
+      const prefillTarget = Math.max(768, Math.round(ctxRate * 0.06)); // 60ms low-latency smooth jitter buffer
 
       sharedPlaybackProcessor = sharedRelayPlaybackCtx.createScriptProcessor(1024, 0, 1);
       sharedPlaybackProcessor.onaudioprocess = (ev) => {
@@ -166,8 +166,15 @@ function getOrCreatePlaybackCtx(): AudioContext | null {
 
 export function resumeRelayPlaybackAudio(): void {
   const ctx = getOrCreatePlaybackCtx();
-  if (ctx && ctx.state === 'running') {
-    emitRelayBlockedState(false);
+  if (ctx) {
+    if (ctx.state === 'suspended') {
+      ctx
+        .resume()
+        .then(() => emitRelayBlockedState(ctx.state !== 'running'))
+        .catch(() => {});
+    } else if (ctx.state === 'running') {
+      emitRelayBlockedState(false);
+    }
   }
   if (activeCaptureCtx && activeCaptureCtx.state === 'suspended') {
     activeCaptureCtx.resume().catch(() => {});
@@ -243,6 +250,7 @@ export function startRelayAudioCapture(
 
   let stopped = false;
   let captureCtx: AudioContext | null = null;
+  let ownsCaptureCtx = false;
   let processor: ScriptProcessorNode | null = null;
   let source: MediaStreamAudioSourceNode | null = null;
   let silentGain: GainNode | null = null;
@@ -253,7 +261,15 @@ export function startRelayAudioCapture(
     if (!AudioCtx) return () => {};
 
     const audioTrackStream = new MediaStream([stream.getAudioTracks()[0]]);
-    captureCtx = new AudioCtx();
+    // Reuse already-unlocked playback AudioContext whenever available so mic capture never starts suspended after login
+    const existingSharedCtx = getOrCreatePlaybackCtx();
+    if (existingSharedCtx && existingSharedCtx.state !== 'closed') {
+      captureCtx = existingSharedCtx;
+      ownsCaptureCtx = false;
+    } else {
+      captureCtx = new AudioCtx();
+      ownsCaptureCtx = true;
+    }
     activeCaptureCtx = captureCtx;
     source = captureCtx.createMediaStreamSource(audioTrackStream);
     processor = captureCtx.createScriptProcessor(2048, 1, 1);
@@ -327,7 +343,7 @@ export function startRelayAudioCapture(
         processor?.disconnect();
         source?.disconnect();
         silentGain?.disconnect();
-        if (captureCtx && captureCtx.state !== 'closed') {
+        if (ownsCaptureCtx && captureCtx && captureCtx.state !== 'closed') {
           captureCtx.close().catch(() => {});
         }
       } catch {
