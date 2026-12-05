@@ -94,8 +94,31 @@ function getOrCreatePlaybackCtx(): AudioContext | null {
       sharedRelayGain.gain.value = isDubbingDucked ? 0.15 : 1.0;
       sharedRelayGain.connect(sharedRelayPlaybackCtx.destination);
 
+      // Studio Broadcast Vocal Mastering Chain:
+      // 85Hz rumble cut -> +3dB @ 2.8kHz vocal clarity boost -> broadcast AGC compressor -> 1.35x loudness gain
+      const highpass = sharedRelayPlaybackCtx.createBiquadFilter();
+      highpass.type = 'highpass';
+      highpass.frequency.value = 85;
+      highpass.Q.value = 0.707;
+
+      const presenceEq = sharedRelayPlaybackCtx.createBiquadFilter();
+      presenceEq.type = 'peaking';
+      presenceEq.frequency.value = 2800;
+      presenceEq.Q.value = 1.1;
+      presenceEq.gain.value = 3.0;
+
+      const masterComp = sharedRelayPlaybackCtx.createDynamicsCompressor();
+      masterComp.threshold.value = -22;
+      masterComp.knee.value = 12;
+      masterComp.ratio.value = 4;
+      masterComp.attack.value = 0.004;
+      masterComp.release.value = 0.14;
+
+      const makeupGain = sharedRelayPlaybackCtx.createGain();
+      makeupGain.gain.value = 1.35;
+
       const ctxRate = sharedRelayPlaybackCtx.sampleRate || 48000;
-      const prefillTarget = Math.max(768, Math.round(ctxRate * 0.06)); // 60ms low-latency smooth jitter buffer
+      const prefillTarget = Math.max(768, Math.round(ctxRate * 0.055)); // 55ms ultra-snappy smooth jitter buffer
 
       sharedPlaybackProcessor = sharedRelayPlaybackCtx.createScriptProcessor(1024, 0, 1);
       sharedPlaybackProcessor.onaudioprocess = (ev) => {
@@ -145,7 +168,11 @@ function getOrCreatePlaybackCtx(): AudioContext | null {
         }
       };
 
-      sharedPlaybackProcessor.connect(sharedRelayGain);
+      sharedPlaybackProcessor.connect(highpass);
+      highpass.connect(presenceEq);
+      presenceEq.connect(masterComp);
+      masterComp.connect(makeupGain);
+      makeupGain.connect(sharedRelayGain);
     }
 
     if (sharedRelayPlaybackCtx.state === 'suspended') {
@@ -200,8 +227,7 @@ function base64ToInt16(base64: string): Int16Array {
   return new Int16Array(bytes.buffer);
 }
 
-function downsampleTo16kHz(float32Input: Float32Array, inputSampleRate: number): Int16Array {
-  const targetRate = 16000;
+function downsampleToTargetRate(float32Input: Float32Array, inputSampleRate: number, targetRate = 24000): Int16Array {
   if (inputSampleRate <= targetRate) {
     const out = new Int16Array(float32Input.length);
     for (let i = 0; i < float32Input.length; i++) {
@@ -290,7 +316,8 @@ export function startRelayAudioCapture(
     window.addEventListener('keydown', unlockCaptureCtx, { passive: true });
 
     let sampleAccumulator: number[] = [];
-    const SEND_FRAME_SAMPLES = 1280; // 80ms @ 16kHz (~2.5KB per packet for ultra-smooth low-latency flow)
+    const CAPTURE_TARGET_RATE = 24000; // Super-Wideband 24kHz HD Broadcast Voice
+    const SEND_FRAME_SAMPLES = 1440; // 60ms @ 24kHz for ultra-crisp, low-latency vocal streaming
     let silentFramesRemaining = 0;
 
     processor.onaudioprocess = (ev) => {
@@ -304,7 +331,7 @@ export function startRelayAudioCapture(
       }
 
       const input = ev.inputBuffer.getChannelData(0);
-      const downsampled = downsampleTo16kHz(input, captureCtx?.sampleRate || 48000);
+      const downsampled = downsampleToTargetRate(input, captureCtx?.sampleRate || 48000, CAPTURE_TARGET_RATE);
       for (let i = 0; i < downsampled.length; i++) {
         sampleAccumulator.push(downsampled[i]);
       }
@@ -317,11 +344,11 @@ export function startRelayAudioCapture(
         }
         const avgAmp = energy / (frame.length / 4);
         if (avgAmp > 3) {
-          silentFramesRemaining = 4; // 320ms smooth hangover so trailing distant speech is never cut off
+          silentFramesRemaining = 5; // 300ms smooth hangover so trailing distant speech is never cut off
         }
         if (silentFramesRemaining > 0) {
           if (avgAmp <= 3) silentFramesRemaining--;
-          onChunk(int16ToBase64(frame), 16000);
+          onChunk(int16ToBase64(frame), CAPTURE_TARGET_RATE);
         }
       }
     };

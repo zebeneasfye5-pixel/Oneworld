@@ -123,7 +123,7 @@ export const InviteAndShareModal: React.FC<InviteAndShareModalProps> = ({
         : activeHouseTitle
       : 'Oneworld (ዓለም አንድ)';
 
-  const defaultInviteMessage = `🌍 ሰላም! ${inviterName ? `${inviterName} ` : ''}በOneworld «${targetTitle}» የቀጥታ የHD ቪዲዮ እና የ8-ቋንቋ ትርጉም መድረክ ላይ እንዲቀላቀሉ ጋብዞዎታል!\n\n🔗 በቀጥታ ለመግባት ይህን ሊንክ ይጫኑ፦\n${shareUrl}`;
+  const defaultInviteMessage = `🌍 ሰላም! ${inviterName ? `${inviterName} ` : ''}በOneworld «${targetTitle}» የቀጥታ የHD ቪዲዮ እና የ9-ቋንቋ ትርጉም መድረክ ላይ እንዲቀላቀሉ ጋብዞዎታል!\n\n🔗 በቀጥታ ለመግባት ይህን ሊንክ ይጫኑ፦\n${shareUrl}`;
 
   const encodedUrl = encodeURIComponent(shareUrl);
   const encodedText = encodeURIComponent(defaultInviteMessage);

@@ -39,7 +39,7 @@ import { speakText, unlockAudioPlayback } from '../services/speechService';
 import { cameraManager } from '../services/cameraManager';
 import { GiftModal } from './GiftModal';
 import { TRANSLATIONS, AppLanguage } from '../i18n/translations';
-import { RemotePeerData, VideoClarityMode, getBaseUserId, isSameAccountId } from '../services/realtimeMesh';
+import { RemotePeerData, VideoClarityMode } from '../services/realtimeMesh';
 import { EdgeToEdgeVideo } from './EdgeToEdgeVideo';
 import { RemoteAudioPlayer } from './RemoteAudioPlayer';
 
@@ -50,6 +50,7 @@ interface RoomStageProps {
   userLang: LanguageCode;
   userBalanceETB: number;
   currentUser: UserProfile | null;
+  selfPeerId?: string;
   occupants: RoomOccupant[];
   messages: LiveSpeechMessage[];
   remotePeers?: Map<string, RemotePeerData>;
@@ -85,6 +86,7 @@ export const RoomStage: React.FC<RoomStageProps> = ({
   userLang,
   userBalanceETB,
   currentUser,
+  selfPeerId,
   occupants,
   messages,
   remotePeers,
@@ -121,14 +123,12 @@ export const RoomStage: React.FC<RoomStageProps> = ({
     const seen = new Set<string>();
     const list: RemotePeerData[] = [];
     for (const p of remotePeers.values()) {
-      if (isSameAccountId(p.id, currentUser?.idNumber)) continue;
-      const baseKey = getBaseUserId(p.id) || p.id;
-      if (!baseKey.startsWith('guest') && seen.has(baseKey)) continue;
-      seen.add(baseKey);
+      if ((selfPeerId && p.id === selfPeerId) || seen.has(p.id)) continue;
+      seen.add(p.id);
       list.push(p);
     }
     return list;
-  }, [remotePeers, currentUser?.idNumber]);
+  }, [remotePeers, selfPeerId]);
 
   const [inputText, setInputText] = useState('');
   const [selectedRecipient, setSelectedRecipient] = useState<RoomOccupant | null>(null);
@@ -308,29 +308,26 @@ export const RoomStage: React.FC<RoomStageProps> = ({
     de: '🇩🇪 Deutsch'
   };
 
-  // Generate 24 numbered seats with strict single-seat-per-account collision-free resolution
+  // Generate 24 numbered seats with strict single-seat-per-peerId collision-free resolution
   const totalChairs = 24;
   const chairs = (() => {
-    const seenAccountKeys = new Set<string>();
-    if (userSeatedNumber !== null && currentUser?.idNumber) {
-      seenAccountKeys.add(getBaseUserId(currentUser.idNumber) || currentUser.idNumber);
+    const seenPeerIds = new Set<string>();
+    const myExactId = selfPeerId || currentUser?.idNumber;
+    if (userSeatedNumber !== null && myExactId) {
+      seenPeerIds.add(myExactId);
     }
 
     return Array.from({ length: totalChairs }, (_, i) => {
       const seatNum = i + 1;
       const isSelfId = (id?: string | null) =>
-        id === 'user-self' || isSameAccountId(id, currentUser?.idNumber);
+        id === 'user-self' || (!!myExactId && id === myExactId);
 
       const remoteOccupant = occupants.find((o) => {
         if (o.seatNumber !== seatNum || isSelfId(o.id)) return false;
-        const baseKey = getBaseUserId(o.id) || o.id;
-        return baseKey.startsWith('guest') || !seenAccountKeys.has(baseKey);
+        return !seenPeerIds.has(o.id);
       });
       if (remoteOccupant) {
-        const baseKey = getBaseUserId(remoteOccupant.id) || remoteOccupant.id;
-        if (!baseKey.startsWith('guest')) {
-          seenAccountKeys.add(baseKey);
-        }
+        seenPeerIds.add(remoteOccupant.id);
       }
 
       const isUserSeat = !remoteOccupant && userSeatedNumber === seatNum;
@@ -340,7 +337,7 @@ export const RoomStage: React.FC<RoomStageProps> = ({
       const fallbackSelfOccupant: RoomOccupant | undefined =
         isUserSeat && !selfOccupant && currentUser
           ? {
-              id: currentUser.idNumber,
+              id: myExactId || currentUser.idNumber,
               name: currentUser.fullName,
               avatar: currentUser.avatarUrl,
               country: currentUser.nationality || 'ኢትዮጵያ',

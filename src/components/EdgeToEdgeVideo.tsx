@@ -252,36 +252,36 @@ export const EdgeToEdgeVideo: React.FC<EdgeToEdgeVideoProps> = ({
   const { clarityFilter, isNightBoostActive } = useMemo(() => {
     if (clarityMode === 'night') {
       return {
-        clarityFilter: 'brightness(1.48) contrast(1.18) saturate(1.12)',
+        clarityFilter: 'brightness(1.46) contrast(1.22) saturate(1.14)',
         isNightBoostActive: true
       };
     }
     if (clarityMode === 'day') {
       return {
-        clarityFilter: 'brightness(1.02) contrast(1.10) saturate(1.08)',
+        clarityFilter: 'brightness(1.02) contrast(1.14) saturate(1.10)',
         isNightBoostActive: false
       };
     }
     switch (autoCondition) {
       case 'deep-night':
         return {
-          clarityFilter: 'brightness(1.52) contrast(1.18) saturate(1.10)',
+          clarityFilter: 'brightness(1.50) contrast(1.22) saturate(1.12)',
           isNightBoostActive: true
         };
       case 'dim':
         return {
-          clarityFilter: 'brightness(1.28) contrast(1.13) saturate(1.08)',
+          clarityFilter: 'brightness(1.26) contrast(1.17) saturate(1.10)',
           isNightBoostActive: true
         };
       case 'daylight':
         return {
-          clarityFilter: 'brightness(1.01) contrast(1.09) saturate(1.06)',
+          clarityFilter: 'brightness(1.01) contrast(1.12) saturate(1.08)',
           isNightBoostActive: false
         };
       case 'indoor':
       default:
         return {
-          clarityFilter: 'brightness(1.08) contrast(1.10) saturate(1.07)',
+          clarityFilter: 'brightness(1.07) contrast(1.14) saturate(1.09)',
           isNightBoostActive: false
         };
     }
@@ -309,6 +309,8 @@ export const EdgeToEdgeVideo: React.FC<EdgeToEdgeVideoProps> = ({
         transition: 'transform 200ms ease-out, filter 450ms ease-out',
         transform: centeredTransform,
         filter: clarityFilter,
+        willChange: 'transform, filter',
+        backfaceVisibility: 'hidden',
       }
     : {
         position: 'absolute',
@@ -324,6 +326,8 @@ export const EdgeToEdgeVideo: React.FC<EdgeToEdgeVideoProps> = ({
         transition: 'transform 200ms ease-out, filter 450ms ease-out',
         transform: fallbackTransform,
         filter: clarityFilter,
+        willChange: 'transform, filter',
+        backfaceVisibility: 'hidden',
       };
 
   const hasBackdropFallback = Boolean(fallbackFrame || posterUrl);
@@ -371,6 +375,8 @@ export const EdgeToEdgeVideo: React.FC<EdgeToEdgeVideoProps> = ({
             transform: fallbackTransform,
             filter: clarityFilter,
             transition: 'transform 200ms ease-out, filter 450ms ease-out',
+            willChange: 'transform, filter',
+            backfaceVisibility: 'hidden',
           }}
         />
       )}

@@ -570,57 +570,73 @@ async function playBase64Audio(audioBase64: string, mimeType: string): Promise<b
 
 const BROWSER_NATIVE_TTS_LANGS = new Set<LanguageCode>(['en', 'ar', 'fr', 'es', 'zh', 'de']);
 
-function speakWithBrowserTTS(text: string, lang: LanguageCode): Promise<boolean> {
-  return new Promise((resolve) => {
-    if (typeof window === 'undefined' || !('speechSynthesis' in window) || !text.trim()) {
-      resolve(false);
-      return;
+async function speakWithBrowserTTS(text: string, lang: LanguageCode): Promise<boolean> {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window) || !text.trim()) {
+    return false;
+  }
+
+  try {
+    if (window.speechSynthesis.paused) {
+      window.speechSynthesis.resume();
     }
 
-    try {
-      if (window.speechSynthesis.paused) {
-        window.speechSynthesis.resume();
-      }
+    const targetBcp = BCP47_MAP[lang] || 'en-US';
+    let voices = window.speechSynthesis.getVoices();
+    if (voices.length === 0 && typeof window.speechSynthesis.addEventListener === 'function') {
+      await new Promise<void>((resolveVoices) => {
+        let settled = false;
+        const onChanged = () => {
+          if (settled) return;
+          settled = true;
+          window.speechSynthesis.removeEventListener('voiceschanged', onChanged);
+          resolveVoices();
+        };
+        window.speechSynthesis.addEventListener('voiceschanged', onChanged);
+        setTimeout(onChanged, 250);
+      });
+      voices = window.speechSynthesis.getVoices();
+    }
 
-      const targetBcp = BCP47_MAP[lang] || 'en-US';
-      const voices = window.speechSynthesis.getVoices();
-      const shortCode = targetBcp.substring(0, 2).toLowerCase();
-      const matchedVoice =
-        voices.find((v) => v.lang.toLowerCase() === targetBcp.toLowerCase()) ||
-        voices.find((v) => v.lang.toLowerCase().startsWith(shortCode));
+    const shortCode = targetBcp.substring(0, 2).toLowerCase();
+    const matchedVoice =
+      voices.find((v) => v.lang.toLowerCase() === targetBcp.toLowerCase()) ||
+      voices.find((v) => v.lang.toLowerCase().startsWith(shortCode));
 
-      if (voices.length > 0 && !matchedVoice) {
-        resolve(false);
-        return;
-      }
+    // If the device OS/browser has 0 voices loaded or lacks this language voice, fall back to Gemini TTS audio
+    if (voices.length === 0 || !matchedVoice) {
+      return false;
+    }
 
+    return await new Promise<boolean>((resolve) => {
       const utterance = new SpeechSynthesisUtterance(text);
       utterance.lang = targetBcp;
       utterance.rate = 1.04;
       utterance.pitch = 1.0;
-      if (matchedVoice) {
-        utterance.voice = matchedVoice;
-      }
+      utterance.voice = matchedVoice;
 
       let done = false;
+      let started = false;
       const finish = (ok: boolean) => {
         if (done) return;
         done = true;
         resolve(ok);
       };
 
+      utterance.onstart = () => {
+        started = true;
+      };
       utterance.onend = () => finish(true);
       utterance.onerror = () => finish(false);
-      setTimeout(() => finish(true), Math.min(14000, Math.max(3000, text.length * 110)));
+      setTimeout(() => finish(started), Math.min(14000, Math.max(3000, text.length * 110)));
 
       window.speechSynthesis.speak(utterance);
       if (window.speechSynthesis.paused) {
         window.speechSynthesis.resume();
       }
-    } catch {
-      resolve(false);
-    }
-  });
+    });
+  } catch {
+    return false;
+  }
 }
 
 async function processDubQueue(): Promise<void> {
@@ -739,9 +755,5 @@ export function announceLanguageSwitch(lang: LanguageCode | string): void {
 
   const text = announcements[lang] || announcements.am;
   unlockAudioPlayback();
-  if (lang !== 'am' && lang !== 'om' && lang !== 'ti' && typeof window !== 'undefined' && 'speechSynthesis' in window) {
-    void speakWithBrowserTTS(text, lang as LanguageCode);
-    return;
-  }
   void speakTranslationQueued(text, lang as LanguageCode);
 }

@@ -31,7 +31,7 @@ import {
   translateBatchWithGemini,
   translateTextWithGemini
 } from './services/geminiService';
-import { ENV_CONFIG, getApiUrl } from './config/env';
+import { ENV_CONFIG, getApiUrl, warmBackend } from './config/env';
 import { useScreenWakeLock } from './services/wakeLock';
 import {
   loadSyncAuth,
@@ -161,6 +161,11 @@ export default function App() {
       body: JSON.stringify(record)
     }).catch(() => {});
   };
+
+  // Wake up Render backend & pre-warm API / WS edge immediately on launch
+  useEffect(() => {
+    void warmBackend();
+  }, []);
 
   // Listen for beforeinstallprompt
   useEffect(() => {
@@ -629,6 +634,7 @@ export default function App() {
       ti: 'ትግርኛ (Tigrinya)',
       en: 'English',
       fr: 'Français (French)',
+      es: 'Español (Spanish)',
       zh: '中文 (Chinese)',
       ar: 'العربية (Arabic)',
       de: 'Deutsch (German)'
@@ -1178,6 +1184,7 @@ export default function App() {
             occupants={realtime.combinedOccupants}
             messages={messages}
             remotePeers={realtime.remotePeers}
+            selfPeerId={realtime.selfPeerId}
             localStream={realtime.localStream}
             isMicMuted={realtime.isMicMuted}
             isVideoOff={realtime.isVideoOff}
@@ -1215,12 +1222,14 @@ export default function App() {
         {(['h2', 'h3', 'h4', 'h5', 'h6', 'h7', 'h8', 'h9', 'h10', 'h11', 'h12', 'h13', 'h14', 'h15', 'h16'] as const).includes(activeTarget as any) && (
           <div className="max-w-7xl mx-auto px-4 lg:px-8 space-y-6">
             <HouseStageMedia
+              key={activeTarget}
               houseId={activeTarget}
               houseTitle={houseMeta(activeTarget).title}
               houseDescription={houseMeta(activeTarget).desc}
               houseRoleOptions={houseMeta(activeTarget).roles}
               currentUser={currentUser}
               currentLang={currentLang}
+              selfPeerId={realtime.selfPeerId}
               houseMemberships={houseMemberships}
               onRegisterHouseMember={handleRegisterHouseMember}
               onShowToast={showToast}

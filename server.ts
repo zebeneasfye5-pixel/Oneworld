@@ -194,20 +194,44 @@ app.use((req: Request, res: Response, next: NextFunction) => {
   next();
 });
 
-// Enable CORS with credentials support for Vercel frontend, Telegram/IMO WebViews, and external origins
+// Enable CORS with credentials support for Vercel frontend, Render backend, Telegram/IMO WebViews, and mobile apps
+const configuredAllowedOrigins = String(process.env.ALLOWED_ORIGINS || '')
+  .split(',')
+  .map((s) => s.trim())
+  .filter(Boolean);
+
+function isOriginAllowed(origin: string): boolean {
+  if (configuredAllowedOrigins.length === 0) return true;
+  if (configuredAllowedOrigins.includes('*') || configuredAllowedOrigins.includes(origin)) return true;
+  try {
+    const host = new URL(origin).hostname.toLowerCase();
+    if (
+      host.endsWith('.vercel.app') ||
+      host.endsWith('.onrender.com') ||
+      host.endsWith('.run.app') ||
+      host === 'localhost' ||
+      host === '127.0.0.1'
+    ) {
+      return true;
+    }
+  } catch {}
+  return false;
+}
+
 app.use((req: Request, res: Response, next: NextFunction) => {
   const origin = req.headers.origin;
-  if (origin) {
+  if (origin && isOriginAllowed(origin)) {
     res.header('Access-Control-Allow-Origin', origin);
     res.header('Access-Control-Allow-Credentials', 'true');
     res.header('Vary', 'Origin');
-  } else {
+  } else if (!origin) {
     res.header('Access-Control-Allow-Origin', '*');
   }
   res.header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
   res.header('Access-Control-Allow-Headers', 'Origin, X-Requested-With, Content-Type, Accept, Authorization');
+  res.header('Access-Control-Expose-Headers', 'Content-Length, Content-Type');
   if (req.method === 'OPTIONS') {
-    return res.sendStatus(200);
+    return res.sendStatus(204);
   }
   next();
 });
@@ -1174,7 +1198,17 @@ function extractSessionToken(req: Request): string | null {
   return null;
 }
 
-async function issueSession(res: Response, userKey: string, profile: StoredUser['profile']): Promise<string> {
+function isHttpsRequest(req?: Request): boolean {
+  if (String(process.env.NODE_ENV || '').toLowerCase() === 'production') return true;
+  if (!req) return false;
+  if (req.secure) return true;
+  const fwdProto = String(req.headers['x-forwarded-proto'] || '').toLowerCase();
+  if (fwdProto.includes('https')) return true;
+  const origin = String(req.headers.origin || '').toLowerCase();
+  return origin.startsWith('https://');
+}
+
+async function issueSession(res: Response, userKey: string, profile: StoredUser['profile'], req?: Request): Promise<string> {
   const token = crypto.randomBytes(32).toString('hex');
   const normalizedProfile = { ...profile, isGuest: false };
   const createdAt = new Date().toISOString();
@@ -1195,7 +1229,7 @@ async function issueSession(res: Response, userKey: string, profile: StoredUser[
     schedulePersist();
   }
 
-  const isSecure = String(process.env.NODE_ENV || '').toLowerCase() === 'production';
+  const isSecure = isHttpsRequest(req);
   const cookieParts = [
     `ow_sid=${encodeURIComponent(token)}`,
     'Path=/',
@@ -1477,13 +1511,13 @@ wss.on('connection', (ws: WebSocket) => {
           const { roomId, user } = payload;
           if (!roomId || !user?.id) return;
 
-          // Preserve previous seat if this account is reconnecting to the same room with a new socket/tabId
+          // Preserve previous seat if this exact device/tabId is reconnecting to the same room
           let inheritedSeat: number | null = null;
 
-          // Prune any previous/stale socket for the same userId OR same authenticated base account
-          // so flaky H+ reconnects / Chrome Custom Tabs never leave a person on 2 or 3 seats simultaneously
+          // Only prune previous/stale sockets for the EXACT same device/tab peerId (`userId__tabId`)
+          // so multiple devices (phone + PC) sharing the same account can connect simultaneously across all 16 houses!
           for (const [otherWs, otherClient] of Array.from(clients.entries())) {
-            if (otherWs !== ws && isSameAccountUser(otherClient.userId, user.id)) {
+            if (otherWs !== ws && otherClient.userId === user.id) {
               if (
                 otherClient.roomId === roomId &&
                 inheritedSeat === null &&
@@ -1528,20 +1562,17 @@ wss.on('connection', (ws: WebSocket) => {
             }
           }
 
-          // Prune stale same-instance entries or previous sockets from the same authenticated account on other instances
+          // Prune stale same-instance entries only for this exact peerId
           const cleanRemotePeers: PeerUser[] = [];
           for (const rp of remoteInstancePeers) {
-            if (rp.id === user.id) continue;
-            if (rp.instanceId === INSTANCE_ID && !localPeerIds.has(rp.id)) {
-              void redisRemoveRoomPeer(roomId, rp.id);
-              continue;
-            }
-            if (isSameAccountUser(rp.id, user.id)) {
+            if (rp.id === user.id) {
               if (inheritedSeat === null && typeof rp.seatNumber === 'number') {
                 inheritedSeat = rp.seatNumber;
               }
+              continue;
+            }
+            if (rp.instanceId === INSTANCE_ID && !localPeerIds.has(rp.id)) {
               void redisRemoveRoomPeer(roomId, rp.id);
-              broadcastToRoom(roomId, { type: 'user-left', peerId: rp.id }, ws);
               continue;
             }
             if (!localPeerIds.has(rp.id)) {
@@ -1549,7 +1580,7 @@ wss.on('connection', (ws: WebSocket) => {
             }
           }
 
-          // Collect seats currently held by other distinct participants in this room
+          // Collect seats currently held by other distinct device connections in this room
           const maxSeatsInRoom = roomId === 'h4' ? 2 : 24;
           const occupiedSeats = new Set<number>();
           if (existingRoom) {
@@ -1616,20 +1647,22 @@ wss.on('connection', (ws: WebSocket) => {
           rooms.get(roomId)!.add(ws);
           void redisUpsertRoomPeer(roomId, clientData.userMeta);
 
-          // Collect all distinct current peers in this room (local + Redis remote instances) except current user
+          // Collect all distinct connected device peers in this room (local + Redis remote instances) except this socket's own peerId
           const peersInRoom: PeerUser[] = [];
-          const seenPeerAccounts = new Set<string>();
+          const seenPeerIds = new Set<string>();
           const seenPeerSeats = new Set<number>();
           const considerPeer = (meta?: PeerUser) => {
-            if (!meta || !meta.id || isSameAccountUser(meta.id, user.id)) return;
-            const baseKey = getBaseUserId(meta.id) || meta.id;
-            if (!baseKey.startsWith('guest') && seenPeerAccounts.has(baseKey)) return;
-            if (typeof meta.seatNumber === 'number' && seenPeerSeats.has(meta.seatNumber)) return;
-            seenPeerAccounts.add(baseKey);
-            if (typeof meta.seatNumber === 'number') {
-              seenPeerSeats.add(meta.seatNumber);
+            if (!meta || !meta.id || meta.id === user.id) return;
+            if (seenPeerIds.has(meta.id)) return;
+            seenPeerIds.add(meta.id);
+            const normalizedMeta =
+              typeof meta.seatNumber === 'number' && seenPeerSeats.has(meta.seatNumber)
+                ? { ...meta, seatNumber: null }
+                : meta;
+            if (typeof normalizedMeta.seatNumber === 'number') {
+              seenPeerSeats.add(normalizedMeta.seatNumber);
             }
-            peersInRoom.push(meta);
+            peersInRoom.push(normalizedMeta);
           };
 
           for (const memberWs of rooms.get(roomId)!) {
@@ -2479,7 +2512,7 @@ app.post('/api/auth/register', async (req: Request, res: Response) => {
       createdAt: new Date().toISOString()
     });
     await repoDeleteOtpRecord(otpKey).catch(() => {});
-    const sessionToken = await issueSession(res, accountKey, profile);
+    const sessionToken = await issueSession(res, accountKey, profile, req);
 
     return res.status(201).json({ status: 'ok', profile, sessionToken });
   } catch (err: any) {
@@ -2503,7 +2536,7 @@ app.post('/api/auth/login', async (req: Request, res: Response) => {
       return res.status(401).json({ error: 'የተሳሳተ የይለፍ ቃል ነው! እባክዎ ትክክለኛ የይለፍ ቃል ያስገቡ።' });
     }
 
-    const sessionToken = await issueSession(res, found.key, found.user.profile);
+    const sessionToken = await issueSession(res, found.key, found.user.profile, req);
     return res.json({ status: 'ok', profile: { ...found.user.profile, isGuest: false }, sessionToken });
   } catch (err: any) {
     console.error('[Auth Login Error]', err);
@@ -2537,7 +2570,11 @@ app.post('/api/auth/logout', async (req: Request, res: Response) => {
     if (token) {
       await repoDeleteSession(token);
     }
-    res.setHeader('Set-Cookie', 'ow_sid=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax');
+    const isSecure = isHttpsRequest(req);
+    res.setHeader(
+      'Set-Cookie',
+      `ow_sid=; Path=/; Max-Age=0; HttpOnly; ${isSecure ? 'SameSite=None; Secure; Partitioned' : 'SameSite=Lax'}`
+    );
     return res.json({ status: 'ok' });
   } catch {
     return res.json({ status: 'ok' });
@@ -2639,9 +2676,9 @@ app.put('/api/auth/profile', requireUserAuth, async (req: Request, res: Response
       createdAt: existingRecord?.createdAt || new Date().toISOString()
     });
 
-    // Update live WebSocket metadata if user is connected
+    // Update live WebSocket metadata across all connected devices for this user
     for (const [, client] of clients.entries()) {
-      if (client.userId === updatedProfile.idNumber) {
+      if (isSameAccountUser(client.userId, updatedProfile.idNumber)) {
         client.userMeta.name = updatedProfile.fullName;
         client.userMeta.avatar = updatedProfile.avatarUrl;
         client.userMeta.role = updatedProfile.roleTitle;
@@ -2654,7 +2691,7 @@ app.put('/api/auth/profile', requireUserAuth, async (req: Request, res: Response
       }
     }
 
-    const sessionToken = await issueSession(res, newAccountKey, updatedProfile);
+    const sessionToken = await issueSession(res, newAccountKey, updatedProfile, req);
     return res.json({ status: 'ok', profile: updatedProfile, sessionToken });
   } catch (err: any) {
     console.error('[Auth Profile Update Error]', err);
@@ -2775,7 +2812,9 @@ let cachedDynamicTurn: { iceServers: any[]; expiresAt: number } | null = null;
 app.get('/api/rtc-config', async (_req: Request, res: Response) => {
   const iceServers: any[] = [
     { urls: 'stun:stun.cloudflare.com:3478' },
-    { urls: 'stun:stun.l.google.com:19302' }
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun1.l.google.com:19302' },
+    { urls: 'stun:global.stun.twilio.com:3478' }
   ];
 
   let turnConfigured = false;
@@ -2920,6 +2959,27 @@ const LANG_NAMES: Record<string, string> = {
   zh: 'Mandarin Chinese (中文)',
   de: 'German (Deutsch)'
 };
+
+function extractCleanJson(rawText?: string | null): any {
+  const cleaned = String(rawText || '')
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+  if (!cleaned) return {};
+  try {
+    return JSON.parse(cleaned);
+  } catch {
+    const start = cleaned.indexOf('{');
+    const end = cleaned.lastIndexOf('}');
+    if (start !== -1 && end > start) {
+      try {
+        return JSON.parse(cleaned.slice(start, end + 1));
+      } catch {}
+    }
+    return {};
+  }
+}
 
 function setBoundedCache(map: Map<string, string>, maxSize: number, key: string, value: string) {
   if (map.size >= maxSize) {
@@ -3142,13 +3202,38 @@ async function translateBatchCore(
     }
   );
 
-  const parsed = JSON.parse((response.text || '{}').trim());
+  const parsed = extractCleanJson(response.text);
+  const unresolvedAfterBatch: string[] = [];
   for (const code of missing) {
     const val = typeof parsed[code] === 'string' ? parsed[code].trim() : '';
     if (val) {
       resolved[code] = val;
       void setDistributedTranslation(`${sourceLang || 'auto'}=>${code}:${cleanText}`, val);
+    } else {
+      unresolvedAfterBatch.push(code);
     }
+  }
+
+  // Fallback fill for any language omitted by the batch model so ALL 9 languages always resolve
+  if (unresolvedAfterBatch.length > 0 && geminiClient) {
+    await Promise.all(
+      unresolvedAfterBatch.map(async (code) => {
+        try {
+          const tgtName = LANG_NAMES[code] || code;
+          const singleRes = await generateLowLatencyTranslation(
+            `Translate accurately and naturally from ${srcName} into ${tgtName}. Output ONLY the natural ${tgtName} translation in its proper native script.\n\nText:\n${cleanText}`,
+            {
+              systemInstruction: 'You are an expert simultaneous live speech interpreter. Output only the accurate translation.'
+            }
+          );
+          const singleVal = singleRes.text?.trim();
+          if (singleVal) {
+            resolved[code] = singleVal;
+            void setDistributedTranslation(`${sourceLang || 'auto'}=>${code}:${cleanText}`, singleVal);
+          }
+        } catch {}
+      })
+    );
   }
 
   return resolved;
@@ -3368,7 +3453,7 @@ app.post('/api/transcribe', async (req: Request, res: Response) => {
       }
     }
 
-    const parsed = JSON.parse((response.text || '{}').trim());
+    const parsed = extractCleanJson(response.text);
     let transcript = typeof parsed?.transcript === 'string' ? parsed.transcript.trim() : '';
     if (/^(\[?(silence|noise|inaudible|no speech|music|applause)\]?|""|''|\.+)$/i.test(transcript)) {
       transcript = '';
@@ -3382,11 +3467,20 @@ app.post('/api/transcribe', async (req: Request, res: Response) => {
     if (requestedTargets.length > 0) {
       const resolved: Record<string, string> = { [sourceLang]: transcript };
       const rawMap = parsed?.translations && typeof parsed.translations === 'object' ? parsed.translations : {};
+      const missingTargets: string[] = [];
       for (const code of requestedTargets) {
         const val = typeof rawMap[code] === 'string' ? rawMap[code].trim() : '';
         if (val) {
           resolved[code] = val;
           void setDistributedTranslation(`${sourceLang || 'auto'}=>${code}:${transcript}`, val);
+        } else {
+          missingTargets.push(code);
+        }
+      }
+      if (missingTargets.length > 0) {
+        const filled = await translateBatchCore(transcript, sourceLang, missingTargets).catch(() => ({} as Record<string, string>));
+        for (const [k, v] of Object.entries(filled)) {
+          if (v && !resolved[k]) resolved[k] = v;
         }
       }
       translations = resolved;

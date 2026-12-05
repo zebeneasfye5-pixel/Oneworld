@@ -31,7 +31,7 @@ import {
 import { UserProfile } from './AuthModal';
 import { AppLanguage, TRANSLATIONS } from '../i18n/translations';
 import { LiveSpeechMessage, LanguageCode } from '../types';
-import { RemotePeerData, VideoClarityMode, getBaseUserId, isSameAccountId } from '../services/realtimeMesh';
+import { RemotePeerData, VideoClarityMode } from '../services/realtimeMesh';
 import { EdgeToEdgeVideo } from './EdgeToEdgeVideo';
 import { RemoteAudioPlayer } from './RemoteAudioPlayer';
 import { translateBatchWithGemini } from '../services/geminiService';
@@ -56,6 +56,7 @@ interface HouseStageMediaProps {
   houseDescription: string;
   houseRoleOptions: string[];
   currentUser: UserProfile | null;
+  selfPeerId?: string;
   currentLang: AppLanguage;
   houseMemberships: Record<string, HouseMemberRecord>;
   onRegisterHouseMember: (record: HouseMemberRecord) => void;
@@ -93,6 +94,7 @@ export const HouseStageMedia: React.FC<HouseStageMediaProps> = ({
   houseDescription,
   houseRoleOptions,
   currentUser,
+  selfPeerId,
   currentLang,
   houseMemberships,
   onRegisterHouseMember,
@@ -174,14 +176,12 @@ export const HouseStageMedia: React.FC<HouseStageMediaProps> = ({
     const seen = new Set<string>();
     const list: RemotePeerData[] = [];
     for (const p of remotePeers.values()) {
-      if (isSameAccountId(p.id, currentUser?.idNumber)) continue;
-      const baseKey = getBaseUserId(p.id) || p.id;
-      if (!baseKey.startsWith('guest') && seen.has(baseKey)) continue;
-      seen.add(baseKey);
+      if ((selfPeerId && p.id === selfPeerId) || seen.has(p.id)) continue;
+      seen.add(p.id);
       list.push(p);
     }
     return list;
-  }, [remotePeers, currentUser?.idNumber]);
+  }, [remotePeers, selfPeerId]);
 
   const houseMsgContainerRef = useRef<HTMLDivElement | null>(null);
   const prevHouseMsgCountRef = useRef<number>(0);
@@ -926,23 +926,20 @@ export const HouseStageMedia: React.FC<HouseStageMediaProps> = ({
 
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3 max-h-[540px] overflow-y-auto pr-1">
           {(() => {
-            const seenAccounts = new Set<string>();
-            if (userSeat !== null && currentUser?.idNumber) {
-              seenAccounts.add(getBaseUserId(currentUser.idNumber) || currentUser.idNumber);
+            const seenPeerIds = new Set<string>();
+            const myExactId = selfPeerId || currentUser?.idNumber;
+            if (userSeat !== null && myExactId) {
+              seenPeerIds.add(myExactId);
             }
 
             return Array.from({ length: isHouse4 ? 2 : 24 }).map((_, idx) => {
               const seatNo = idx + 1;
               const occupant = liveRemotePeers.find((p) => {
-                if (p.seatNumber !== seatNo || isSameAccountId(p.id, currentUser?.idNumber)) return false;
-                const baseKey = getBaseUserId(p.id) || p.id;
-                return baseKey.startsWith('guest') || !seenAccounts.has(baseKey);
+                if (p.seatNumber !== seatNo || (myExactId && p.id === myExactId)) return false;
+                return !seenPeerIds.has(p.id);
               });
               if (occupant) {
-                const baseKey = getBaseUserId(occupant.id) || occupant.id;
-                if (!baseKey.startsWith('guest')) {
-                  seenAccounts.add(baseKey);
-                }
+                seenPeerIds.add(occupant.id);
               }
 
               const isTakenByOther = !!occupant;

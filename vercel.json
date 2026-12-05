@@ -20,13 +20,20 @@
     {
       "source": "/index.html",
       "headers": [
-        { "key": "Cache-Control", "value": "no-store, no-cache, must-revalidate" }
+        { "key": "Cache-Control", "value": "no-store, no-cache, must-revalidate" },
+        { "key": "Permissions-Policy", "value": "camera=(self), microphone=(self), display-capture=(self), fullscreen=(self)" }
+      ]
+    },
+    {
+      "source": "/(.*)",
+      "headers": [
+        { "key": "Permissions-Policy", "value": "camera=(self), microphone=(self), display-capture=(self), fullscreen=(self)" }
       ]
     }
   ],
   "rewrites": [
     {
-      "source": "/((?!assets/|sw\\.js|manifest\\.json|icon\\.svg|favicon\\.ico).*)",
+      "source": "/((?!api/|ws$|assets/|sw\\.js|manifest\\.json|icon\\.svg|favicon\\.ico).*)",
       "destination": "/index.html"
     }
   ]

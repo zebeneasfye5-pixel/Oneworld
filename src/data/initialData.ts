@@ -21,7 +21,8 @@ export const SUPPORTED_LANGUAGES: SupportedLanguage[] = [
   { code: 'ar', name: 'Arabic', localName: 'العربية', flag: '🇸🇦' },
   { code: 'fr', name: 'French', localName: 'Français', flag: '🇫🇷' },
   { code: 'es', name: 'Spanish', localName: 'Español', flag: '🇪🇸' },
-  { code: 'zh', name: 'Chinese', localName: '中文', flag: '🇨🇳' }
+  { code: 'zh', name: 'Chinese', localName: '中文', flag: '🇨🇳' },
+  { code: 'de', name: 'German', localName: 'Deutsch', flag: '🇩🇪' }
 ];
 
 export const INITIAL_ROOMS: Room[] = [
