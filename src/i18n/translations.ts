@@ -291,7 +291,7 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDictionary> = {
       h16: '፲፮. ቱሪዝም እና ቅርስ',
       equb: 'ዲጂታል እቁብና ሎተሪ',
       games: 'ጨዋታዎች (ገበጣ)',
-      bank: 'ባንክና ሮያሊቲ'
+      bank: 'ቦርሳ እና ዓለም አቀፍ ክፍያ'
     },
     header: {
       live: 'በቀጥታ (Live)',
@@ -916,7 +916,7 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDictionary> = {
       h16: '16. Tourism & Heritage',
       equb: 'Digital Equb & Lottery',
       games: 'Games Arena (Gebeta)',
-      bank: 'Bank & Royalties'
+      bank: 'Global Wallet & Coins'
     },
     header: {
       live: 'Live Online',

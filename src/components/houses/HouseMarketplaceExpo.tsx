@@ -44,11 +44,13 @@ interface ClassifiedNotice {
 interface HouseMarketplaceExpoProps {
   userBalanceETB: number;
   onPurchase: (amount: number, productTitle: string) => boolean;
+  isVipMember?: boolean;
 }
 
 export const HouseMarketplaceExpo: React.FC<HouseMarketplaceExpoProps> = ({
   userBalanceETB,
-  onPurchase
+  onPurchase,
+  isVipMember = false
 }) => {
   const [activeTab, setActiveTab] = useState<'products' | 'classifieds'>('products');
 
@@ -214,8 +216,13 @@ export const HouseMarketplaceExpo: React.FC<HouseMarketplaceExpoProps> = ({
             9
           </div>
           <div>
-            <h2 className="text-lg font-black text-white flex items-center gap-2">
-              የማስታወቂያ ቤትና የገበያ አዳራሽ (Global Expo & Classifieds)
+            <h2 className="text-lg font-black text-white flex items-center gap-2 flex-wrap">
+              <span>የማስታወቂያ ቤትና የገበያ አዳራሽ (Global Expo & Classifieds)</span>
+              {isVipMember && (
+                <span className="px-2.5 py-0.5 rounded-full bg-amber-400 text-slate-950 text-[10px] font-black">
+                  👑 VIP Priority Seller Enabled
+                </span>
+              )}
             </h2>
             <p className="text-xs text-slate-300 mt-0.5">
               ምርቶችን በቪዲዮና ምስል ማስተዋወቅ፣ ቀጥታ ሽያጭ መፈፀም እንዲሁም የጽሑፍ ዝርዝር ማስታወቂያዎችን መለጠፍ

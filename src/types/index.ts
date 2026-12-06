@@ -214,3 +214,37 @@ export interface VirtualGift {
   priceETB: number;
   rarity: 'common' | 'rare' | 'legendary';
 }
+
+export type VipTier = 'free' | 'plus' | 'vip';
+
+export type WalletCurrency = 'ETB' | 'USD';
+
+export type PaymentRegionGateway = 'chapa' | 'lemonsqueezy' | 'nowpayments';
+
+export type CreatorPayoutMethod = 'telebirr' | 'ethiopian_bank' | 'payoneer';
+
+export interface CoinPackage {
+  id: 'starter' | 'popular' | 'pro' | 'royal';
+  nameEn: string;
+  nameAm: string;
+  baseCoins: number;
+  bonusCoins: number;
+  totalCoins: number;
+  priceETB: number;
+  priceUSD: number;
+  badgeEn?: string;
+  badgeAm?: string;
+}
+
+export interface VipMembershipPlan {
+  id: VipTier;
+  nameEn: string;
+  nameAm: string;
+  priceETB: number;
+  priceUSD: number;
+  periodLabelEn: string;
+  periodLabelAm: string;
+  featuresEn: string[];
+  featuresAm: string[];
+}
+

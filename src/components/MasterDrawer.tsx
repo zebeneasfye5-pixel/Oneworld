@@ -37,7 +37,7 @@ import {
 import { AppLanguage, TRANSLATIONS, APP_LANGUAGES } from '../i18n/translations';
 import { UserProfile } from './AuthModal';
 import { OneWorldLogo } from './OneWorldLogo';
-import { Room } from '../types';
+import { Room, VipTier } from '../types';
 
 export type HouseId =
   | 'h1'  // የሁሉም የጋራ ቤት
@@ -67,6 +67,8 @@ interface MasterDrawerProps {
   user: UserProfile | null;
   balanceETB?: number;
   balanceUSD?: number;
+  balanceOWC?: number;
+  vipTier?: VipTier;
   royaltyPoints?: number;
   onOpenWallet?: () => void;
   onOpenAuth: () => void;
@@ -95,6 +97,8 @@ export const MasterDrawer: React.FC<MasterDrawerProps> = ({
   onLanguageChange,
   user,
   balanceETB = 0,
+  balanceOWC,
+  vipTier = 'free',
   royaltyPoints = 0,
   onOpenWallet,
   onOpenAuth,
@@ -189,8 +193,20 @@ export const MasterDrawer: React.FC<MasterDrawerProps> = ({
                 )}
               </div>
               <div className="min-w-0 flex-1">
-                <div className="text-sm font-black text-white break-words leading-snug">
-                  {user?.isGuest || !user ? 'እንግዳ ተጠቃሚ (Guest)' : user.fullName}
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <div className="text-sm font-black text-white break-words leading-snug">
+                    {user?.isGuest || !user ? 'እንግዳ ተጠቃሚ (Guest)' : user.fullName}
+                  </div>
+                  {vipTier === 'vip' && (
+                    <span className="px-1.5 py-0.5 rounded-md bg-amber-400 text-slate-950 text-[9px] font-black">
+                      👑 VIP
+                    </span>
+                  )}
+                  {vipTier === 'plus' && (
+                    <span className="px-1.5 py-0.5 rounded-md bg-sky-500/25 border border-sky-400/50 text-sky-300 text-[9px] font-black">
+                      ⭐ Plus
+                    </span>
+                  )}
                 </div>
                 <div className="text-xs text-amber-400 font-semibold break-words mt-0.5">
                   {user?.isGuest || !user ? 'ያልተመዘገበ' : user.roleTitle || 'የማህበረሰብ አባል'}
@@ -230,7 +246,7 @@ export const MasterDrawer: React.FC<MasterDrawerProps> = ({
             </div>
           </section>
 
-          {/* 2. Wallet Balance & Language Selection */}
+          {/* 2. Wallet Balance (Oneworld Coins - OWC) & Language Selection */}
           <section className="space-y-3">
             <button
               type="button"
@@ -241,15 +257,15 @@ export const MasterDrawer: React.FC<MasterDrawerProps> = ({
               className="w-full p-4 bg-gradient-to-br from-amber-950/35 via-slate-900 to-slate-950 border border-amber-500/45 hover:border-amber-400 rounded-2xl flex items-center justify-between gap-3 text-left cursor-pointer transition shadow-md group"
             >
               <div className="flex items-center gap-3 min-w-0 flex-1">
-                <div className="w-10 h-10 rounded-xl bg-amber-500 text-slate-950 flex items-center justify-center shadow-md shrink-0">
-                  <Wallet className="w-5 h-5" />
+                <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-amber-400 to-amber-600 text-slate-950 flex items-center justify-center shadow-md shrink-0">
+                  <Coins className="w-5 h-5" />
                 </div>
                 <div className="min-w-0 flex-1">
                   <div className="text-xs font-bold text-slate-300 leading-tight">
-                    {t.balance}
+                    Oneworld Coins ({t.balance})
                   </div>
-                  <div className="text-base font-black text-white group-hover:text-amber-300 transition-colors tabular-nums mt-0.5">
-                    {balanceETB.toLocaleString()} ብር
+                  <div className="text-base font-black text-amber-300 group-hover:text-amber-200 transition-colors tabular-nums mt-0.5">
+                    {(typeof balanceOWC === 'number' ? balanceOWC : Math.round(balanceETB / 1.2)).toLocaleString()} OWC
                   </div>
                 </div>
               </div>
@@ -321,8 +337,10 @@ export const MasterDrawer: React.FC<MasterDrawerProps> = ({
                   }}
                   className="min-h-[76px] p-2.5 rounded-2xl bg-slate-900 hover:bg-slate-800 border border-slate-800 hover:border-amber-500/40 flex flex-col items-center justify-center gap-1.5 text-center cursor-pointer transition"
                 >
-                  <Landmark className="w-5 h-5 text-amber-400 shrink-0" />
-                  <span className="text-xs font-black text-slate-100 leading-tight">ባንክና ቦርሳ</span>
+                  <Wallet className="w-5 h-5 text-amber-400 shrink-0" />
+                  <span className="text-xs font-black text-slate-100 leading-tight">
+                    {currentLang === 'am' ? 'ቦርሳ እና ክፍያ' : 'Global Wallet'}
+                  </span>
                 </button>
               </div>
             )}

@@ -4,7 +4,10 @@ import {
   RoomOccupant, 
   LiveSpeechMessage, 
   VirtualGift,
-  LanguageCode
+  LanguageCode,
+  VipTier,
+  WalletCurrency,
+  CreatorPayoutMethod
 } from './types';
 import { 
   INITIAL_ROOMS 
@@ -15,6 +18,7 @@ import type { MainNavigationTarget } from './components/Navigation';
 import { MasterDrawer, HouseId } from './components/MasterDrawer';
 import type { UserProfile } from './components/AuthModal';
 import type { HouseMemberRecord } from './components/HouseStageMedia';
+import { LegalTrustFooter, type LegalDocType } from './components/LegalTrustFooter';
 import {
   announceLanguageSwitch,
   unlockAudioPlayback,
@@ -51,6 +55,7 @@ const RevenueFormulaModal = lazy(() => import('./components/RevenueFormulaModal'
 const AdminAuditDashboard = lazy(() => import('./admin/AdminAuditDashboard').then((m) => ({ default: m.AdminAuditDashboard })));
 const InviteAndShareModal = lazy(() => import('./components/InviteAndShareModal').then((m) => ({ default: m.InviteAndShareModal })));
 const PersonalRoomModal = lazy(() => import('./components/PersonalRoomModal').then((m) => ({ default: m.PersonalRoomModal })));
+const LegalPolicyModal = lazy(() => import('./components/LegalPolicyModal').then((m) => ({ default: m.LegalPolicyModal })));
 
 // Primary Foreground Live Social Agora: House 1 (Rendered eagerly)
 import { RoomStage } from './components/RoomStage';
@@ -129,6 +134,7 @@ export default function App() {
   const [isAdminAuditOpen, setIsAdminAuditOpen] = useState(false);
   const [isInviteOpen, setIsInviteOpen] = useState(false);
   const [isCreateRoomOpen, setIsCreateRoomOpen] = useState(false);
+  const [activeLegalDoc, setActiveLegalDoc] = useState<LegalDocType | null>(null);
 
   // PWA Install State
   const [deferredInstallPrompt, setDeferredInstallPrompt] = useState<any>(null);
@@ -265,6 +271,38 @@ export default function App() {
       return 0;
     }
   });
+  const [balanceOWC, setBalanceOWC] = useState<number>(() => {
+    try {
+      const savedOwc = localStorage.getItem('oneworld_balance_owc');
+      if (savedOwc !== null) return Number(savedOwc) || 0;
+      const savedEtb = localStorage.getItem('oneworld_balance_etb');
+      return savedEtb ? Math.round(Number(savedEtb) / 1.2) : 0;
+    } catch {
+      return 0;
+    }
+  });
+  const [earnedGiftOWC, setEarnedGiftOWC] = useState<number>(() => {
+    try {
+      const saved = localStorage.getItem('oneworld_earned_gift_owc');
+      return saved ? Number(saved) || 0 : 0;
+    } catch {
+      return 0;
+    }
+  });
+  const [vipTier, setVipTier] = useState<VipTier>(() => {
+    try {
+      const saved = localStorage.getItem('oneworld_vip_tier');
+      if (saved === 'plus' || saved === 'vip') return saved;
+    } catch {}
+    return 'free';
+  });
+  const [vipExpiresAt, setVipExpiresAt] = useState<string | null>(() => {
+    try {
+      return localStorage.getItem('oneworld_vip_expires');
+    } catch {
+      return null;
+    }
+  });
   const [royaltyPoints, setRoyaltyPoints] = useState<number>(() => {
     try {
       const saved = localStorage.getItem('oneworld_royalty_points');
@@ -287,21 +325,37 @@ export default function App() {
     try {
       localStorage.setItem('oneworld_balance_etb', balanceETB.toString());
       localStorage.setItem('oneworld_balance_usd', balanceUSD.toString());
+      localStorage.setItem('oneworld_balance_owc', balanceOWC.toString());
+      localStorage.setItem('oneworld_earned_gift_owc', earnedGiftOWC.toString());
+      localStorage.setItem('oneworld_vip_tier', vipTier);
+      if (vipExpiresAt) localStorage.setItem('oneworld_vip_expires', vipExpiresAt);
+      else localStorage.removeItem('oneworld_vip_expires');
       localStorage.setItem('oneworld_royalty_points', royaltyPoints.toString());
       localStorage.setItem('oneworld_builder_reserve', builderReserveETB.toString());
     } catch {}
-  }, [balanceETB, balanceUSD, royaltyPoints, builderReserveETB]);
+  }, [balanceETB, balanceUSD, balanceOWC, earnedGiftOWC, vipTier, vipExpiresAt, royaltyPoints, builderReserveETB]);
 
   const applyServerWallet = React.useCallback(
     (wallet?: {
       balanceETB?: number;
       balanceUSD?: number;
+      balanceOWC?: number;
+      earnedGiftOWC?: number;
+      vipTier?: VipTier;
+      vipExpiresAt?: string | null;
       royaltyPoints?: number;
       builderReserveETB?: number;
     }) => {
       if (!wallet) return;
       if (typeof wallet.balanceETB === 'number') setBalanceETB(wallet.balanceETB);
       if (typeof wallet.balanceUSD === 'number') setBalanceUSD(wallet.balanceUSD);
+      if (typeof wallet.balanceOWC === 'number') setBalanceOWC(wallet.balanceOWC);
+      else if (typeof wallet.balanceETB === 'number') setBalanceOWC(Math.round(wallet.balanceETB / 1.2));
+      if (typeof wallet.earnedGiftOWC === 'number') setEarnedGiftOWC(wallet.earnedGiftOWC);
+      if (wallet.vipTier === 'free' || wallet.vipTier === 'plus' || wallet.vipTier === 'vip') {
+        setVipTier(wallet.vipTier);
+      }
+      if (wallet.vipExpiresAt !== undefined) setVipExpiresAt(wallet.vipExpiresAt);
       if (typeof wallet.royaltyPoints === 'number') setRoyaltyPoints(wallet.royaltyPoints);
       if (typeof wallet.builderReserveETB === 'number') setBuilderReserveETB(wallet.builderReserveETB);
     },
@@ -313,6 +367,15 @@ export default function App() {
     const headers: Record<string, string> = {};
     if (token) headers.Authorization = `Bearer ${token}`;
     try {
+      if (!explicitToken) {
+        const sessRes = await fetch(getApiUrl('/api/auth/session'), {
+          credentials: 'include',
+          headers
+        });
+        if (!sessRes.ok) return;
+        const sessData = await sessRes.json().catch(() => null);
+        if (!sessData?.profile) return;
+      }
       const res = await fetch(getApiUrl('/api/wallet'), {
         credentials: 'include',
         headers
@@ -425,9 +488,23 @@ export default function App() {
   const syncWalletTransaction = React.useCallback(
     async (
       payload: {
-        type: 'deposit' | 'withdraw' | 'deduct' | 'gift' | 'credit_split' | 'add_royalty' | 'convert_royalties';
+        type:
+          | 'deposit'
+          | 'withdraw'
+          | 'deduct'
+          | 'gift'
+          | 'earn_gift'
+          | 'buy_coins'
+          | 'subscribe_vip'
+          | 'creator_withdraw'
+          | 'credit_split'
+          | 'add_royalty'
+          | 'convert_royalties';
         amount?: number;
         points?: number;
+        coinsOWC?: number;
+        packageId?: string;
+        vipTier?: 'plus' | 'vip';
         source: string;
         gateway?: string;
       },
@@ -588,8 +665,23 @@ export default function App() {
     onRoomCreated: (newRoom) => {
       setRooms((prev) => (prev.some((r) => r.id === newRoom.id) ? prev : [newRoom, ...prev]));
     },
-    onGiftReceived: (gift, senderName) => {
-      showToast(`🎁 ${gift.nameAm} ከ ${senderName} ተልኮልዎታል!`);
+    onGiftReceived: (gift, senderName, recipientId) => {
+      const isForMe = Boolean(
+        recipientId &&
+          (recipientId === selfPeerIdRef.current ||
+            (currentUserRef.current?.idNumber && recipientId.startsWith(currentUserRef.current.idNumber)))
+      );
+      if (isForMe) {
+        setEarnedGiftOWC((prev) => prev + gift.priceETB);
+        void syncWalletTransaction({
+          type: 'earn_gift',
+          amount: Math.round(gift.priceETB * 1.2),
+          coinsOWC: gift.priceETB,
+          source: `Received Gift (${gift.nameEn}) from ${senderName}`,
+          gateway: 'Oneworld Gifts'
+        });
+      }
+      showToast(`🎁 ${gift.nameAm} (${gift.priceETB} OWC) ከ ${senderName} ተልኮልዎታል!`);
       safeConfetti({ particleCount: 60, spread: 70, origin: { y: 0.6 } });
     },
     onSeatDenied: (takenSeat, occupiedBy) => {
@@ -843,24 +935,29 @@ export default function App() {
   ]);
 
   const handleSendGift = (gift: VirtualGift, recipient: RoomOccupant) => {
-    if (balanceETB < gift.priceETB) {
-      showToast(`⚠️ ${t.announcements.insufficientFunds}`);
+    const giftCostOWC = gift.priceETB;
+    if (balanceOWC < giftCostOWC) {
+      showToast(`⚠️ ${t.announcements.insufficientFunds} (${giftCostOWC} OWC needed)`);
       return;
     }
-    setBalanceETB((prev) => prev - gift.priceETB);
-    const builderCut = Math.round(gift.priceETB * 0.10);
-    setBuilderReserveETB((prev) => prev + builderCut);
+    const nextOWC = balanceOWC - giftCostOWC;
+    setBalanceOWC(nextOWC);
+    setBalanceETB(Math.round(nextOWC * 1.2));
+    setBalanceUSD(Number((nextOWC / 100).toFixed(2)));
+    const platformCutETB = Math.round(giftCostOWC * 1.2 * 0.15);
+    setBuilderReserveETB((prev) => prev + platformCutETB);
     realtime.sendGiftRealtime(gift, recipient.id);
     void syncWalletTransaction(
       {
         type: 'gift',
-        amount: gift.priceETB,
+        amount: Math.round(giftCostOWC * 1.2),
+        coinsOWC: giftCostOWC,
         source: `Virtual Gift -> ${recipient.name}`,
         gateway: 'Oneworld Gifts'
       },
       (err) => showToast(err)
     );
-    showToast(`${gift.icon} ${gift.nameAm} -> ${recipient.name} (${t.announcements.giftSent})`);
+    showToast(`${gift.icon} ${gift.nameAm} (${giftCostOWC} OWC) -> ${recipient.name} (${t.announcements.giftSent})`);
     safeConfetti({ particleCount: 50, spread: 60, origin: { y: 0.6 } });
   };
 
@@ -876,59 +973,92 @@ export default function App() {
     showToast(`"${newRoom.titleAm}" አዳራሽ ተከፍቷል!`);
   };
 
-  // General Financial Handlers (Formula: 80% Member, 10% Bank, 10% Founder ዘበነ አስፍዬ)
-  const handleDeposit = (amount: number, bankName: string) => {
-    setBalanceETB((prev) => prev + amount);
-    const devCut = Math.round(amount * 0.10);
-    setBuilderReserveETB((prev) => prev + devCut);
+  // Global Coin Purchase, VIP Upgrade & Creator Payout Handlers (100 OWC = $1.00 USD / 120 ETB)
+  const handleCoinsPurchased = (coinsOWC: number, priceETB: number, gatewayLabel: string, pkgId?: string) => {
+    const nextOWC = balanceOWC + coinsOWC;
+    setBalanceOWC(nextOWC);
+    setBalanceETB(Math.round(nextOWC * 1.2));
+    setBalanceUSD(Number((nextOWC / 100).toFixed(2)));
+    setBuilderReserveETB((prev) => prev + Math.round(priceETB * 0.10));
     void syncWalletTransaction({
-      type: 'deposit',
-      amount,
-      source: `Deposit via ${bankName}`,
-      gateway: bankName
+      type: 'buy_coins',
+      amount: priceETB,
+      coinsOWC,
+      packageId: pkgId,
+      source: `Coin Top-Up (+${coinsOWC} OWC)`,
+      gateway: gatewayLabel
     });
-    showToast(`የ${amount.toLocaleString()} ብር ገቢ በ${bankName} ተፈፅሟል!`);
+    showToast(`🎉 +${coinsOWC.toLocaleString()} OWC በ${gatewayLabel} ገብቷል!`);
   };
 
-  const handleWithdraw = (amount: number, bankName: string): boolean => {
-    if (balanceETB < amount) {
-      showToast(`⚠️ ይቅርታ፣ በቂ ሂሳብ የለዎትም። የሂሳብዎ ቀሪ፡ ${balanceETB.toLocaleString()} ብር ነው`);
+  const handleVipUpgraded = (tier: 'plus' | 'vip', priceETB: number, gatewayLabel: string) => {
+    setVipTier(tier);
+    setVipExpiresAt(new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString());
+    setBuilderReserveETB((prev) => prev + Math.round(priceETB * 0.10));
+    void syncWalletTransaction({
+      type: 'subscribe_vip',
+      amount: priceETB,
+      vipTier: tier,
+      source: `VIP Subscription (${tier.toUpperCase()})`,
+      gateway: gatewayLabel
+    });
+    showToast(`👑 Oneworld ${tier === 'vip' ? 'VIP' : 'Plus'} አባልነትዎ በ${gatewayLabel} ነቅቷል!`);
+  };
+
+  const handleCreatorWithdraw = (
+    coinsOWC: number,
+    method: CreatorPayoutMethod,
+    accountDetail: string,
+    currency: WalletCurrency
+  ): boolean => {
+    if (coinsOWC < 1000) {
+      showToast('⚠️ ዝቅተኛው የገቢ ማውጫ መጠን 1,000 OWC ($10 / 1,200 ብር) ነው።');
       return false;
     }
-    setBalanceETB((prev) => prev - amount);
-    const devCut = Math.round(amount * 0.10);
-    setBuilderReserveETB((prev) => prev + devCut);
+    if (earnedGiftOWC < coinsOWC) {
+      showToast(`⚠️ በቂ የተከማቸ የስጦታ OWC የለዎትም (${earnedGiftOWC.toLocaleString()} OWC)።`);
+      return false;
+    }
+    setEarnedGiftOWC((prev) => prev - coinsOWC);
+    const grossETB = Math.round(coinsOWC * 1.2);
+    setBuilderReserveETB((prev) => prev + Math.round(grossETB * 0.15));
     void syncWalletTransaction(
       {
-        type: 'withdraw',
-        amount,
-        source: `Withdraw to ${bankName}`,
-        gateway: bankName
+        type: 'creator_withdraw',
+        amount: grossETB,
+        coinsOWC,
+        source: `Creator Payout 70% -> ${accountDetail}`,
+        gateway: `${method} (${currency})`
       },
       (err) => showToast(err)
     );
-    showToast(`የ${amount.toLocaleString()} ብር ወጪ ወደ ${bankName} ተላልፏል!`);
+    showToast(`✅ የ${Math.round(coinsOWC * 0.7).toLocaleString()} OWC (70% Creator Share) ወደ ${method} ተልኳል!`);
     return true;
   };
 
   const handleDeductBalance = (amount: number, reason: string): boolean => {
-    if (balanceETB < amount) {
-      showToast('⚠️ ይቅርታ፣ በቂ ሂሳብ የለዎትም።');
+    const costOWC = Math.ceil(amount / 1.2);
+    if (balanceOWC < costOWC && balanceETB < amount) {
+      showToast('⚠️ ይቅርታ፣ በቂ OWC ሳንቲም የለዎትም።');
       return false;
     }
-    setBalanceETB((prev) => prev - amount);
+    const nextOWC = Math.max(0, balanceOWC - costOWC);
+    setBalanceOWC(nextOWC);
+    setBalanceETB(Math.round(nextOWC * 1.2));
+    setBalanceUSD(Number((nextOWC / 100).toFixed(2)));
     const devCut = Math.round(amount * 0.10);
     setBuilderReserveETB((prev) => prev + devCut);
     void syncWalletTransaction(
       {
         type: 'deduct',
         amount,
+        coinsOWC: costOWC,
         source: reason,
-        gateway: 'Oneworld Wallet'
+        gateway: 'Oneworld Global Wallet'
       },
       (err) => showToast(err)
     );
-    showToast(`${amount.toLocaleString()} ብር ተከፍሏል (${reason})`);
+    showToast(`${costOWC.toLocaleString()} OWC (${amount.toLocaleString()} ETB) ተከፍሏል (${reason})`);
     return true;
   };
 
@@ -951,6 +1081,10 @@ export default function App() {
     setHouseMemberships({});
     setBalanceETB(0);
     setBalanceUSD(0);
+    setBalanceOWC(0);
+    setEarnedGiftOWC(0);
+    setVipTier('free');
+    setVipExpiresAt(null);
     setRoyaltyPoints(0);
     setBuilderReserveETB(0);
     setIsAuthOpen(true);
@@ -958,24 +1092,32 @@ export default function App() {
   };
 
   const handleCreditBalance = (amount: number, reason: string) => {
-    const memberShare = Math.round(amount * 0.80); // 80% to member
-    const devCut = Math.round(amount * 0.10);      // 10% to builder ዘበነ አስፍዬ
-    setBalanceETB((prev) => prev + memberShare);
+    const memberShare = Math.round(amount * 0.80);
+    const addedOWC = Math.round(memberShare / 1.2);
+    const devCut = Math.round(amount * 0.10);
+    const nextOWC = balanceOWC + addedOWC;
+    setBalanceOWC(nextOWC);
+    setBalanceETB(Math.round(nextOWC * 1.2));
+    setBalanceUSD(Number((nextOWC / 100).toFixed(2)));
     setBuilderReserveETB((prev) => prev + devCut);
     void syncWalletTransaction({
       type: 'credit_split',
       amount,
+      coinsOWC: addedOWC,
       source: reason,
       gateway: 'Oneworld Ledger'
     });
-    showToast(`+${memberShare.toLocaleString()} ብር ገቢ ተደርጓል (የ80% አባል ድርሻ - ${reason})`);
+    showToast(`+${addedOWC.toLocaleString()} OWC ገቢ ተደርጓል (${reason})`);
   };
 
   const handleAddRoyalty = (points: number, reason: string) => {
     setRoyaltyPoints((prev) => prev + points);
-    const bonusETB = Math.round(points * 0.80); // 80% to member
-    setBalanceETB((prev) => prev + bonusETB);
-    const devCut = Math.round(bonusETB * 0.10); // 10% to builder ዘበነ አስፍዬ
+    const bonusOWC = Math.round(points * 0.80);
+    const nextOWC = balanceOWC + bonusOWC;
+    setBalanceOWC(nextOWC);
+    setBalanceETB(Math.round(nextOWC * 1.2));
+    setBalanceUSD(Number((nextOWC / 100).toFixed(2)));
+    const devCut = Math.round(bonusOWC * 0.10);
     setBuilderReserveETB((prev) => prev + devCut);
     void syncWalletTransaction({
       type: 'add_royalty',
@@ -983,13 +1125,16 @@ export default function App() {
       source: reason,
       gateway: 'Oneworld Royalty'
     });
-    showToast(`+${points} የእንቅስቃሴ ነጥብና +${bonusETB} ብር ሮያሊቲ አግኝተዋል! (${reason})`);
+    showToast(`+${points} የእንቅስቃሴ ነጥብና +${bonusOWC} OWC ሮያሊቲ አግኝተዋል! (${reason})`);
   };
 
   const handleConvertRoyalties = (points: number) => {
     if (royaltyPoints < points) return;
     setRoyaltyPoints((prev) => prev - points);
-    setBalanceETB((prev) => prev + points);
+    const nextOWC = balanceOWC + points;
+    setBalanceOWC(nextOWC);
+    setBalanceETB(Math.round(nextOWC * 1.2));
+    setBalanceUSD(Number((nextOWC / 100).toFixed(2)));
     void syncWalletTransaction(
       {
         type: 'convert_royalties',
@@ -999,7 +1144,7 @@ export default function App() {
       },
       (err) => showToast(err)
     );
-    showToast(`${points} የሮያሊቲ ነጥብ ወደ ${points} ብር ተቀይሯል!`);
+    showToast(`${points} የሮያሊቲ ነጥብ ወደ ${points} OWC ተቀይሯል!`);
     safeConfetti({ particleCount: 40, spread: 50, origin: { y: 0.6 } });
   };
 
@@ -1027,10 +1172,14 @@ export default function App() {
         </div>
       )}
 
-      {/* Global Top Header (Dashboard Drawer Trigger + Primary Title + Live Counter) */}
+      {/* Global Top Header (Dashboard Drawer Trigger + Primary Title + OWC Balance + Live Counter) */}
       <Header
         currentLang={currentLang}
+        balanceETB={balanceETB}
+        balanceOWC={balanceOWC}
+        vipTier={vipTier}
         onlineCount={realtime.onlineCount}
+        onOpenWallet={() => setActiveTarget('bank')}
         onOpenDrawer={() => setIsDrawerOpen(true)}
       />
 
@@ -1045,6 +1194,8 @@ export default function App() {
         user={currentUser}
         balanceETB={balanceETB}
         balanceUSD={balanceUSD}
+        balanceOWC={balanceOWC}
+        vipTier={vipTier}
         royaltyPoints={royaltyPoints}
         onOpenWallet={() => {
           setIsDrawerOpen(false);
@@ -1162,6 +1313,20 @@ export default function App() {
             onCreateRoom={handleCreatePersonalRoom}
           />
         )}
+
+        {/* Legal & Trust Reading Modal (Terms, Privacy, Refund/Payout, Contact Support) */}
+        {activeLegalDoc && (
+          <LegalPolicyModal
+            isOpen={!!activeLegalDoc}
+            activeDoc={activeLegalDoc}
+            currentLang={currentLang}
+            userEmailOrPhone={currentUser?.phoneNumber}
+            userName={currentUser?.fullName}
+            onSelectDoc={(doc) => setActiveLegalDoc(doc)}
+            onClose={() => setActiveLegalDoc(null)}
+            onShowToast={showToast}
+          />
+        )}
       </Suspense>
 
       {/* Main Content Dashboard */}
@@ -1179,7 +1344,7 @@ export default function App() {
             currentRoom={currentRoom}
             onSelectRoom={setCurrentRoom}
             userLang={currentLang as any}
-            userBalanceETB={balanceETB}
+            userBalanceETB={balanceOWC}
             currentUser={currentUser}
             occupants={realtime.combinedOccupants}
             messages={messages}
@@ -1274,7 +1439,11 @@ export default function App() {
                 {activeTarget === 'h7' && <HouseSecurityChamber />}
                 {activeTarget === 'h8' && <TalentShow onEarnRoyalty={handleAddRoyalty} />}
                 {activeTarget === 'h9' && (
-                  <HouseMarketplaceExpo userBalanceETB={balanceETB} onPurchase={handleDeductBalance} />
+                  <HouseMarketplaceExpo
+                    userBalanceETB={balanceETB}
+                    onPurchase={handleDeductBalance}
+                    isVipMember={vipTier === 'vip'}
+                  />
                 )}
                 {activeTarget === 'h10' && (
                   <AIAcademy userLang={currentLang as any} onEarnRoyalty={handleAddRoyalty} />
@@ -1322,16 +1491,28 @@ export default function App() {
 
         {activeTarget === 'bank' && (
           <BankingWallet
-            balanceETB={balanceETB}
-            balanceUSD={balanceUSD}
+            balanceOWC={balanceOWC}
+            earnedGiftOWC={earnedGiftOWC}
+            vipTier={vipTier}
+            vipExpiresAt={vipExpiresAt}
             royaltyPoints={royaltyPoints}
-            onDeposit={handleDeposit}
-            onWithdraw={handleWithdraw}
+            currentLang={currentLang}
+            onCoinsPurchased={handleCoinsPurchased}
+            onVipUpgraded={handleVipUpgraded}
+            onCreatorWithdraw={handleCreatorWithdraw}
             onConvertRoyalties={handleConvertRoyalties}
+            onWalletSynced={applyServerWallet}
+            onShowToast={showToast}
           />
         )}
         </Suspense>
       </main>
+
+      {/* Global Legal & Trust Footer */}
+      <LegalTrustFooter
+        currentLang={currentLang}
+        onOpenDoc={(doc) => setActiveLegalDoc(doc)}
+      />
     </div>
   );
 }

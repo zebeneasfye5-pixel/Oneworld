@@ -105,7 +105,7 @@ interface UseRealtimeRoomOptions {
   onMessageUpdated?: (messageId: string, translations: Record<string, string>) => void;
   onRoomHistory?: (roomId: string, messages: LiveSpeechMessage[]) => void;
   onRoomCreated?: (room: Room) => void;
-  onGiftReceived?: (gift: VirtualGift, senderName: string) => void;
+  onGiftReceived?: (gift: VirtualGift, senderName: string, recipientId?: string) => void;
   onSeatDenied?: (seatNumber: number, occupiedBy: string) => void;
 }
 
@@ -440,6 +440,10 @@ export function useRealtimeRoom({
       if (sharedAudioCtxRef.current && sharedAudioCtxRef.current.state !== 'closed') {
         return sharedAudioCtxRef.current;
       }
+      const userAct = (navigator as any).userActivation;
+      if (userAct && userAct.hasBeenActive === false) {
+        return null;
+      }
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
       if (!AudioCtx) return null;
@@ -681,8 +685,8 @@ export function useRealtimeRoom({
             return speaking;
           });
         }, 180);
-      } catch (e) {
-        console.warn('Audio analyser setup note:', e);
+      } catch {
+        // Safely defer analyser setup if audio context is unavailable
       }
     },
     [getSharedAudioContext]
@@ -1836,8 +1840,8 @@ export function useRealtimeRoom({
           }
           return true;
         }
-      } catch (err) {
-        console.warn('[LiveKit SFU] Unavailable or unconfigured, activating WebRTC/WebSocket fallback:', err);
+      } catch {
+        // Cleanly fall back to WebRTC/WebSocket mesh
       }
 
       if (!active) return false;
@@ -2886,7 +2890,7 @@ export function useRealtimeRoom({
 
               case 'gift-received': {
                 if (data.gift && callbacksRef.current.onGiftReceived) {
-                  callbacksRef.current.onGiftReceived(data.gift, data.senderName);
+                  callbacksRef.current.onGiftReceived(data.gift, data.senderName, data.recipientId);
                 }
                 break;
               }

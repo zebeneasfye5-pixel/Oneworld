@@ -108,7 +108,7 @@ export const Navigation: React.FC<NavigationProps> = ({
             <span>እቁብና ሎተሪ</span>
           </button>
 
-          {/* Bank & Royalties */}
+          {/* Oneworld Global Wallet & Coin System */}
           <button
             onClick={() => onSelectTarget('bank')}
             className={`flex items-center gap-1.5 px-3 py-2 rounded-2xl text-xs font-black transition-all cursor-pointer ${
@@ -117,8 +117,8 @@ export const Navigation: React.FC<NavigationProps> = ({
                 : 'bg-slate-900/90 text-slate-200 hover:text-white hover:bg-slate-800 border border-slate-700/80'
             }`}
           >
-            <Landmark className={`w-4 h-4 flex-shrink-0 ${activeTarget === 'bank' ? 'text-slate-950' : 'text-amber-400'}`} />
-            <span>ባንክና ቦርሳ</span>
+            <Coins className={`w-4 h-4 flex-shrink-0 ${activeTarget === 'bank' ? 'text-slate-950' : 'text-amber-400'}`} />
+            <span>{t.nav.bank}</span>
           </button>
         </div>
       </div>

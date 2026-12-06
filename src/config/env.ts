@@ -31,6 +31,10 @@ export const ENV_CONFIG = {
   FOUNDER_NAME_EN: 'Zebene Asfye',
   CHAPA_PUBLIC_KEY: (import.meta.env.VITE_CHAPA_PUBLIC_KEY as string) || 'CHAPUBK_TEST_OW_SECURE',
   CHAPA_API_URL: (import.meta.env.VITE_CHAPA_API_URL as string) || 'https://api.chapa.co/v1',
+  LEMONSQUEEZY_STORE_URL: (import.meta.env.VITE_LEMONSQUEEZY_STORE_URL as string) || '',
+  OWC_PER_USD: 100,
+  ETB_PER_USD: 120,
+  ETB_PER_OWC: 1.2,
   BACKEND_URL: normalizeHttpBase(import.meta.env.VITE_BACKEND_URL as string),
   WS_URL: (import.meta.env.VITE_WS_URL as string) || ''
 };

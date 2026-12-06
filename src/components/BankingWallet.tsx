@@ -1,786 +1,1455 @@
 import React, { useState } from 'react';
-import { BankAccount, TransactionRecord, PeerCreditItem } from '../types';
-import { 
-  INITIAL_BANK_ACCOUNTS, 
-  INITIAL_TRANSACTIONS 
-} from '../data/initialData';
+import {
+  CoinPackage,
+  CreatorPayoutMethod,
+  PaymentRegionGateway,
+  TransactionRecord,
+  VipMembershipPlan,
+  VipTier,
+  WalletCurrency
+} from '../types';
+import { INITIAL_TRANSACTIONS } from '../data/initialData';
 import confetti from 'canvas-confetti';
-import { 
-  Landmark, 
-  Wallet, 
-  ArrowUpRight, 
-  ArrowDownLeft, 
-  ShieldCheck, 
-  Building2, 
-  CreditCard, 
-  Sparkles, 
-  Award, 
-  Users, 
-  Coins, 
-  CheckCircle2, 
-  X, 
-  Plus, 
+import {
+  Coins,
+  Crown,
+  Sparkles,
+  CheckCircle2,
+  X,
+  ArrowUpRight,
+  Globe,
+  ShieldCheck,
+  CreditCard,
   Smartphone,
-  Percent,
-  History
+  Building2,
+  Bitcoin,
+  History,
+  Award,
+  Zap,
+  Gift,
+  Star,
+  Lock,
+  ExternalLink
 } from 'lucide-react';
-import { ENV_CONFIG } from '../config/env';
+import { ENV_CONFIG, getApiUrl } from '../config/env';
+import { getStoredSessionToken } from '../services/authStorage';
+
+export const COIN_PACKAGES: CoinPackage[] = [
+  {
+    id: 'starter',
+    nameEn: 'Starter Pack',
+    nameAm: 'መነሻ ፓኬጅ (Starter)',
+    baseCoins: 100,
+    bonusCoins: 0,
+    totalCoins: 100,
+    priceETB: 120,
+    priceUSD: 1.0
+  },
+  {
+    id: 'popular',
+    nameEn: 'Popular Pack',
+    nameAm: 'ተወዳጅ ፓኬጅ (Popular)',
+    baseCoins: 500,
+    bonusCoins: 50,
+    totalCoins: 550,
+    priceETB: 600,
+    priceUSD: 5.0,
+    badgeEn: 'Best Value',
+    badgeAm: 'ምርጥ ምርጫ'
+  },
+  {
+    id: 'pro',
+    nameEn: 'Pro Pack',
+    nameAm: 'ፕሮ ፓኬጅ (Pro)',
+    baseCoins: 1000,
+    bonusCoins: 200,
+    totalCoins: 1200,
+    priceETB: 1200,
+    priceUSD: 10.0,
+    badgeEn: '+200 Bonus',
+    badgeAm: '+200 ቦነስ'
+  },
+  {
+    id: 'royal',
+    nameEn: 'Royal Pack',
+    nameAm: 'ሮያል ፓኬጅ (Royal)',
+    baseCoins: 5000,
+    bonusCoins: 1500,
+    totalCoins: 6500,
+    priceETB: 6000,
+    priceUSD: 50.0,
+    badgeEn: '+1,500 Bonus',
+    badgeAm: '+1,500 ቦነስ'
+  }
+];
+
+export const VIP_PLANS: VipMembershipPlan[] = [
+  {
+    id: 'free',
+    nameEn: 'Free Member',
+    nameAm: 'ነጻ አባል (Free Member)',
+    priceETB: 0,
+    priceUSD: 0,
+    periodLabelEn: 'Forever Free',
+    periodLabelAm: 'ሁልጊዜ ነጻ',
+    featuresEn: [
+      '15 mins/day live voice translation',
+      'Full access to all 16 public houses',
+      'Send & receive live OWC gifts'
+    ],
+    featuresAm: [
+      'በቀን 15 ደቂቃ የቀጥታ የድምፅ ትርጉም',
+      'ሁሉንም 16 የጋራ ቤቶች የመጠቀም መብት',
+      'የቀጥታ OWC ስጦታዎችን መላክና መቀበል'
+    ]
+  },
+  {
+    id: 'plus',
+    nameEn: 'Oneworld Plus',
+    nameAm: 'Oneworld Plus አባልነት',
+    priceETB: 350,
+    priceUSD: 2.99,
+    periodLabelEn: '/ month',
+    periodLabelAm: '/ በወር',
+    featuresEn: [
+      'Unlimited live voice translation (9 languages)',
+      'Ad-free experience across all rooms',
+      'Official "Plus" profile verification badge'
+    ],
+    featuresAm: [
+      'ያልተገደበ የ9-ቋንቋ ቀጥታ የድምፅ ትርጉም',
+      'ያለምንም ማስታወቂያ ንጹህ አገልግሎት',
+      'የ"Plus" ፕሮፋይል መለያ ባጅ'
+    ]
+  },
+  {
+    id: 'vip',
+    nameEn: 'Oneworld VIP',
+    nameAm: 'Oneworld VIP ልዩ አባልነት',
+    priceETB: 1100,
+    priceUSD: 9.99,
+    periodLabelEn: '/ month',
+    periodLabelAm: '/ በወር',
+    featuresEn: [
+      'Create private HD video rooms anytime',
+      'Promote products in Room 9 (World Market)',
+      'Auto HD video quality & Golden VIP Crown badge'
+    ],
+    featuresAm: [
+      'የግል HD የቪዲዮ አዳራሾችን የመክፈት መብት',
+      'በቤት 9 (ገበያ) ምርቶችን ከፊት ማስተዋወቅ',
+      'Auto HD ቪዲዮ ጥራት እና የወርቅ VIP አክሊል ባጅ'
+    ]
+  }
+];
 
 interface BankingWalletProps {
-  balanceETB: number;
-  balanceUSD: number;
+  balanceOWC: number;
+  earnedGiftOWC: number;
+  vipTier: VipTier;
+  vipExpiresAt?: string | null;
   royaltyPoints: number;
-  onDeposit: (amount: number, bankName: string) => void;
-  onWithdraw: (amount: number, bankName: string) => boolean;
+  currentLang?: string;
+  onCoinsPurchased: (coinsOWC: number, priceETB: number, gatewayLabel: string, pkgId?: string) => void;
+  onVipUpgraded: (tier: 'plus' | 'vip', priceETB: number, gatewayLabel: string) => void;
+  onCreatorWithdraw: (coinsOWC: number, method: CreatorPayoutMethod, accountDetail: string, currency: WalletCurrency) => boolean;
   onConvertRoyalties: (points: number) => void;
+  onWalletSynced?: (wallet: any) => void;
+  onShowToast?: (msg: string) => void;
 }
 
+type WalletTab = 'topup' | 'vip' | 'withdraw' | 'history';
+
 export const BankingWallet: React.FC<BankingWalletProps> = ({
-  balanceETB,
-  balanceUSD,
+  balanceOWC,
+  earnedGiftOWC,
+  vipTier,
+  vipExpiresAt,
   royaltyPoints,
-  onDeposit,
-  onWithdraw,
-  onConvertRoyalties
+  currentLang = 'am',
+  onCoinsPurchased,
+  onVipUpgraded,
+  onCreatorWithdraw,
+  onConvertRoyalties,
+  onWalletSynced,
+  onShowToast
 }) => {
-  const [bankAccounts, setBankAccounts] = useState<BankAccount[]>(INITIAL_BANK_ACCOUNTS);
+  const isAm = currentLang === 'am';
+
+  // Currency Display Toggle: 🇪🇹 ETB (ብር) vs 🌍 USD ($)
+  const [displayCurrency, setDisplayCurrency] = useState<WalletCurrency>('ETB');
+  const [activeTab, setActiveTab] = useState<WalletTab>('topup');
   const [transactions, setTransactions] = useState<TransactionRecord[]>(INITIAL_TRANSACTIONS);
-  const [isDepositModalOpen, setIsDepositModalOpen] = useState(false);
-  const [isWithdrawModalOpen, setIsWithdrawModalOpen] = useState(false);
-  const [isAddBankModalOpen, setIsAddBankModalOpen] = useState(false);
-  const [isLoanModalOpen, setIsLoanModalOpen] = useState(false);
+  const [statusNotice, setStatusNotice] = useState<string | null>(null);
 
-  // Form states
-  const [amountInput, setAmountInput] = useState<number>(1000);
-  const [selectedBankId, setSelectedBankId] = useState<string>(INITIAL_BANK_ACCOUNTS[0]?.id || '');
+  // Checkout Modal State
+  const [checkoutItem, setCheckoutItem] = useState<
+    | { kind: 'coins'; pkg: CoinPackage }
+    | { kind: 'vip'; plan: VipMembershipPlan }
+    | null
+  >(null);
+  const [selectedGateway, setSelectedGateway] = useState<PaymentRegionGateway>('chapa');
+  const [chapaChannel, setChapaChannel] = useState<'telebirr' | 'cbe_birr' | 'awash' | 'abyssinia' | 'amole'>('telebirr');
+  const [intlChannel, setIntlChannel] = useState<'visa' | 'mastercard' | 'apple_pay' | 'google_pay' | 'paypal'>('visa');
+  const [cryptoChannel, setCryptoChannel] = useState<'usdt_trc20' | 'btc'>('usdt_trc20');
+  const [isTestMode, setIsTestMode] = useState<boolean>(true);
+  const [isProcessingCheckout, setIsProcessingCheckout] = useState<boolean>(false);
 
-  // New Bank Form
-  const [newBankName, setNewBankName] = useState('የኢትዮጵያ ንግድ ባንክ (CBE)');
-  const [newBankCode, setNewBankCode] = useState<'CBE' | 'TELEBIRR' | 'AWASH' | 'DASHEN' | 'ABYSSINIA' | 'SWIFT'>('CBE');
-  const [newAccNumber, setNewAccNumber] = useState('');
-  const [newHolderName, setNewHolderName] = useState('');
+  // Withdraw Tab State (Minimum 1,000 OWC = $10 / 1,200 ETB)
+  const [withdrawCoinsInput, setWithdrawCoinsInput] = useState<number>(Math.max(1000, earnedGiftOWC >= 1000 ? earnedGiftOWC : 1000));
+  const [payoutMethod, setPayoutMethod] = useState<CreatorPayoutMethod>('telebirr');
+  const [payoutAccount, setPayoutAccount] = useState<string>('');
+  const [isProcessingWithdraw, setIsProcessingWithdraw] = useState<boolean>(false);
 
-  // Loan Request Form
-  const [loanAmount, setLoanAmount] = useState<number>(5000);
-  const [loanReason, setLoanReason] = useState('');
-
-  // Peer Loans Registry
-  const [peerLoans, setPeerLoans] = useState<PeerCreditItem[]>([]);
-
-  // Total calculated reserves for audit display
-  const bankReserveTotal = Math.round(balanceETB * 0.10);
-  const builderReserveTotal = Math.round(balanceETB * 0.05);
-
-  const handleDepositSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (amountInput <= 0) return;
-
-    const bank = bankAccounts.find((b) => b.id === selectedBankId) || bankAccounts[0] || {
-      id: 'direct',
-      bankName: 'ቀጥታ የቴሌብር / የባንክ መስመር',
-      accountNumber: 'DIRECT'
-    };
-    onDeposit(amountInput, bank.bankName);
-
-    const newTx: TransactionRecord = {
-      id: `tx-${Date.now()}`,
-      date: 'አሁን (Just now)',
-      type: 'DEPOSIT',
-      descriptionAm: `ከ${bank.bankName} ገቢ የተደረገ ሂሳብ (Ref: NBE-${Date.now().toString().slice(-6)})`,
-      amount: amountInput,
-      currency: 'ETB',
-      status: 'የተጠናቀቀ (Completed)'
-    };
-
-    setTransactions([newTx, ...transactions]);
-    setIsDepositModalOpen(false);
-    confetti({ particleCount: 60, spread: 60, origin: { y: 0.6 } });
+  const notify = (msg: string) => {
+    setStatusNotice(msg);
+    onShowToast?.(msg);
+    setTimeout(() => {
+      setStatusNotice((prev) => (prev === msg ? null : prev));
+    }, 5000);
   };
 
-  const handleWithdrawSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (amountInput <= 0) return;
+  // Rate: 100 OWC = $1.00 USD / 120 ETB
+  const formatConverted = (coins: number, currency: WalletCurrency = displayCurrency) => {
+    if (currency === 'USD') {
+      return `$${(coins / 100).toFixed(2)} USD`;
+    }
+    return `${Math.round(coins * 1.2).toLocaleString()} ETB (ብር)`;
+  };
 
-    const bank = bankAccounts.find((b) => b.id === selectedBankId) || bankAccounts[0];
-    if (!bank) {
-      setIsWithdrawModalOpen(false);
-      setIsAddBankModalOpen(true);
+  const formatPackagePrice = (priceETB: number, priceUSD: number) => {
+    if (displayCurrency === 'USD') {
+      return `$${priceUSD.toFixed(2)} USD`;
+    }
+    return `${priceETB.toLocaleString()} ETB (ብር)`;
+  };
+
+  const hasValidLemonSqueezyUrl =
+    typeof ENV_CONFIG.LEMONSQUEEZY_STORE_URL === 'string' &&
+    /^https:\/\/[a-z0-9.-]+/i.test(ENV_CONFIG.LEMONSQUEEZY_STORE_URL.trim());
+
+  const handleConfirmCheckout = async () => {
+    if (!checkoutItem) return;
+    setIsProcessingCheckout(true);
+
+    const subMethod =
+      selectedGateway === 'chapa'
+        ? chapaChannel
+        : selectedGateway === 'lemonsqueezy'
+        ? intlChannel
+        : cryptoChannel;
+
+    const gatewayLabel =
+      selectedGateway === 'chapa'
+        ? `Chapa (${chapaChannel.toUpperCase()})`
+        : selectedGateway === 'lemonsqueezy'
+        ? `Lemon Squeezy / Stripe (${intlChannel.toUpperCase()})`
+        : `NOWPayments (${cryptoChannel.toUpperCase()})`;
+
+    try {
+      const token = getStoredSessionToken();
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (token) headers.Authorization = `Bearer ${token}`;
+
+      const bodyPayload =
+        checkoutItem.kind === 'coins'
+          ? {
+              itemType: 'coins',
+              packageId: checkoutItem.pkg.id,
+              gateway: selectedGateway,
+              subMethod,
+              simulatedTest: isTestMode
+            }
+          : {
+              itemType: 'vip',
+              vipTier: checkoutItem.plan.id,
+              gateway: selectedGateway,
+              subMethod,
+              simulatedTest: isTestMode
+            };
+
+      let serverCompleted = false;
+      try {
+        const res = await fetch(getApiUrl('/api/wallet/checkout'), {
+          method: 'POST',
+          credentials: 'include',
+          headers,
+          body: JSON.stringify(bodyPayload)
+        });
+        const data = await res.json().catch(() => null);
+        if (res.ok && data?.status === 'redirect' && typeof data.checkoutUrl === 'string' && /^https:\/\//i.test(data.checkoutUrl)) {
+          notify(`🌐 Redirecting to Chapa Secure Checkout (${data.reference})...`);
+          setIsProcessingCheckout(false);
+          return;
+        }
+        if (res.ok && data?.wallet) {
+          onWalletSynced?.(data.wallet);
+          serverCompleted = true;
+        }
+      } catch {
+        // Fallback for guest/offline test mode handled cleanly below
+      }
+
+      if (checkoutItem.kind === 'coins') {
+        if (!serverCompleted) {
+          onCoinsPurchased(checkoutItem.pkg.totalCoins, checkoutItem.pkg.priceETB, gatewayLabel, checkoutItem.pkg.id);
+        } else {
+          onShowToast?.(
+            `✅ +${checkoutItem.pkg.totalCoins.toLocaleString()} OWC (${checkoutItem.pkg.nameEn}) via ${gatewayLabel}!`
+          );
+        }
+        const tx: TransactionRecord = {
+          id: `OWC-${Date.now().toString().slice(-6)}`,
+          date: isAm ? 'አሁን (Just now)' : 'Just now',
+          type: 'DEPOSIT',
+          descriptionAm: `${checkoutItem.pkg.nameAm} — +${checkoutItem.pkg.totalCoins.toLocaleString()} OWC (${gatewayLabel})`,
+          amount: checkoutItem.pkg.totalCoins,
+          currency: displayCurrency,
+          status: 'የተጠናቀቀ (Completed)'
+        };
+        setTransactions((prev) => [tx, ...prev]);
+        notify(
+          isAm
+            ? `🎉 +${checkoutItem.pkg.totalCoins.toLocaleString()} OWC ወደ ቦርሳዎ ገብቷል! (${gatewayLabel})`
+            : `🎉 +${checkoutItem.pkg.totalCoins.toLocaleString()} OWC credited to your wallet via ${gatewayLabel}!`
+        );
+      } else {
+        const planTier = checkoutItem.plan.id as 'plus' | 'vip';
+        if (!serverCompleted) {
+          onVipUpgraded(planTier, checkoutItem.plan.priceETB, gatewayLabel);
+        } else {
+          onShowToast?.(`👑 ${checkoutItem.plan.nameEn} Activated via ${gatewayLabel}!`);
+        }
+        const tx: TransactionRecord = {
+          id: `VIP-${Date.now().toString().slice(-6)}`,
+          date: isAm ? 'አሁን (Just now)' : 'Just now',
+          type: 'EARNING',
+          descriptionAm: `${checkoutItem.plan.nameAm} — ${gatewayLabel}`,
+          amount: checkoutItem.plan.priceETB,
+          currency: displayCurrency,
+          status: 'የተጠናቀቀ (Completed)'
+        };
+        setTransactions((prev) => [tx, ...prev]);
+        notify(
+          isAm
+            ? `👑 ${checkoutItem.plan.nameAm} አባልነትዎ በተሳካ ሁኔታ ነቅቷል!`
+            : `👑 ${checkoutItem.plan.nameEn} membership activated!`
+        );
+      }
+
+      confetti({ particleCount: 65, spread: 70, origin: { y: 0.6 } });
+      setCheckoutItem(null);
+    } finally {
+      setIsProcessingCheckout(false);
+    }
+  };
+
+  const handleWithdrawSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const coinsToWithdraw = Math.round(Number(withdrawCoinsInput) || 0);
+    if (coinsToWithdraw < 1000) {
+      notify(
+        isAm
+          ? '⚠️ ዝቅተኛው የገቢ ማውጫ መጠን 1,000 OWC ($10 USD / 1,200 ETB) ነው።'
+          : '⚠️ Minimum withdrawal threshold is 1,000 OWC ($10 USD / 1,200 ETB).'
+      );
       return;
     }
-    const success = onWithdraw(amountInput, bank.bankName);
-    if (!success) return;
+    if (earnedGiftOWC < coinsToWithdraw) {
+      notify(
+        isAm
+          ? `⚠️ በቂ የተከማቸ የስጦታ OWC የለዎትም። አሁን ያለዎት፡ ${earnedGiftOWC.toLocaleString()} OWC`
+          : `⚠️ Insufficient earned gift coins. Available: ${earnedGiftOWC.toLocaleString()} OWC`
+      );
+      return;
+    }
+    if (!payoutAccount.trim() || payoutAccount.trim().length < 4) {
+      notify(
+        isAm
+          ? '⚠️ እባክዎ ትክክለኛ የቴሌብር፣ የባንክ ወይም የPayoneer አካውንት ያስገቡ።'
+          : '⚠️ Please enter a valid Telebirr, Bank Account, or Payoneer ID.'
+      );
+      return;
+    }
 
-    const bankCut = Math.round(amountInput * 0.10); // 10% ለባንክ ዋስትና
-    const builderCut = Math.round(amountInput * 0.10); // 10% ለገንቢው (ዘበነ አስፍዬ)
-    const netPayout = amountInput - bankCut - builderCut; // 80% የተጣራ ለአባሉ
+    setIsProcessingWithdraw(true);
+    try {
+      const token = getStoredSessionToken();
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (token) headers.Authorization = `Bearer ${token}`;
 
-    const newTx: TransactionRecord = {
-      id: `tx-${Date.now()}`,
-      date: 'አሁን',
-      type: 'WITHDRAW',
-      descriptionAm: `ወደ ${bank.bankName} የተላለፈ ወጪ (አካውንት፡ ${bank.accountNumber})`,
-      amount: -amountInput,
-      currency: 'ETB',
-      status: 'የተጠናቀቀ (Completed)',
-      bankCut10: bankCut,
-      builderCut5: builderCut,
-      netAmount: netPayout
-    };
+      let syncedServer = false;
+      try {
+        const res = await fetch(getApiUrl('/api/wallet/creator-withdraw'), {
+          method: 'POST',
+          credentials: 'include',
+          headers,
+          body: JSON.stringify({
+            coinsOWC: coinsToWithdraw,
+            method: payoutMethod,
+            accountDetail: payoutAccount.trim(),
+            currency: displayCurrency
+          })
+        });
+        const data = await res.json().catch(() => null);
+        if (res.ok && data?.wallet) {
+          onWalletSynced?.(data.wallet);
+          syncedServer = true;
+        } else if (res.status === 400 || res.status === 409) {
+          notify(`⚠️ ${data?.error || 'Withdrawal rejected'}`);
+          setIsProcessingWithdraw(false);
+          return;
+        }
+      } catch {
+        // Fallback to local withdrawal handler
+      }
 
-    setTransactions([newTx, ...transactions]);
-    setIsWithdrawModalOpen(false);
-    confetti({ particleCount: 50, spread: 60, origin: { y: 0.6 } });
-    alert(
-      `የወጪ ጥያቄዎ ፀድቋል!\nየተጣራ የተላከ (80%): ${netPayout.toLocaleString()} ብር\nለባንክ ዋስትና (10%): ${bankCut} ብር\nለገንቢው ዘበነ አስፍዬ (10%): ${builderCut} ብር\n\nበቴሌብር / በCBE የኤስኤምኤስ ማረጋገጫ ተልኳል።`
-    );
+      if (!syncedServer) {
+        const ok = onCreatorWithdraw(coinsToWithdraw, payoutMethod, payoutAccount.trim(), displayCurrency);
+        if (!ok) {
+          setIsProcessingWithdraw(false);
+          return;
+        }
+      }
+
+      const creatorCoins70 = Math.round(coinsToWithdraw * 0.7);
+      const platformCoins30 = coinsToWithdraw - creatorCoins70;
+      const methodLabel =
+        payoutMethod === 'telebirr'
+          ? 'Telebirr'
+          : payoutMethod === 'ethiopian_bank'
+          ? 'Ethiopian Bank Transfer'
+          : 'Payoneer';
+
+      const newTx: TransactionRecord = {
+        id: `PAY-${Date.now().toString().slice(-6)}`,
+        date: isAm ? 'አሁን (Just now)' : 'Just now',
+        type: 'WITHDRAW',
+        descriptionAm: `Creator Payout (${methodLabel}: ${payoutAccount.trim()}) — 70% Net: ${creatorCoins70.toLocaleString()} OWC / 30% Fee: ${platformCoins30.toLocaleString()} OWC`,
+        amount: -coinsToWithdraw,
+        currency: displayCurrency,
+        status: 'የተጠናቀቀ (Completed)',
+        netAmount: creatorCoins70
+      };
+      setTransactions((prev) => [newTx, ...prev]);
+      setPayoutAccount('');
+      confetti({ particleCount: 55, spread: 60, origin: { y: 0.6 } });
+      notify(
+        isAm
+          ? `✅ የ${creatorCoins70.toLocaleString()} OWC (70% ድርሻ = ${formatConverted(creatorCoins70)}) ክፍያ ወደ ${methodLabel} ተልኳል!`
+          : `✅ ${creatorCoins70.toLocaleString()} OWC (70% share = ${formatConverted(creatorCoins70)}) payout submitted to ${methodLabel}!`
+      );
+    } finally {
+      setIsProcessingWithdraw(false);
+    }
   };
 
-  const handleAddBankSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newAccNumber.trim() || !newHolderName.trim()) return;
-
-    const newAccount: BankAccount = {
-      id: `bank-${Date.now()}`,
-      bankName: newBankName,
-      bankCode: newBankCode,
-      accountNumber: newAccNumber.trim(),
-      holderName: newHolderName.trim(),
-      isPrimary: false,
-      verified: true
-    };
-
-    setBankAccounts([...bankAccounts, newAccount]);
-    setIsAddBankModalOpen(false);
-    setNewAccNumber('');
-    setNewHolderName('');
-    alert(`አዲሱ የባንክ አካውንት (${newBankName}) ከመንግስት የክፍያ ስርአት ጋር ተገናኝቷል!`);
-  };
-
-  const handleLoanSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (loanAmount <= 0 || !loanReason.trim()) return;
-
-    const newLoan: PeerCreditItem = {
-      id: `loan-${Date.now()}`,
-      borrowerName: 'እርስዎ (You - Applicant)',
-      borrowerAvatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=120',
-      amount: loanAmount,
-      currency: 'ETB',
-      reason: loanReason.trim(),
-      repaymentPeriodDays: 30,
-      interestRate: 0,
-      status: 'ጥያቄ የቀረበ',
-      backersCount: 1
-    };
-
-    setPeerLoans([newLoan, ...peerLoans]);
-    setIsLoanModalOpen(false);
-    setLoanReason('');
-    alert('የወንድማማችነት ከወለድ-ነፃ የብድር ጥያቄዎ ለማህበረሰቡ ቀርቧል!');
-  };
+  const creatorSharePreviewCoins = Math.round((withdrawCoinsInput || 0) * 0.7);
+  const platformFeePreviewCoins = Math.max(0, (withdrawCoinsInput || 0) - creatorSharePreviewCoins);
 
   return (
     <div className="max-w-7xl mx-auto px-4 lg:px-8 py-6 space-y-6">
-      {/* Top Banner */}
-      <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4 bg-gradient-to-r from-emerald-950/40 via-amber-950/30 to-slate-900 border border-slate-800 p-5 rounded-2xl">
-        <div>
-          <div className="flex items-center gap-2">
-            <Landmark className="w-5 h-5 text-emerald-400" />
-            <h2 className="text-lg font-black text-white">
-              የባንክ ትስስር፣ የገቢ/ወጪና የሮያሊቲ ማስተላለፊያ ማዕከል
-            </h2>
+      {/* Inline Status Notification */}
+      {statusNotice && (
+        <div className="p-3.5 rounded-2xl bg-emerald-950/70 border border-emerald-500/50 text-emerald-200 text-xs font-bold flex items-center justify-between gap-3 shadow-lg">
+          <span>{statusNotice}</span>
+          <button
+            type="button"
+            onClick={() => setStatusNotice(null)}
+            className="text-emerald-300 hover:text-white cursor-pointer shrink-0"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      {/* Top Banner with Currency Display Toggle */}
+      <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4 bg-gradient-to-r from-[#141b2d] via-[#1c1812] to-[#101626] border border-amber-500/35 p-5 rounded-2xl shadow-xl">
+        <div className="space-y-1">
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-amber-400 to-amber-600 text-slate-950 flex items-center justify-center shadow-lg shadow-amber-500/20 shrink-0">
+              <Coins className="w-5 h-5" />
+            </div>
+            <div>
+              <h2 className="text-base sm:text-lg font-black text-white">
+                Oneworld Global Wallet & Coin System
+              </h2>
+              <p className="text-xs text-amber-300 font-bold">
+                ቦርሳ እና ዓለም አቀፍ ክፍያ (ETB & USD Dual-Currency)
+              </p>
+            </div>
           </div>
-          <p className="text-xs text-slate-400 mt-1 max-w-2xl">
-            ከኢትዮጵያ ንግድ ባንክ (CBE)፣ ቴሌብር እና አለም አቀፍ የፋይናንስ ተቋማት ጋር ጥብቅ ቁልፍ ትስስር ያለው ህጋዊ ስርአት
+          <p className="text-[11px] text-slate-400 pt-1">
+            {isAm
+              ? 'ህጋዊ የOneworld Coins (OWC) ሥርዓት · ተመን፦ 100 OWC = $1.00 USD / 120 ETB (ብር)'
+              : 'Compliant Oneworld Coins (OWC) Economy · Exchange Rate: 100 OWC = $1.00 USD / 120 ETB'}
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
-          <button
-            onClick={() => setIsDepositModalOpen(true)}
-            className="flex items-center gap-1.5 px-4 py-2 bg-gradient-to-r from-emerald-600 to-teal-700 hover:from-emerald-500 text-white font-bold rounded-xl text-xs transition-all shadow-md shadow-emerald-950 cursor-pointer"
-          >
-            <ArrowDownLeft className="w-4 h-4" />
-            <span>ገንዘብ አስገባ (Deposit)</span>
-          </button>
-          <button
-            onClick={() => setIsWithdrawModalOpen(true)}
-            className="flex items-center gap-1.5 px-4 py-2 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 text-slate-950 font-black rounded-xl text-xs transition-all shadow-md shadow-amber-950 cursor-pointer"
-          >
-            <ArrowUpRight className="w-4 h-4" />
-            <span>ገንዘብ አውጣ (Withdraw)</span>
-          </button>
+        {/* Currency Display Toggle: 🇪🇹 ETB (ብር) vs 🌍 USD ($) */}
+        <div className="flex flex-col sm:flex-row items-start sm:items-center gap-2.5 shrink-0">
+          <span className="text-[11px] font-bold text-slate-400">
+            {isAm ? 'የምንዛሪ እይታ (Currency):' : 'Display Currency:'}
+          </span>
+          <div className="inline-flex p-1 rounded-xl bg-slate-950 border border-slate-700/80 shadow-inner">
+            <button
+              type="button"
+              onClick={() => setDisplayCurrency('ETB')}
+              className={`px-3.5 py-2 rounded-lg text-xs font-black transition-all cursor-pointer flex items-center gap-1.5 ${
+                displayCurrency === 'ETB'
+                  ? 'bg-gradient-to-r from-amber-400 to-amber-500 text-slate-950 shadow'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              <span>🇪🇹</span>
+              <span>ETB (ብር)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setDisplayCurrency('USD')}
+              className={`px-3.5 py-2 rounded-lg text-xs font-black transition-all cursor-pointer flex items-center gap-1.5 ${
+                displayCurrency === 'USD'
+                  ? 'bg-gradient-to-r from-amber-400 to-amber-500 text-slate-950 shadow'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              <span>🌍</span>
+              <span>USD ($)</span>
+            </button>
+          </div>
         </div>
       </div>
 
-      {/* Main Financial Balance Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-        {/* Main Balance ETB */}
-        <div className="p-5 bg-[#101626] border border-slate-800 rounded-2xl shadow-xl flex flex-col justify-between space-y-3">
+      {/* Main Summary Cards (Coins, Earned Gift Coins, VIP Status, Royalty Points) */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        {/* 1. Primary Universal Coin Balance */}
+        <div className="p-5 bg-gradient-to-br from-[#161c2e] to-[#0f1422] border border-amber-500/40 rounded-2xl shadow-xl flex flex-col justify-between space-y-3">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">
-              ዋና የሂሳብ ቀሪ (ETB)
+            <span className="text-[11px] font-bold text-amber-300 uppercase tracking-wider">
+              {isAm ? 'ዋና የሳንቲም ቀሪ (Balance)' : 'Oneworld Coins Balance'}
             </span>
-            <Building2 className="w-4 h-4 text-emerald-400" />
+            <div className="w-7 h-7 rounded-full bg-amber-500/20 border border-amber-400/40 flex items-center justify-center">
+              <Coins className="w-4 h-4 text-amber-400" />
+            </div>
           </div>
           <div>
-            <div className="text-2xl font-black text-white">
-              {balanceETB.toLocaleString()} <span className="text-sm font-semibold text-emerald-400">ብር</span>
+            <div className="text-2xl font-black text-white flex items-baseline gap-1.5 tabular-nums">
+              <span>{balanceOWC.toLocaleString()}</span>
+              <span className="text-sm font-black text-amber-400">OWC</span>
             </div>
-            <p className="text-[10px] text-slate-400 mt-0.5">
-              ≈ ${(balanceETB / 120).toFixed(2)} USD (ኦፊሴላዊ የውጭ ምንዛሪ)
+            <p className="text-[11px] text-slate-400 mt-1 font-semibold">
+              Oneworld Coins · ≈ {formatConverted(balanceOWC)}
             </p>
           </div>
-          <span className="text-[10px] text-emerald-400 font-medium">በCBE እና በቴሌብር ወዲያው የሚወጣ</span>
+          <button
+            type="button"
+            onClick={() => setActiveTab('topup')}
+            className="text-[11px] font-black text-amber-400 hover:text-amber-300 text-left cursor-pointer"
+          >
+            + {isAm ? 'ሳንቲም ይግዙ (Top-Up OWC)' : 'Buy More OWC Coins'} →
+          </button>
         </div>
 
-        {/* Royalty Points Earned */}
+        {/* 2. Earned Gift Coins (Creator Payout Pool) */}
+        <div className="p-5 bg-[#101626] border border-slate-800 rounded-2xl shadow-xl flex flex-col justify-between space-y-3">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-bold text-emerald-400 uppercase tracking-wider">
+              {isAm ? 'የተገኙ የስጦታ ሳንቲሞች' : 'Earned Gift Coins'}
+            </span>
+            <Gift className="w-4 h-4 text-emerald-400" />
+          </div>
+          <div>
+            <div className="text-2xl font-black text-emerald-300 tabular-nums">
+              {earnedGiftOWC.toLocaleString()} <span className="text-sm font-bold text-slate-400">OWC</span>
+            </div>
+            <p className="text-[11px] text-slate-400 mt-1">
+              {isAm ? '70% ለፈጣሪ / 30% ለመድረክ ክፍያ' : '70% Creator Share / 30% Platform Fee'}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setActiveTab('withdraw')}
+            className="text-[11px] font-black text-emerald-400 hover:text-emerald-300 text-left cursor-pointer"
+          >
+            {isAm ? 'ገቢ አውጣ (Withdraw)' : 'Withdraw Creator Earnings'} →
+          </button>
+        </div>
+
+        {/* 3. VIP Membership Tier */}
+        <div className="p-5 bg-[#101626] border border-slate-800 rounded-2xl shadow-xl flex flex-col justify-between space-y-3">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-bold text-amber-400 uppercase tracking-wider">
+              {isAm ? 'የአባልነት ደረጃ (VIP Tier)' : 'Membership Status'}
+            </span>
+            <Crown className={`w-4 h-4 ${vipTier === 'vip' ? 'text-amber-400' : vipTier === 'plus' ? 'text-sky-400' : 'text-slate-400'}`} />
+          </div>
+          <div>
+            <div className="text-xl font-black text-white flex items-center gap-2">
+              {vipTier === 'vip' ? (
+                <span className="text-amber-300">👑 Oneworld VIP</span>
+              ) : vipTier === 'plus' ? (
+                <span className="text-sky-300">⭐ Oneworld Plus</span>
+              ) : (
+                <span>{isAm ? 'ነጻ አባል (Free Member)' : 'Free Member'}</span>
+              )}
+            </div>
+            <p className="text-[11px] text-slate-400 mt-1">
+              {vipTier === 'free'
+                ? isAm
+                  ? '15 ደቂቃ/ቀን የቀጥታ የድምፅ ትርጉም'
+                  : '15 mins/day live voice translation'
+                : vipExpiresAt
+                ? `${isAm ? 'ያልተገደበ · እስከ' : 'Unlimited · Active thru'} ${new Date(vipExpiresAt).toLocaleDateString()}`
+                : isAm
+                ? 'ያልተገደበ የ9-ቋንቋ ትርጉም'
+                : 'Unlimited live translation'}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setActiveTab('vip')}
+            className="text-[11px] font-black text-amber-400 hover:text-amber-300 text-left cursor-pointer"
+          >
+            {vipTier === 'vip'
+              ? isAm
+                ? 'የVIP ጥቅሞችን ይመልከቱ'
+                : 'View VIP Perks'
+              : isAm
+              ? 'ወደ Plus / VIP አሳድግ'
+              : 'Upgrade Membership'} →
+          </button>
+        </div>
+
+        {/* 4. Activity Royalty Points */}
         <div className="p-5 bg-[#101626] border border-slate-800 rounded-2xl shadow-xl flex flex-col justify-between space-y-3">
           <div className="flex items-center justify-between">
             <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">
-              የእንቅስቃሴ ሮያሊቲ ነጥቦች
+              {isAm ? 'የእንቅስቃሴ ሮያሊቲ ነጥቦች' : 'Activity Royalty Points'}
             </span>
             <Sparkles className="w-4 h-4 text-amber-400" />
           </div>
           <div>
-            <div className="text-2xl font-black text-amber-300">
-              {royaltyPoints} <span className="text-sm font-semibold text-slate-400">ነጥብ</span>
+            <div className="text-2xl font-black text-amber-300 tabular-nums">
+              {royaltyPoints.toLocaleString()} <span className="text-sm font-semibold text-slate-400">pts</span>
             </div>
-            <p className="text-[10px] text-slate-400 mt-0.5">
-              ላይክ፣ ሼር እና ውይይት ባደረጉ ቁጥር የሚጨመር
+            <p className="text-[11px] text-slate-400 mt-1">
+              {isAm ? 'በተሳትፎና ውይይት የሚገኝ ሽልማት' : 'Earned from active speaking & learning'}
             </p>
           </div>
           <button
+            type="button"
             onClick={() => onConvertRoyalties(50)}
             disabled={royaltyPoints < 50}
-            className="text-[10px] font-bold text-amber-400 hover:text-amber-300 disabled:opacity-50 text-left cursor-pointer"
+            className="text-[11px] font-black text-amber-400 hover:text-amber-300 disabled:opacity-40 text-left cursor-pointer"
           >
-            50 ነጥብ ወደ 50 ብር ቀይር →
+            {isAm ? '50 ነጥብ → +50 OWC ቀይር' : 'Convert 50 pts → +50 OWC'} →
           </button>
-        </div>
-
-        {/* 10% Bank Reserve Vault */}
-        <div className="p-5 bg-[#101626] border border-slate-800 rounded-2xl shadow-xl flex flex-col justify-between space-y-3">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold text-amber-400 uppercase tracking-wider">
-              10% የባንኮች ዋስትና መደብ
-            </span>
-            <ShieldCheck className="w-4 h-4 text-amber-400" />
-          </div>
-          <div>
-            <div className="text-2xl font-black text-amber-300">
-              {bankReserveTotal.toLocaleString()} <span className="text-sm font-semibold text-slate-400">ብር</span>
-            </div>
-            <p className="text-[10px] text-slate-400 mt-0.5">
-              የብሄራዊ ባንክ የፈሳሽነትና የዋስትና ፈንድ
-            </p>
-          </div>
-          <span className="text-[10px] text-slate-500">በህግ የተረጋገጠ መጠባበቂያ</span>
-        </div>
-
-        {/* 10% Developer Sovereign Treasury */}
-        <div className="p-5 bg-[#101626] border border-slate-800 rounded-2xl shadow-xl flex flex-col justify-between space-y-3">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold text-indigo-400 uppercase tracking-wider">
-              10% ለገንቢው/ድርጅቱ (ዘበነ አስፍዬ)
-            </span>
-            <Award className="w-4 h-4 text-indigo-400" />
-          </div>
-          <div>
-            <div className="text-2xl font-black text-indigo-300">
-              {builderReserveTotal.toLocaleString()} <span className="text-sm font-semibold text-slate-400">ብር</span>
-            </div>
-            <p className="text-[10px] text-slate-400 mt-0.5">
-              CBE {ENV_CONFIG.CBE_ACCOUNT_NUMBER} (በPIN የተጠበቀ)
-            </p>
-          </div>
-          <span className="text-[10px] text-indigo-400 font-semibold">80% አባል · 10% ባንክ · 10% ገንቢ (ዘበነ አስፍዬ)</span>
         </div>
       </div>
 
-      {/* Linked Bank Accounts */}
-      <div className="bg-[#101626] border border-slate-800 rounded-2xl p-6 shadow-2xl space-y-4">
-        <div className="flex items-center justify-between pb-3 border-b border-slate-800">
+      {/* Wallet Navigation Tabs */}
+      <div className="flex flex-wrap gap-2 bg-[#0e1320] p-1.5 rounded-2xl border border-slate-800">
+        <button
+          type="button"
+          onClick={() => setActiveTab('topup')}
+          className={`flex-1 min-w-[140px] px-4 py-2.5 rounded-xl text-xs font-black flex items-center justify-center gap-2 transition cursor-pointer ${
+            activeTab === 'topup'
+              ? 'bg-gradient-to-r from-amber-400 to-amber-500 text-slate-950 shadow-md'
+              : 'text-slate-300 hover:text-white hover:bg-slate-800/70'
+          }`}
+        >
+          <Coins className="w-4 h-4 shrink-0" />
+          <span>{isAm ? 'ሳንቲም ግዛ (Top-Up)' : 'Buy OWC Coins'}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('vip')}
+          className={`flex-1 min-w-[140px] px-4 py-2.5 rounded-xl text-xs font-black flex items-center justify-center gap-2 transition cursor-pointer ${
+            activeTab === 'vip'
+              ? 'bg-gradient-to-r from-amber-400 to-amber-500 text-slate-950 shadow-md'
+              : 'text-slate-300 hover:text-white hover:bg-slate-800/70'
+          }`}
+        >
+          <Crown className="w-4 h-4 shrink-0" />
+          <span>{isAm ? 'VIP አባልነት (VIP Memberships)' : 'VIP Memberships'}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('withdraw')}
+          className={`flex-1 min-w-[140px] px-4 py-2.5 rounded-xl text-xs font-black flex items-center justify-center gap-2 transition cursor-pointer ${
+            activeTab === 'withdraw'
+              ? 'bg-gradient-to-r from-emerald-500 to-teal-500 text-slate-950 shadow-md'
+              : 'text-slate-300 hover:text-white hover:bg-slate-800/70'
+          }`}
+        >
+          <ArrowUpRight className="w-4 h-4 shrink-0" />
+          <span>{isAm ? 'ገንዘብ ማውጫ (Withdraw)' : 'Withdraw (Creator)'}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('history')}
+          className={`flex-1 min-w-[140px] px-4 py-2.5 rounded-xl text-xs font-black flex items-center justify-center gap-2 transition cursor-pointer ${
+            activeTab === 'history'
+              ? 'bg-slate-700 text-white shadow-md'
+              : 'text-slate-300 hover:text-white hover:bg-slate-800/70'
+          }`}
+        >
+          <History className="w-4 h-4 shrink-0" />
+          <span>{isAm ? 'የግብይት መዝገብ (History)' : 'Transaction History'}</span>
+        </button>
+      </div>
+
+      {/* TAB 1: COIN TOP-UP PACKAGES */}
+      {activeTab === 'topup' && (
+        <section className="space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <h3 className="text-base font-black text-white flex items-center gap-2">
+                <Coins className="w-5 h-5 text-amber-400" />
+                <span>{isAm ? 'የሳንቲም መግዣ ፓኬጆች (Coin Top-Up Packages)' : 'Coin Top-Up Packages'}</span>
+              </h3>
+              <p className="text-xs text-slate-400 mt-0.5">
+                {isAm
+                  ? '100 OWC = $1.00 USD / 120 ETB · በChapa (ቴሌብር/CBE)፣ Stripe/Lemon Squeezy ወይም Crypto ወዲያው ይግዙ'
+                  : '100 OWC = $1.00 USD / 120 ETB · Instant checkout via Chapa, International Cards, or Crypto'}
+              </p>
+            </div>
+            <div className="text-[11px] font-bold text-amber-300 bg-amber-950/40 border border-amber-500/30 px-3 py-1.5 rounded-xl w-fit">
+              {displayCurrency === 'ETB' ? '🇪🇹 Displaying ETB (ብር)' : '🌍 Displaying USD ($)'}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            {COIN_PACKAGES.map((pkg) => {
+              const isPopular = pkg.id === 'popular';
+              return (
+                <div
+                  key={pkg.id}
+                  className={`relative p-5 rounded-2xl border flex flex-col justify-between space-y-4 transition-all ${
+                    isPopular
+                      ? 'bg-gradient-to-b from-amber-950/35 via-[#141a2c] to-[#101626] border-amber-400 shadow-xl shadow-amber-500/10 ring-1 ring-amber-400/30'
+                      : 'bg-[#101626] border-slate-800 hover:border-amber-500/50 shadow-lg'
+                  }`}
+                >
+                  {pkg.badgeEn && (
+                    <div
+                      className={`absolute -top-3 right-4 px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wide shadow ${
+                        isPopular
+                          ? 'bg-gradient-to-r from-amber-400 to-amber-500 text-slate-950'
+                          : 'bg-emerald-950 text-emerald-300 border border-emerald-500/50'
+                      }`}
+                    >
+                      {isPopular ? `⭐ Best Value · ${pkg.badgeAm}` : isAm ? pkg.badgeAm : pkg.badgeEn}
+                    </div>
+                  )}
+
+                  <div className="space-y-3 pt-1">
+                    <div className="text-xs font-extrabold text-slate-300">
+                      {isAm ? pkg.nameAm : pkg.nameEn}
+                    </div>
+
+                    <div className="flex items-center gap-2.5">
+                      <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-amber-400 to-amber-600 text-slate-950 flex items-center justify-center shadow-md shrink-0">
+                        <Coins className="w-6 h-6" />
+                      </div>
+                      <div>
+                        <div className="text-2xl font-black text-white tabular-nums">
+                          {pkg.totalCoins.toLocaleString()} <span className="text-sm text-amber-400">OWC</span>
+                        </div>
+                        {pkg.bonusCoins > 0 ? (
+                          <span className="text-[11px] font-bold text-emerald-400">
+                            {isAm
+                              ? `(${pkg.baseCoins.toLocaleString()} + ${pkg.bonusCoins.toLocaleString()} ቦነስ)`
+                              : `Includes +${pkg.bonusCoins.toLocaleString()} Bonus`}
+                          </span>
+                        ) : (
+                          <span className="text-[11px] text-slate-400">
+                            {isAm ? 'መሰረታዊ ሳንቲም' : 'Standard Rate'}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="pt-2 border-t border-slate-800/90 flex items-baseline justify-between">
+                      <span className="text-lg font-black text-amber-300 tabular-nums">
+                        {formatPackagePrice(pkg.priceETB, pkg.priceUSD)}
+                      </span>
+                      <span className="text-[10px] text-slate-500 font-semibold">
+                        {displayCurrency === 'ETB' ? `$${pkg.priceUSD.toFixed(2)}` : `${pkg.priceETB.toLocaleString()} ETB`}
+                      </span>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setCheckoutItem({ kind: 'coins', pkg })}
+                    className={`w-full py-2.5 px-4 rounded-xl text-xs font-black transition cursor-pointer flex items-center justify-center gap-1.5 ${
+                      isPopular
+                        ? 'bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-300 text-slate-950 shadow-md shadow-amber-500/20'
+                        : 'bg-slate-800 hover:bg-amber-500 hover:text-slate-950 text-amber-300 border border-amber-500/30'
+                    }`}
+                  >
+                    <Zap className="w-3.5 h-3.5" />
+                    <span>{isAm ? 'አሁን ግዛ (Buy Now)' : 'Buy Package'}</span>
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* TAB 2: MONTHLY VIP MEMBERSHIP TIERS */}
+      {activeTab === 'vip' && (
+        <section className="space-y-4">
           <div>
-            <h3 className="text-sm font-extrabold text-white flex items-center gap-2">
-              <CreditCard className="w-4 h-4 text-emerald-400" />
-              የተገናኙ የባንክና የሞባይል ገንዘብ አካውንቶች (Linked Banks & Mobile Money)
+            <h3 className="text-base font-black text-white flex items-center gap-2">
+              <Crown className="w-5 h-5 text-amber-400" />
+              <span>{isAm ? 'ወርሃዊ የVIP አባልነት ደረጃዎች (VIP Memberships)' : 'Monthly VIP Membership Tiers'}</span>
             </h3>
-            <p className="text-xs text-slate-400">
-              ገቢ የሚቀበሉባቸውና ወጪ የሚያደርጉባቸው የተረጋገጡ የባንክ ሂሳቦች
+            <p className="text-xs text-slate-400 mt-0.5">
+              {isAm
+                ? 'ያልተገደበ የቀጥታ ትርጉም፣ የግል የቪዲዮ አዳራሾች እና በቤት 9 (ገበያ) የማስተዋወቅ መብት ያግኙ'
+                : 'Unlock unlimited 9-language translation, private HD rooms, Room 9 promotion, and verified badges'}
             </p>
           </div>
 
-          <button
-            onClick={() => setIsAddBankModalOpen(true)}
-            className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-xs font-semibold transition-colors cursor-pointer"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>አዲስ ባንክ አገናኝ</span>
-          </button>
-        </div>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+            {VIP_PLANS.map((plan) => {
+              const isCurrent = vipTier === plan.id;
+              const isVipPlan = plan.id === 'vip';
+              const isPlusPlan = plan.id === 'plus';
+              return (
+                <div
+                  key={plan.id}
+                  className={`p-6 rounded-2xl border flex flex-col justify-between space-y-5 relative ${
+                    isVipPlan
+                      ? 'bg-gradient-to-b from-amber-950/35 via-[#151a2e] to-[#101626] border-amber-400 shadow-2xl shadow-amber-500/10'
+                      : isPlusPlan
+                      ? 'bg-gradient-to-b from-sky-950/25 to-[#101626] border-sky-500/40 shadow-xl'
+                      : 'bg-[#101626] border-slate-800 shadow-lg'
+                  }`}
+                >
+                  {isCurrent && (
+                    <span className="absolute -top-3 right-4 px-3 py-1 rounded-full bg-emerald-500 text-slate-950 text-[10px] font-black uppercase shadow">
+                      {isAm ? '✓ የአሁኑ ደረጃዎ' : '✓ Current Plan'}
+                    </span>
+                  )}
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
-          {bankAccounts.map((acc) => (
-            <div
-              key={acc.id}
-              className="p-3.5 rounded-xl bg-slate-900/80 border border-slate-800 space-y-2 flex flex-col justify-between"
-            >
-              <div className="flex items-center justify-between">
-                <span className="text-[10px] font-bold text-amber-400 uppercase">
-                  {acc.bankCode}
-                </span>
-                {acc.verified && (
-                  <span className="flex items-center gap-1 text-[10px] text-emerald-400 font-semibold">
-                    <CheckCircle2 className="w-3 h-3 text-emerald-400" />
-                    የተረጋገጠ
-                  </span>
-                )}
+                  <div className="space-y-4">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2.5">
+                        <div
+                          className={`w-10 h-10 rounded-xl flex items-center justify-center ${
+                            isVipPlan
+                              ? 'bg-amber-500 text-slate-950'
+                              : isPlusPlan
+                              ? 'bg-sky-500/20 text-sky-300 border border-sky-400/40'
+                              : 'bg-slate-800 text-slate-300'
+                          }`}
+                        >
+                          {isVipPlan ? <Crown className="w-5 h-5" /> : isPlusPlan ? <Star className="w-5 h-5" /> : <ShieldCheck className="w-5 h-5" />}
+                        </div>
+                        <div>
+                          <h4 className="text-sm font-black text-white">{isAm ? plan.nameAm : plan.nameEn}</h4>
+                          <span className="text-[10px] text-slate-400">
+                            {isAm ? plan.periodLabelAm : plan.periodLabelEn}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="py-2 border-y border-slate-800/80">
+                      {plan.priceETB === 0 ? (
+                        <div className="text-2xl font-black text-emerald-400">
+                          {isAm ? 'ነጻ (Free)' : 'Free'}
+                        </div>
+                      ) : (
+                        <div className="flex items-baseline gap-2">
+                          <span className="text-2xl font-black text-white tabular-nums">
+                            {displayCurrency === 'USD'
+                              ? `$${plan.priceUSD.toFixed(2)}`
+                              : `${plan.priceETB.toLocaleString()} ETB`}
+                          </span>
+                          <span className="text-xs text-slate-400 font-semibold">
+                            / {isAm ? 'በወር' : 'mo'} ({displayCurrency === 'USD' ? `${plan.priceETB} ETB` : `$${plan.priceUSD}`})
+                          </span>
+                        </div>
+                      )}
+                    </div>
+
+                    <ul className="space-y-2.5">
+                      {(isAm ? plan.featuresAm : plan.featuresEn).map((feat, idx) => (
+                        <li key={idx} className="flex items-start gap-2 text-xs text-slate-200 leading-relaxed">
+                          <CheckCircle2
+                            className={`w-4 h-4 shrink-0 mt-0.5 ${
+                              isVipPlan ? 'text-amber-400' : isPlusPlan ? 'text-sky-400' : 'text-emerald-400'
+                            }`}
+                          />
+                          <span>{feat}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+
+                  {plan.id === 'free' ? (
+                    <div className="w-full py-2.5 px-4 rounded-xl bg-slate-900 border border-slate-800 text-center text-xs font-bold text-slate-400">
+                      {isCurrent ? (isAm ? 'ነጻ አባልነት ንቁ ነው' : 'Active Base Plan') : isAm ? 'መሰረታዊ ደረጃ' : 'Included Base Tier'}
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={isCurrent}
+                      onClick={() => setCheckoutItem({ kind: 'vip', plan })}
+                      className={`w-full py-3 px-4 rounded-xl text-xs font-black transition cursor-pointer disabled:opacity-60 disabled:cursor-default flex items-center justify-center gap-2 ${
+                        isVipPlan
+                          ? 'bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-300 text-slate-950 shadow-lg shadow-amber-500/20'
+                          : 'bg-sky-500 hover:bg-sky-400 text-slate-950 shadow-lg'
+                      }`}
+                    >
+                      <Crown className="w-4 h-4" />
+                      <span>
+                        {isCurrent
+                          ? isAm
+                            ? 'አባልነትዎ ንቁ ነው (Active)'
+                            : 'Already Active'
+                          : isAm
+                          ? `ወደ ${plan.nameEn} አሳድግ`
+                          : `Subscribe to ${plan.nameEn}`}
+                      </span>
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* TAB 3: CREATOR PAYOUT & GIFT REVENUE SPLIT (WITHDRAW) */}
+      {activeTab === 'withdraw' && (
+        <section className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          {/* Revenue Split Info Card */}
+          <div className="lg:col-span-5 bg-[#101626] border border-slate-800 rounded-2xl p-6 space-y-5 shadow-xl">
+            <div className="space-y-1">
+              <h3 className="text-base font-black text-white flex items-center gap-2">
+                <Award className="w-5 h-5 text-emerald-400" />
+                <span>{isAm ? 'የፈጣሪ ገቢ ማውጫ (Creator Payout)' : 'Creator Gift Payout & Revenue Split'}</span>
+              </h3>
+              <p className="text-xs text-slate-400">
+                {isAm
+                  ? 'ከተመልካቾች የተላኩልዎትን የስጦታ OWC ሳንቲሞች በግልፅ 70% / 30% ክፍፍል ወደ ገንዘብ ይቀይሩ።'
+                  : 'Convert gift coins earned from live streams into real payouts with a transparent split.'}
+              </p>
+            </div>
+
+            <div className="p-4 rounded-2xl bg-slate-900/90 border border-emerald-500/35 space-y-2">
+              <div className="text-[11px] font-bold text-slate-400 uppercase">
+                {isAm ? 'ለማውጣት ዝግጁ የሆኑ የስጦታ ሳንቲሞች' : 'Available Earned Gift Coins'}
+              </div>
+              <div className="text-3xl font-black text-emerald-400 tabular-nums">
+                {earnedGiftOWC.toLocaleString()} <span className="text-sm text-amber-400">OWC</span>
+              </div>
+              <div className="text-xs text-slate-300 font-semibold">
+                {isAm ? 'ጠቅላላ ዋጋ፡' : 'Gross Value:'} {formatConverted(earnedGiftOWC)}
+              </div>
+            </div>
+
+            {/* Transparent 70% / 30% Revenue Split Visual */}
+            <div className="space-y-2.5 p-4 rounded-2xl bg-slate-950/80 border border-slate-800">
+              <div className="flex items-center justify-between text-xs font-black">
+                <span className="text-emerald-400">70% Creator Share</span>
+                <span className="text-amber-400">30% Platform Fee</span>
+              </div>
+              <div className="w-full h-3 rounded-full bg-slate-800 overflow-hidden flex">
+                <div className="h-full bg-gradient-to-r from-emerald-500 to-teal-400" style={{ width: '70%' }} />
+                <div className="h-full bg-amber-500" style={{ width: '30%' }} />
+              </div>
+              <p className="text-[11px] text-slate-400 leading-relaxed">
+                {isAm
+                  ? 'ዝቅተኛው የገቢ ማውጫ መጠን፦ 1,000 OWC ($10.00 USD / 1,200 ETB)።'
+                  : 'Minimum Withdrawal Threshold: 1,000 OWC ($10.00 USD / 1,200 ETB).'}
+              </p>
+            </div>
+          </div>
+
+          {/* Payout Request Form */}
+          <form
+            onSubmit={handleWithdrawSubmit}
+            className="lg:col-span-7 bg-[#101626] border border-slate-800 rounded-2xl p-6 space-y-4 shadow-xl"
+          >
+            <h4 className="text-sm font-black text-white">
+              {isAm ? 'የወጪ መቀበያ መንገድ ይምረጡ (Select Payout Method)' : 'Request Creator Withdrawal'}
+            </h4>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <button
+                type="button"
+                onClick={() => setPayoutMethod('telebirr')}
+                className={`p-3 rounded-xl border text-left transition cursor-pointer ${
+                  payoutMethod === 'telebirr'
+                    ? 'bg-emerald-950/60 border-emerald-400 text-white'
+                    : 'bg-slate-900/70 border-slate-800 text-slate-300 hover:border-slate-600'
+                }`}
+              >
+                <div className="flex items-center gap-2 font-black text-xs">
+                  <Smartphone className="w-4 h-4 text-emerald-400 shrink-0" />
+                  <span>Telebirr (ቴሌብር)</span>
+                </div>
+                <span className="text-[10px] text-slate-400 block mt-1">Instant ETB mobile payout</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setPayoutMethod('ethiopian_bank')}
+                className={`p-3 rounded-xl border text-left transition cursor-pointer ${
+                  payoutMethod === 'ethiopian_bank'
+                    ? 'bg-emerald-950/60 border-emerald-400 text-white'
+                    : 'bg-slate-900/70 border-slate-800 text-slate-300 hover:border-slate-600'
+                }`}
+              >
+                <div className="flex items-center gap-2 font-black text-xs">
+                  <Building2 className="w-4 h-4 text-amber-400 shrink-0" />
+                  <span>Ethiopian Bank</span>
+                </div>
+                <span className="text-[10px] text-slate-400 block mt-1">CBE · Awash · Abyssinia</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setPayoutMethod('payoneer')}
+                className={`p-3 rounded-xl border text-left transition cursor-pointer ${
+                  payoutMethod === 'payoneer'
+                    ? 'bg-emerald-950/60 border-emerald-400 text-white'
+                    : 'bg-slate-900/70 border-slate-800 text-slate-300 hover:border-slate-600'
+                }`}
+              >
+                <div className="flex items-center gap-2 font-black text-xs">
+                  <Globe className="w-4 h-4 text-sky-400 shrink-0" />
+                  <span>Payoneer (Global)</span>
+                </div>
+                <span className="text-[10px] text-slate-400 block mt-1">Global USD bank payout</span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-bold text-slate-300 mb-1.5">
+                  {isAm ? 'የሚወጣ OWC መጠን (ቢያንስ 1,000 OWC)' : 'Amount to Withdraw (Min 1,000 OWC)'}
+                </label>
+                <input
+                  type="number"
+                  min={1000}
+                  step={100}
+                  value={withdrawCoinsInput}
+                  onChange={(e) => setWithdrawCoinsInput(Number(e.target.value))}
+                  className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm font-black text-white focus:outline-none focus:border-emerald-500"
+                />
               </div>
 
               <div>
-                <h4 className="text-xs font-bold text-white truncate">{acc.bankName}</h4>
-                <div className="font-mono text-xs text-emerald-300 font-bold mt-1">
-                  {acc.accountNumber}
-                </div>
-                <div className="text-[10px] text-slate-400 truncate mt-0.5">{acc.holderName}</div>
+                <label className="block text-xs font-bold text-slate-300 mb-1.5">
+                  {payoutMethod === 'telebirr'
+                    ? isAm
+                      ? 'የቴሌብር ስልክ ቁጥር'
+                      : 'Telebirr Phone Number'
+                    : payoutMethod === 'ethiopian_bank'
+                    ? isAm
+                      ? 'የባንክ ስምና የሂሳብ ቁጥር'
+                      : 'Bank Name & Account Number'
+                    : isAm
+                    ? 'የPayoneer ኢሜይል'
+                    : 'Payoneer Account Email'}
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={payoutAccount}
+                  onChange={(e) => setPayoutAccount(e.target.value)}
+                  placeholder={
+                    payoutMethod === 'telebirr'
+                      ? '+2519XXXXXXXX'
+                      : payoutMethod === 'ethiopian_bank'
+                      ? 'CBE 1000...'
+                      : 'creator@email.com'
+                  }
+                  className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm font-bold text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                />
               </div>
-
-              {acc.isPrimary && (
-                <span className="text-[9px] bg-slate-800 text-slate-300 px-2 py-0.5 rounded text-center w-fit">
-                  ዋና አካውንት (Primary)
-                </span>
-              )}
             </div>
-          ))}
-        </div>
-      </div>
 
-      {/* Peer-to-Peer Solidarity Credit & Loans */}
-      <div className="bg-[#101626] border border-slate-800 rounded-2xl p-6 shadow-2xl space-y-4">
-        <div className="flex items-center justify-between pb-3 border-b border-slate-800">
-          <div>
-            <h3 className="text-sm font-extrabold text-white flex items-center gap-2">
-              <Users className="w-4 h-4 text-indigo-400" />
-              የወንድማማችነት ከወለድ-ነፃ የብድርና የመረዳጃ ስርአት (Solidarity Peer Credit)
-            </h3>
-            <p className="text-xs text-slate-400">
-              አባላት በችግራቸው ጊዜ የሚረዳዱበት እና ለስራ ፈጠራ ከወለድ ነፃ ብድር የሚያገኙበት
-            </p>
+            {/* Live Payout Split Calculation */}
+            <div className="p-4 rounded-2xl bg-slate-950/90 border border-slate-800 space-y-2 text-xs">
+              <div className="flex justify-between items-center text-emerald-400 font-black">
+                <span>{isAm ? 'የሚደርስዎት የተጣራ ድርሻ (70% Creator Share):' : 'Net Creator Payout (70%):'}</span>
+                <span className="tabular-nums">
+                  {creatorSharePreviewCoins.toLocaleString()} OWC ({formatConverted(creatorSharePreviewCoins)})
+                </span>
+              </div>
+              <div className="flex justify-between items-center text-slate-400 font-semibold">
+                <span>{isAm ? 'የመድረክ አገልግሎት ክፍያ (30% Platform Fee):' : 'Platform Fee (30%):'}</span>
+                <span className="tabular-nums">
+                  {platformFeePreviewCoins.toLocaleString()} OWC ({formatConverted(platformFeePreviewCoins)})
+                </span>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+              <span className="text-[11px] text-slate-400">
+                {earnedGiftOWC < 1000
+                  ? isAm
+                    ? `1,000 OWC ለመድረስ ${(1000 - earnedGiftOWC).toLocaleString()} OWC ይቀራል`
+                    : `${(1000 - earnedGiftOWC).toLocaleString()} more OWC needed for minimum payout`
+                  : isAm
+                  ? '✓ ዝቅተኛውን 1,000 OWC መስፈርት አሟልተዋል'
+                  : '✓ Eligible for instant payout'}
+              </span>
+
+              <button
+                type="submit"
+                disabled={isProcessingWithdraw || earnedGiftOWC < 1000}
+                className="px-6 py-3 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 disabled:opacity-45 disabled:cursor-not-allowed text-slate-950 font-black text-xs shadow-lg cursor-pointer transition flex items-center gap-2"
+              >
+                <ArrowUpRight className="w-4 h-4" />
+                <span>{isProcessingWithdraw ? 'Processing...' : isAm ? 'ገቢ አውጣ (Request Payout)' : 'Request Payout'}</span>
+              </button>
+            </div>
+          </form>
+        </section>
+      )}
+
+      {/* TAB 4: TRANSACTION HISTORY */}
+      {activeTab === 'history' && (
+        <section className="bg-[#101626] border border-slate-800 rounded-2xl p-6 shadow-xl space-y-4">
+          <div className="flex items-center justify-between pb-3 border-b border-slate-800">
+            <div className="flex items-center gap-2">
+              <History className="w-4 h-4 text-amber-400" />
+              <h3 className="text-sm font-black text-white">
+                {isAm ? 'የግብይት መዝገብ (OWC & VIP Ledger)' : 'Global Wallet Transaction Ledger'}
+              </h3>
+            </div>
+            <span className="text-[11px] text-slate-400">{transactions.length} records</span>
           </div>
 
-          <button
-            onClick={() => setIsLoanModalOpen(true)}
-            className="flex items-center gap-1.5 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg text-xs font-semibold transition-colors cursor-pointer"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>የብድር ጥያቄ አቅርብ</span>
-          </button>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          {peerLoans.map((loan) => (
-            <div
-              key={loan.id}
-              className="p-4 rounded-xl bg-slate-900/80 border border-slate-800 space-y-2 flex flex-col justify-between"
-            >
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <img
-                    src={loan.borrowerAvatar}
-                    alt={loan.borrowerName}
-                    className="w-7 h-7 rounded-full object-cover"
-                  />
+          {transactions.length === 0 ? (
+            <div className="py-10 text-center space-y-2">
+              <Coins className="w-8 h-8 text-slate-600 mx-auto" />
+              <p className="text-xs font-bold text-slate-400">
+                {isAm
+                  ? 'እስካሁን የሳንቲም ወይም የVIP ግብይት የለም። በ"ሳንቲም ግዛ" ወይም "VIP" በመጀመር ይፈትሹ!'
+                  : 'No transactions yet. Try topping up OWC coins or subscribing to VIP!'}
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              {transactions.map((tx) => (
+                <div
+                  key={tx.id}
+                  className="p-3.5 rounded-xl bg-slate-900/70 border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                >
                   <div>
-                    <span className="font-bold text-white text-xs">{loan.borrowerName}</span>
-                    <span className="text-[10px] text-slate-500 block">የመመለሻ ጊዜ፡ {loan.repaymentPeriodDays} ቀናት</span>
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={`text-[9px] font-black px-2 py-0.5 rounded ${
+                          tx.amount > 0 ? 'bg-emerald-950 text-emerald-300' : 'bg-rose-950 text-rose-300'
+                        }`}
+                      >
+                        {tx.type}
+                      </span>
+                      <span className="font-bold text-white">{tx.descriptionAm}</span>
+                    </div>
+                    <div className="text-[10px] text-slate-500 mt-1">
+                      ID: {tx.id} · {tx.date} · {tx.status}
+                    </div>
+                  </div>
+                  <div className="text-right font-black text-amber-300 tabular-nums">
+                    {tx.amount > 0 ? `+${tx.amount.toLocaleString()}` : tx.amount.toLocaleString()} OWC
                   </div>
                 </div>
-                <span className={`text-[10px] font-bold px-2 py-0.5 rounded ${
-                  loan.status === 'የፀደቀ'
-                    ? 'bg-emerald-950 text-emerald-400 border border-emerald-800'
-                    : 'bg-amber-950 text-amber-400 border border-amber-800'
-                }`}>
-                  {loan.status}
-                </span>
-              </div>
-
-              <p className="text-xs text-slate-300 italic">
-                "{loan.reason}"
-              </p>
-
-              <div className="flex items-center justify-between pt-2 border-t border-slate-800 text-xs">
-                <span className="text-slate-400">የብድር መጠን፡</span>
-                <strong className="text-emerald-400 font-bold">{loan.amount.toLocaleString()} ብር (0% ወለድ)</strong>
-              </div>
+              ))}
             </div>
-          ))}
-        </div>
-      </div>
+          )}
+        </section>
+      )}
 
-      {/* Transaction Records Audit Ledger */}
-      <div className="bg-[#101626] border border-slate-800 rounded-2xl p-6 shadow-2xl space-y-4">
-        <div className="flex items-center justify-between pb-3 border-b border-slate-800">
-          <div className="flex items-center gap-2">
-            <History className="w-4 h-4 text-amber-400" />
-            <h3 className="text-sm font-extrabold text-white">
-              የገቢና ወጪ የኦዲት መዝገብ (Transaction Audit Ledger)
-            </h3>
-          </div>
-          <span className="text-xs text-slate-400">ሙሉ ግልፅነትና ህጋዊ ማህተም</span>
-        </div>
-
-        <div className="space-y-2">
-          {transactions.map((tx) => (
-            <div
-              key={tx.id}
-              className="p-3 rounded-xl bg-slate-900/60 border border-slate-800 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 text-xs"
+      {/* MULTI-REGION PAYMENT CHECKOUT MODAL */}
+      {checkoutItem && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fadeIn">
+          <div className="bg-[#111728] border border-amber-500/40 rounded-2xl w-full max-w-xl p-6 shadow-2xl relative max-h-[92vh] overflow-y-auto space-y-5">
+            <button
+              type="button"
+              onClick={() => setCheckoutItem(null)}
+              aria-label="Close"
+              className="absolute top-4 right-4 text-slate-400 hover:text-white p-1.5 rounded-lg bg-slate-800/80 cursor-pointer"
             >
-              <div>
-                <div className="flex items-center gap-2">
-                  <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded ${
-                    tx.amount > 0 ? 'bg-emerald-950 text-emerald-300' : 'bg-rose-950 text-rose-300'
-                  }`}>
-                    {tx.type}
-                  </span>
-                  <span className="font-bold text-white">{tx.descriptionAm}</span>
-                </div>
-                <div className="text-[10px] text-slate-500 mt-0.5">
-                  መለያ፡ {tx.id} · {tx.date} · {tx.status}
-                </div>
+              <X className="w-5 h-5" />
+            </button>
+
+            <div className="space-y-1 pr-8">
+              <div className="flex items-center gap-2 text-amber-400 text-xs font-black uppercase">
+                <Lock className="w-3.5 h-3.5" />
+                <span>Multi-Region Secure Checkout</span>
+              </div>
+              <h3 className="text-lg font-black text-white">
+                {checkoutItem.kind === 'coins'
+                  ? `${checkoutItem.pkg.nameEn} — ${checkoutItem.pkg.totalCoins.toLocaleString()} OWC`
+                  : `${checkoutItem.plan.nameEn} (${checkoutItem.plan.periodLabelEn})`}
+              </h3>
+              <p className="text-xs text-slate-400">
+                {isAm ? 'የክፍያ መጠን፦' : 'Total Due:'}{' '}
+                <strong className="text-amber-300 font-black">
+                  {checkoutItem.kind === 'coins'
+                    ? `${checkoutItem.pkg.priceETB.toLocaleString()} ETB / $${checkoutItem.pkg.priceUSD.toFixed(2)} USD`
+                    : `${checkoutItem.plan.priceETB.toLocaleString()} ETB / $${checkoutItem.plan.priceUSD.toFixed(2)} USD`}
+                </strong>
+              </p>
+            </div>
+
+            {/* 3 Region-Based Payment Gateway Options */}
+            <div className="space-y-3">
+              <div className="text-xs font-black text-slate-300">
+                {isAm ? 'የክፍያ አማራጭ ይምረጡ (Choose Payment Gateway):' : 'Select Payment Gateway by Region:'}
               </div>
 
-              <div className="text-right">
-                <div className={`text-xs font-black ${tx.amount > 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-                  {tx.amount > 0 ? `+${tx.amount.toLocaleString()}` : tx.amount.toLocaleString()} {tx.currency}
-                </div>
-                {tx.bankCut10 && (
-                  <span className="text-[9px] text-slate-500 block">
-                    10% ባንክ ({tx.bankCut10} ብር) · 5% ገንቢ ({tx.builderCut5} ብር)
+              {/* 1. 🇪🇹 Ethiopia (Chapa Gateway) */}
+              <div
+                onClick={() => setSelectedGateway('chapa')}
+                className={`p-4 rounded-2xl border cursor-pointer transition space-y-2.5 ${
+                  selectedGateway === 'chapa'
+                    ? 'bg-emerald-950/35 border-emerald-400 shadow-md'
+                    : 'bg-slate-900/70 border-slate-800 hover:border-slate-600'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5">
+                    <span className="text-lg">🇪🇹</span>
+                    <div>
+                      <div className="text-xs font-black text-white">Ethiopia (Chapa Gateway)</div>
+                      <div className="text-[10px] text-slate-400">
+                        Telebirr, CBE Birr, Awash Bank, Bank of Abyssinia & Amole
+                      </div>
+                    </div>
+                  </div>
+                  <span className="text-[10px] font-mono text-emerald-400 bg-emerald-950/70 px-2 py-0.5 rounded">
+                    ETB
                   </span>
+                </div>
+
+                {selectedGateway === 'chapa' && (
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {(
+                      [
+                        { id: 'telebirr', label: 'Telebirr' },
+                        { id: 'cbe_birr', label: 'CBE Birr' },
+                        { id: 'awash', label: 'Awash Bank' },
+                        { id: 'abyssinia', label: 'Bank of Abyssinia' },
+                        { id: 'amole', label: 'Amole' }
+                      ] as const
+                    ).map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setChapaChannel(m.id);
+                        }}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                          chapaChannel === m.id
+                            ? 'bg-emerald-500 text-slate-950'
+                            : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                        }`}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* 2. 🌍 International (Lemon Squeezy / Stripe) */}
+              <div
+                onClick={() => setSelectedGateway('lemonsqueezy')}
+                className={`p-4 rounded-2xl border cursor-pointer transition space-y-2.5 ${
+                  selectedGateway === 'lemonsqueezy'
+                    ? 'bg-sky-950/35 border-sky-400 shadow-md'
+                    : 'bg-slate-900/70 border-slate-800 hover:border-slate-600'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5">
+                    <span className="text-lg">🌍</span>
+                    <div>
+                      <div className="text-xs font-black text-white flex items-center gap-1.5">
+                        <CreditCard className="w-3.5 h-3.5 text-sky-400" />
+                        <span>International (Lemon Squeezy / Stripe)</span>
+                      </div>
+                      <div className="text-[10px] text-slate-400">
+                        Visa, Mastercard, Apple Pay, Google Pay & PayPal
+                      </div>
+                    </div>
+                  </div>
+                  <span className="text-[10px] font-mono text-sky-300 bg-sky-950/70 px-2 py-0.5 rounded">USD</span>
+                </div>
+
+                {selectedGateway === 'lemonsqueezy' && (
+                  <div className="space-y-2 pt-1">
+                    <div className="flex flex-wrap gap-1.5">
+                      {(
+                        [
+                          { id: 'visa', label: 'Visa' },
+                          { id: 'mastercard', label: 'Mastercard' },
+                          { id: 'apple_pay', label: 'Apple Pay' },
+                          { id: 'google_pay', label: 'Google Pay' },
+                          { id: 'paypal', label: 'PayPal' }
+                        ] as const
+                      ).map((m) => (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setIntlChannel(m.id);
+                          }}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                            intlChannel === m.id
+                              ? 'bg-sky-400 text-slate-950'
+                              : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                          }`}
+                        >
+                          {m.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    {hasValidLemonSqueezyUrl && (
+                      <a
+                        href={ENV_CONFIG.LEMONSQUEEZY_STORE_URL}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={(e) => e.stopPropagation()}
+                        className="inline-flex items-center gap-1 text-[11px] font-bold text-sky-300 hover:text-sky-200 underline"
+                      >
+                        <ExternalLink className="w-3 h-3" />
+                        <span>Open Live Lemon Squeezy Store</span>
+                      </a>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* 3. 🪙 Global Crypto (NOWPayments) */}
+              <div
+                onClick={() => setSelectedGateway('nowpayments')}
+                className={`p-4 rounded-2xl border cursor-pointer transition space-y-2.5 ${
+                  selectedGateway === 'nowpayments'
+                    ? 'bg-amber-950/35 border-amber-400 shadow-md'
+                    : 'bg-slate-900/70 border-slate-800 hover:border-slate-600'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5">
+                    <span className="text-lg">🪙</span>
+                    <div>
+                      <div className="text-xs font-black text-white flex items-center gap-1.5">
+                        <Bitcoin className="w-3.5 h-3.5 text-amber-400" />
+                        <span>Global Crypto (NOWPayments)</span>
+                      </div>
+                      <div className="text-[10px] text-slate-400">Supports USDT (TRC20) and Bitcoin (BTC)</div>
+                    </div>
+                  </div>
+                  <span className="text-[10px] font-mono text-amber-300 bg-amber-950/70 px-2 py-0.5 rounded">
+                    USDT / BTC
+                  </span>
+                </div>
+
+                {selectedGateway === 'nowpayments' && (
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {(
+                      [
+                        { id: 'usdt_trc20', label: 'USDT (TRC20)' },
+                        { id: 'btc', label: 'Bitcoin (BTC)' }
+                      ] as const
+                    ).map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setCryptoChannel(m.id);
+                        }}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                          cryptoChannel === m.id
+                            ? 'bg-amber-400 text-slate-950'
+                            : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                        }`}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
+                  </div>
                 )}
               </div>
             </div>
-          ))}
-        </div>
-      </div>
 
-      {/* Deposit Modal */}
-      {isDepositModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-fadeIn">
-          <div className="bg-[#121829] border border-slate-700 rounded-2xl w-full max-w-md p-6 shadow-2xl relative">
-            <button
-              onClick={() => setIsDepositModalOpen(false)}
-              className="absolute top-4 right-4 text-slate-400 hover:text-white p-1 rounded-lg bg-slate-800/60"
-            >
-              <X className="w-5 h-5" />
-            </button>
-
-            <h3 className="text-base font-extrabold text-white mb-1">
-              ገንዘብ ወደ ዋሌትዎ ያስገቡ
-            </h3>
-            <p className="text-xs text-slate-400 mb-4">
-              በኢትዮጵያ ንግድ ባንክ ወይም በቴሌብር በቀጥታ ገቢ ይደረጋል
-            </p>
-
-            <form onSubmit={handleDepositSubmit} className="space-y-4">
+            {/* Simulated Test-Checkout Mode Toggle */}
+            <div className="p-3.5 rounded-xl bg-slate-900 border border-slate-700/80 flex items-center justify-between gap-3">
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">
-                  የክፍያ ባንክ / ቴሌብር ይምረጡ
-                </label>
-                <select
-                  value={selectedBankId}
-                  onChange={(e) => setSelectedBankId(e.target.value)}
-                  className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500"
-                >
-                  {bankAccounts.map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {b.bankName} ({b.accountNumber})
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">
-                  የገቢ መጠን (ብር)
-                </label>
-                <input
-                  type="number"
-                  min={50}
-                  value={amountInput}
-                  onChange={(e) => setAmountInput(Number(e.target.value))}
-                  className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500 font-bold"
-                />
-              </div>
-
-              <div className="flex items-center justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setIsDepositModalOpen(false)}
-                  className="px-4 py-2 rounded-lg text-xs font-semibold text-slate-400 hover:text-white"
-                >
-                  ተመለስ
-                </button>
-                <button
-                  type="submit"
-                  className="px-6 py-2 bg-gradient-to-r from-emerald-600 to-teal-700 hover:from-emerald-500 text-white font-bold rounded-lg text-xs shadow-md shadow-emerald-950 cursor-pointer"
-                >
-                  ገቢውን አፅድቅ (Confirm Deposit)
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Withdraw Modal */}
-      {isWithdrawModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-fadeIn">
-          <div className="bg-[#121829] border border-slate-700 rounded-2xl w-full max-w-md p-6 shadow-2xl relative">
-            <button
-              onClick={() => setIsWithdrawModalOpen(false)}
-              className="absolute top-4 right-4 text-slate-400 hover:text-white p-1 rounded-lg bg-slate-800/60"
-            >
-              <X className="w-5 h-5" />
-            </button>
-
-            <h3 className="text-base font-extrabold text-white mb-1">
-              ገንዘብ ወደ ባንክዎ ወይም ቴሌብር ያውጡ
-            </h3>
-            <p className="text-xs text-slate-400 mb-4">
-              ቀጥታ ወጪ ማድረጊያ ከ10% የባንክ እና 5% የገንቢው ተቆጣቢ ስሌት ጋር
-            </p>
-
-            <form onSubmit={handleWithdrawSubmit} className="space-y-4">
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">
-                  የሚላክበት ባንክ / ቴሌብር
-                </label>
-                <select
-                  value={selectedBankId}
-                  onChange={(e) => setSelectedBankId(e.target.value)}
-                  className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500"
-                >
-                  {bankAccounts.map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {b.bankName} ({b.accountNumber})
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">
-                  የወጪ መጠን (ብር)
-                </label>
-                <input
-                  type="number"
-                  min={50}
-                  max={balanceETB}
-                  value={amountInput}
-                  onChange={(e) => setAmountInput(Number(e.target.value))}
-                  className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500 font-bold"
-                />
-              </div>
-
-              {/* Automatic live breakdown */}
-              <div className="p-3 bg-slate-900 border border-slate-800 rounded-xl space-y-1 text-xs">
-                <div className="flex justify-between text-emerald-400 font-bold">
-                  <span>የሚደርስዎት የተጣራ (85%):</span>
-                  <span>{Math.round(amountInput * 0.85).toLocaleString()} ብር</span>
+                <div className="text-xs font-black text-amber-300">
+                  {isAm ? '🧪 ፈጣን የሙከራ ክፍያ (Simulated Test-Checkout)' : '🧪 Simulated Test-Checkout Mode'}
                 </div>
-                <div className="flex justify-between text-slate-400 text-[11px]">
-                  <span>ለባንኮች ዋስትና (10%):</span>
-                  <span>{Math.round(amountInput * 0.10).toLocaleString()} ብር</span>
-                </div>
-                <div className="flex justify-between text-slate-400 text-[11px]">
-                  <span>የገንቢው ተቆጣቢ ፈንድ (5%):</span>
-                  <span>{Math.round(amountInput * 0.05).toLocaleString()} ብር</span>
-                </div>
+                <p className="text-[10px] text-slate-400 mt-0.5">
+                  {isAm
+                    ? 'ያለ እውነተኛ ካርድ ወይም ባንክ ወዲያው ሳንቲም ለመግዛትና ለመሞከር ይህን ይጠቀሙ'
+                    : 'Test buying coins & VIP upgrades instantly without live card charges'}
+                </p>
               </div>
+              <button
+                type="button"
+                onClick={() => setIsTestMode((v) => !v)}
+                className={`px-3 py-1.5 rounded-lg text-[11px] font-black transition cursor-pointer shrink-0 ${
+                  isTestMode
+                    ? 'bg-emerald-500 text-slate-950'
+                    : 'bg-slate-800 text-slate-300 border border-slate-600'
+                }`}
+              >
+                {isTestMode ? 'ON (Test)' : 'OFF (Live)'}
+              </button>
+            </div>
 
-              <div className="flex items-center justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setIsWithdrawModalOpen(false)}
-                  className="px-4 py-2 rounded-lg text-xs font-semibold text-slate-400 hover:text-white"
-                >
-                  ተመለስ
-                </button>
-                <button
-                  type="submit"
-                  className="px-6 py-2 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 text-slate-950 font-black rounded-lg text-xs shadow-md shadow-amber-950 cursor-pointer"
-                >
-                  ወጪ አድርግ (Confirm Payout)
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Add Bank Modal */}
-      {isAddBankModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-fadeIn">
-          <div className="bg-[#121829] border border-slate-700 rounded-2xl w-full max-w-md p-6 shadow-2xl relative">
-            <button
-              onClick={() => setIsAddBankModalOpen(false)}
-              className="absolute top-4 right-4 text-slate-400 hover:text-white p-1 rounded-lg bg-slate-800/60"
-            >
-              <X className="w-5 h-5" />
-            </button>
-
-            <h3 className="text-base font-extrabold text-white mb-1">
-              አዲስ የባንክ አካውንት ወይም ቴሌብር አገናኝ
-            </h3>
-            <p className="text-xs text-slate-400 mb-4">
-              የኢትዮጵያ ብሄራዊ ባንክ መመሪያን ያሟላ ፈጣን ትስስር
-            </p>
-
-            <form onSubmit={handleAddBankSubmit} className="space-y-3.5">
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">
-                  የባንክ ተቋም ይምረጡ
-                </label>
-                <select
-                  value={newBankCode}
-                  onChange={(e) => {
-                    const code = e.target.value as any;
-                    setNewBankCode(code);
-                    const map: Record<string, string> = {
-                      CBE: 'የኢትዮጵያ ንግድ ባንክ (CBE)',
-                      TELEBIRR: 'ቴሌብር (Telebirr SuperApp)',
-                      AWASH: 'አዋሽ ባንክ (Awash Bank)',
-                      DASHEN: 'ዳሽን ባንክ (Dashen Bank / Amole)',
-                      ABYSSINIA: 'አቢሲኒያ ባንክ (Bank of Abyssinia)',
-                      SWIFT: 'አለም አቀፍ SWIFT / Visa / Mastercard'
-                    };
-                    setNewBankName(map[code] || 'ባንክ');
-                  }}
-                  className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500"
-                >
-                  <option value="CBE">የኢትዮጵያ ንግድ ባንክ (CBE)</option>
-                  <option value="TELEBIRR">ቴሌብር (Telebirr)</option>
-                  <option value="AWASH">አዋሽ ባንክ (Awash Bank)</option>
-                  <option value="DASHEN">ዳሽን ባንክ (Dashen Bank)</option>
-                  <option value="ABYSSINIA">አቢሲኒያ ባንክ (Abyssinia)</option>
-                  <option value="SWIFT">አለም አቀፍ SWIFT / Visa</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">
-                  የሂሳብ ቁጥር (Account / Phone Number) *
-                </label>
-                <input
-                  type="text"
-                  required
-                  placeholder="ለምሳሌ፡ 1000192837465 ወይም 0911234567"
-                  value={newAccNumber}
-                  onChange={(e) => setNewAccNumber(e.target.value)}
-                  className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500 font-mono"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">
-                  የሂሳብ ባለቤት ስም (Account Holder Name) *
-                </label>
-                <input
-                  type="text"
-                  required
-                  placeholder="በመታወቂያዎ ላይ ያለው ሙሉ ስም..."
-                  value={newHolderName}
-                  onChange={(e) => setNewHolderName(e.target.value)}
-                  className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
-                />
-              </div>
-
-              <div className="flex items-center justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setIsAddBankModalOpen(false)}
-                  className="px-4 py-2 rounded-lg text-xs font-semibold text-slate-400 hover:text-white"
-                >
-                  ተመለስ
-                </button>
-                <button
-                  type="submit"
-                  className="px-6 py-2 bg-indigo-600 hover:bg-indigo-500 text-white font-bold rounded-lg text-xs transition-all shadow-md shadow-indigo-950 cursor-pointer"
-                >
-                  አካውንቱን አገናኝ
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Loan Request Modal */}
-      {isLoanModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-fadeIn">
-          <div className="bg-[#121829] border border-slate-700 rounded-2xl w-full max-w-md p-6 shadow-2xl relative">
-            <button
-              onClick={() => setIsLoanModalOpen(false)}
-              className="absolute top-4 right-4 text-slate-400 hover:text-white p-1 rounded-lg bg-slate-800/60"
-            >
-              <X className="w-5 h-5" />
-            </button>
-
-            <h3 className="text-base font-extrabold text-white mb-1">
-              የወንድማማችነት ከወለድ-ነፃ ብድር መጠየቂያ
-            </h3>
-            <p className="text-xs text-slate-400 mb-4">
-              ለስራ ፈጠራ ወይም ለአስቸኳይ ድጋፍ የሚውል
-            </p>
-
-            <form onSubmit={handleLoanSubmit} className="space-y-3.5">
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">
-                  የሚፈለገው የብድር መጠን (ብር) *
-                </label>
-                <input
-                  type="number"
-                  required
-                  min={500}
-                  max={50000}
-                  value={loanAmount}
-                  onChange={(e) => setLoanAmount(Number(e.target.value))}
-                  className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500 font-bold"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">
-                  የብድሩ አላማና የስራ እቅድ *
-                </label>
-                <textarea
-                  rows={3}
-                  required
-                  placeholder="ገንዘቡን ለምን ተግባር እንደሚያውሉትና መቼ እንደሚመልሱ ይግለጹ..."
-                  value={loanReason}
-                  onChange={(e) => setLoanReason(e.target.value)}
-                  className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
-                />
-              </div>
-
-              <div className="flex items-center justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setIsLoanModalOpen(false)}
-                  className="px-4 py-2 rounded-lg text-xs font-semibold text-slate-400 hover:text-white"
-                >
-                  ተመለስ
-                </button>
-                <button
-                  type="submit"
-                  className="px-6 py-2 bg-indigo-600 hover:bg-indigo-500 text-white font-bold rounded-lg text-xs shadow-md shadow-indigo-950 cursor-pointer"
-                >
-                  ጥያቄውን አቅርብ
-                </button>
-              </div>
-            </form>
+            {/* Confirm Checkout Action */}
+            <div className="flex items-center justify-end gap-2.5 pt-2">
+              <button
+                type="button"
+                onClick={() => setCheckoutItem(null)}
+                className="px-4 py-2.5 rounded-xl text-xs font-bold text-slate-400 hover:text-white cursor-pointer"
+              >
+                {isAm ? 'ተመለስ' : 'Cancel'}
+              </button>
+              <button
+                type="button"
+                disabled={isProcessingCheckout}
+                onClick={handleConfirmCheckout}
+                className="px-6 py-3 rounded-xl bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-300 disabled:opacity-50 text-slate-950 font-black text-xs shadow-lg shadow-amber-500/20 cursor-pointer flex items-center gap-2"
+              >
+                <CheckCircle2 className="w-4 h-4" />
+                <span>
+                  {isProcessingCheckout
+                    ? isAm
+                      ? 'በማረጋገጥ ላይ...'
+                      : 'Processing...'
+                    : isTestMode
+                    ? isAm
+                      ? 'የሙከራ ክፍያ ፈጽም (Instant Credit)'
+                      : 'Complete Test Checkout'
+                    : isAm
+                    ? 'ክፍያውን ቀጥል (Pay Now)'
+                    : 'Proceed to Pay'}
+                </span>
+              </button>
+            </div>
           </div>
         </div>
       )}

@@ -670,6 +670,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   </label>
                   <input
                     type="text"
+                    autoComplete="name"
                     required
                     placeholder="ሙሉ ስምዎ..."
                     value={fullName}
@@ -792,6 +793,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     <Lock className="w-4 h-4 text-slate-500 absolute left-3 top-2.5" />
                     <input
                       type={showPassword ? 'text' : 'password'}
+                      autoComplete={authMode === 'signin' ? 'current-password' : 'new-password'}
                       required={authMode !== 'edit'}
                       minLength={authMode === 'edit' && !password ? undefined : 6}
                       placeholder="ቢያንስ 6 አሀዝ..."
@@ -820,6 +822,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                       <KeyRound className="w-4 h-4 text-slate-500 absolute left-3 top-2.5" />
                       <input
                         type={showConfirmPassword ? 'text' : 'password'}
+                        autoComplete="new-password"
                         required={authMode === 'signup' || password.length > 0}
                         minLength={authMode === 'edit' && !password && !confirmPassword ? undefined : 6}
                         placeholder="የይለፍ ቃሉን ደግመው ይጻፉ..."

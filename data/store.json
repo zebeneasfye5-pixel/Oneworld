@@ -2,9 +2,101 @@
   "users": {},
   "sessions": {},
   "houseMemberships": {},
-  "messagesByRoom": {},
+  "messagesByRoom": {
+    "h1": [
+      {
+        "id": "voice-1796538549912-991",
+        "senderId": "USER-mwb3jg9v-WRXM",
+        "senderPeerId": "USER-mwb3jg9v-WRXM__y6t3pv",
+        "speakerName": "ዘበነ አስፍዬ",
+        "speakerAvatar": "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=300&q=80",
+        "sourceLang": "am",
+        "originalText": "እንደምን አደሩ?",
+        "translations": {
+          "am": "እንደምን አደሩ?",
+          "en": "Good morning.",
+          "om": "Akka bultani?",
+          "ti": "ከምዓለኹም?",
+          "ar": "صباح الخير.",
+          "fr": "Bonjour.",
+          "es": "Buenos días.",
+          "zh": "早安。",
+          "de": "Guten Morgen."
+        },
+        "timestamp": "09:29",
+        "seatNumber": 1
+      },
+      {
+        "id": "voice-1796538551206-346",
+        "senderId": "USER-mwb3jg9v-WRXM",
+        "senderPeerId": "USER-mwb3jg9v-WRXM__y6t3pv",
+        "speakerName": "ዘበነ አስፍዬ",
+        "speakerAvatar": "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=300&q=80",
+        "sourceLang": "am",
+        "originalText": "እንደምን ነህ?",
+        "translations": {
+          "am": "እንደምን ነህ?",
+          "en": "How are you?",
+          "om": "Akkam jirta?",
+          "ti": "ከመይ ኣለኻ?",
+          "ar": "كيف حالك؟",
+          "fr": "Comment vas-tu ?",
+          "es": "¿Cómo estás?",
+          "zh": "你好吗？",
+          "de": "Wie geht es dir?"
+        },
+        "timestamp": "09:29",
+        "seatNumber": 1
+      },
+      {
+        "id": "voice-1796538661944-129",
+        "senderId": "USER-mwb3jg9v-WRXM",
+        "senderPeerId": "USER-mwb3jg9v-WRXM__y6t3pv",
+        "speakerName": "ዘበነ አስፍዬ",
+        "speakerAvatar": "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=300&q=80",
+        "sourceLang": "am",
+        "originalText": "አይ",
+        "translations": {
+          "am": "አይ",
+          "en": "No",
+          "om": "Lakki",
+          "ti": "ኣይፋልን",
+          "ar": "لا",
+          "fr": "Non",
+          "es": "No",
+          "zh": "不",
+          "de": "Nein"
+        },
+        "timestamp": "09:31",
+        "seatNumber": 1
+      },
+      {
+        "id": "voice-1796538662645-534",
+        "senderId": "USER-mwb3jg9v-WRXM",
+        "senderPeerId": "USER-mwb3jg9v-WRXM__y6t3pv",
+        "speakerName": "ዘበነ አስፍዬ",
+        "speakerAvatar": "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=300&q=80",
+        "sourceLang": "am",
+        "originalText": "ወደፊት",
+        "translations": {
+          "am": "ወደፊት",
+          "en": "in the future",
+          "om": "gara fuulduraatti",
+          "ti": "ኣብ መጻኢ",
+          "ar": "في المستقبل",
+          "fr": "à l'avenir",
+          "es": "en el futuro",
+          "zh": "将来",
+          "de": "in der Zukunft"
+        },
+        "timestamp": "09:31",
+        "seatNumber": 1
+      }
+    ]
+  },
   "customRooms": [],
   "auditTransactions": [],
   "builderReserveETB": 0,
-  "pendingPaymentRefs": {}
+  "pendingPaymentRefs": {},
+  "supportTickets": []
 }

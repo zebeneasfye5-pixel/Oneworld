@@ -178,8 +178,7 @@ class CameraManager {
         },
         audio: false
       });
-    } catch (e1) {
-      console.warn('Fast Tier 1 camera attempt, trying universal fallback:', e1);
+    } catch {
       // Fast Tier 2: Universal bare constraint (fastest possible fallback)
       newStream = await navigator.mediaDevices.getUserMedia({
         video: true,

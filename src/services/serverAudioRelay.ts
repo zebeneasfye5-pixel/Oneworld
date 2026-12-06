@@ -192,7 +192,9 @@ function getOrCreatePlaybackCtx(): AudioContext | null {
 }
 
 export function resumeRelayPlaybackAudio(): void {
-  const ctx = getOrCreatePlaybackCtx();
+  const ctx = sharedRelayPlaybackCtx && sharedRelayPlaybackCtx.state !== 'closed'
+    ? sharedRelayPlaybackCtx
+    : null;
   if (ctx) {
     if (ctx.state === 'suspended') {
       ctx

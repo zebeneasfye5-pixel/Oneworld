@@ -1,7 +1,7 @@
 import React from 'react';
 import { RoomOccupant, VirtualGift, LanguageCode } from '../types';
 import { VIRTUAL_GIFTS } from '../data/initialData';
-import { X, Gift } from 'lucide-react';
+import { X, Gift, Coins } from 'lucide-react';
 import { AppLanguage, TRANSLATIONS } from '../i18n/translations';
 
 interface GiftModalProps {
@@ -50,8 +50,11 @@ export const GiftModal: React.FC<GiftModalProps> = ({
         </div>
 
         <div className="bg-slate-900/60 border border-slate-800 rounded-xl p-3 mb-4 flex items-center justify-between text-xs">
-          <span className="text-slate-400">{t.balance}:</span>
-          <span className="font-bold text-emerald-400">{userBalanceETB.toLocaleString()} ETB</span>
+          <span className="text-slate-400 flex items-center gap-1.5">
+            <Coins className="w-4 h-4 text-amber-400" />
+            <span>{t.balance}:</span>
+          </span>
+          <span className="font-black text-amber-300 tabular-nums">{userBalanceETB.toLocaleString()} OWC</span>
         </div>
 
         <div className="grid grid-cols-2 gap-3 mb-5">
@@ -70,8 +73,9 @@ export const GiftModal: React.FC<GiftModalProps> = ({
               >
                 <span className="text-3xl mb-1.5">{gift.icon}</span>
                 <span className="text-xs font-bold text-slate-200">{userLang === 'am' ? gift.nameAm : gift.nameEn}</span>
-                <div className="mt-2 text-xs font-semibold text-amber-400">
-                  {gift.priceETB} ETB
+                <div className="mt-2 text-xs font-black text-amber-400 flex items-center gap-1">
+                  <Coins className="w-3.5 h-3.5" />
+                  <span>{gift.priceETB} OWC</span>
                 </div>
               </button>
             );
@@ -79,7 +83,7 @@ export const GiftModal: React.FC<GiftModalProps> = ({
         </div>
 
         <p className="text-[11px] text-slate-400 text-center">
-          * {t.reserveRule}
+          * 70% Creator Gift Share / 30% Platform Fee · 100 OWC = $1.00 / 120 ETB
         </p>
       </div>
     </div>
