@@ -7,7 +7,10 @@ import {
   LanguageCode,
   VipTier,
   WalletCurrency,
-  CreatorPayoutMethod
+  CreatorPayoutMethod,
+  CreatorTierInfo,
+  AutoPayoutConfig,
+  WalletReferralInfo
 } from './types';
 import { 
   INITIAL_ROOMS 
@@ -320,6 +323,29 @@ export default function App() {
     }
   });
 
+  const [creatorTier, setCreatorTier] = useState<CreatorTierInfo>(() => ({
+    id: 'standard',
+    labelEn: 'Standard Creator (70/30)',
+    labelAm: 'መደበኛ ፈጣሪ (70/30)',
+    creatorPercent: 70,
+    platformPercent: 30,
+    nextTierLabelEn: 'Silver / Plus (75%)',
+    nextTierLabelAm: 'ብር / Plus (75%)',
+    nextTierTargetOWC: 5000
+  }));
+  const [referralInfo, setReferralInfo] = useState<WalletReferralInfo>({
+    referralCode: '',
+    referredBy: null,
+    referralBoundAt: null,
+    referralEarningsOWC: 0,
+    referredUsersCount: 0
+  });
+  const [autoPayoutConfig, setAutoPayoutConfig] = useState<AutoPayoutConfig & { nextFridayISO?: string }>({
+    enabled: false,
+    method: 'telebirr',
+    accountDetail: ''
+  });
+
   // Save balances automatically to localStorage cache
   useEffect(() => {
     try {
@@ -345,6 +371,9 @@ export default function App() {
       vipExpiresAt?: string | null;
       royaltyPoints?: number;
       builderReserveETB?: number;
+      creatorTier?: CreatorTierInfo;
+      referral?: WalletReferralInfo;
+      autoPayout?: AutoPayoutConfig & { nextFridayISO?: string };
     }) => {
       if (!wallet) return;
       if (typeof wallet.balanceETB === 'number') setBalanceETB(wallet.balanceETB);
@@ -358,6 +387,9 @@ export default function App() {
       if (wallet.vipExpiresAt !== undefined) setVipExpiresAt(wallet.vipExpiresAt);
       if (typeof wallet.royaltyPoints === 'number') setRoyaltyPoints(wallet.royaltyPoints);
       if (typeof wallet.builderReserveETB === 'number') setBuilderReserveETB(wallet.builderReserveETB);
+      if (wallet.creatorTier) setCreatorTier(wallet.creatorTier);
+      if (wallet.referral) setReferralInfo(wallet.referral);
+      if (wallet.autoPayout) setAutoPayoutConfig(wallet.autoPayout);
     },
     []
   );
@@ -384,6 +416,26 @@ export default function App() {
         const data = await res.json().catch(() => null);
         if (data?.wallet) {
           applyServerWallet(data.wallet);
+          try {
+            const pendingRef = localStorage.getItem('oneworld_invited_by');
+            if (
+              pendingRef &&
+              !data.wallet.referral?.referredBy &&
+              pendingRef.toUpperCase() !== String(data.wallet.referral?.referralCode || '').toUpperCase()
+            ) {
+              const bindRes = await fetch(getApiUrl('/api/wallet/referral/bind'), {
+                method: 'POST',
+                credentials: 'include',
+                headers: { ...headers, 'Content-Type': 'application/json' },
+                body: JSON.stringify({ code: pendingRef })
+              });
+              const bindData = await bindRes.json().catch(() => null);
+              if (bindRes.ok && bindData?.wallet) {
+                applyServerWallet(bindData.wallet);
+              }
+              localStorage.removeItem('oneworld_invited_by');
+            }
+          } catch {}
         }
       }
     } catch {
@@ -979,7 +1031,7 @@ export default function App() {
     setBalanceOWC(nextOWC);
     setBalanceETB(Math.round(nextOWC * 1.2));
     setBalanceUSD(Number((nextOWC / 100).toFixed(2)));
-    setBuilderReserveETB((prev) => prev + Math.round(priceETB * 0.10));
+    setBuilderReserveETB((prev) => prev + Math.round(priceETB * 0.15));
     void syncWalletTransaction({
       type: 'buy_coins',
       amount: priceETB,
@@ -994,7 +1046,7 @@ export default function App() {
   const handleVipUpgraded = (tier: 'plus' | 'vip', priceETB: number, gatewayLabel: string) => {
     setVipTier(tier);
     setVipExpiresAt(new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString());
-    setBuilderReserveETB((prev) => prev + Math.round(priceETB * 0.10));
+    setBuilderReserveETB((prev) => prev + Math.round(priceETB * 0.15));
     void syncWalletTransaction({
       type: 'subscribe_vip',
       amount: priceETB,
@@ -1009,7 +1061,9 @@ export default function App() {
     coinsOWC: number,
     method: CreatorPayoutMethod,
     accountDetail: string,
-    currency: WalletCurrency
+    currency: WalletCurrency,
+    coHostAccount?: string,
+    coHostPercent?: number
   ): boolean => {
     if (coinsOWC < 1000) {
       showToast('⚠️ ዝቅተኛው የገቢ ማውጫ መጠን 1,000 OWC ($10 / 1,200 ብር) ነው።');
@@ -1019,20 +1073,27 @@ export default function App() {
       showToast(`⚠️ በቂ የተከማቸ የስጦታ OWC የለዎትም (${earnedGiftOWC.toLocaleString()} OWC)።`);
       return false;
     }
+    const creatorPct =
+      vipTier === 'vip' || earnedGiftOWC >= 20000
+        ? 80
+        : vipTier === 'plus' || earnedGiftOWC >= 5000
+        ? 75
+        : 70;
+    const platformHalfRate = (100 - creatorPct) / 200;
     setEarnedGiftOWC((prev) => prev - coinsOWC);
     const grossETB = Math.round(coinsOWC * 1.2);
-    setBuilderReserveETB((prev) => prev + Math.round(grossETB * 0.15));
+    setBuilderReserveETB((prev) => prev + Math.round(grossETB * platformHalfRate));
     void syncWalletTransaction(
       {
         type: 'creator_withdraw',
         amount: grossETB,
         coinsOWC,
-        source: `Creator Payout 70% -> ${accountDetail}`,
+        source: `Creator Payout ${creatorPct}% -> ${accountDetail}${coHostAccount && coHostPercent ? ` (+${coHostPercent}% -> ${coHostAccount})` : ''}`,
         gateway: `${method} (${currency})`
       },
       (err) => showToast(err)
     );
-    showToast(`✅ የ${Math.round(coinsOWC * 0.7).toLocaleString()} OWC (70% Creator Share) ወደ ${method} ተልኳል!`);
+    showToast(`✅ የ${Math.round(coinsOWC * (creatorPct / 100)).toLocaleString()} OWC (${creatorPct}% Creator Share) ወደ ${method} ተልኳል!`);
     return true;
   };
 
@@ -1046,7 +1107,7 @@ export default function App() {
     setBalanceOWC(nextOWC);
     setBalanceETB(Math.round(nextOWC * 1.2));
     setBalanceUSD(Number((nextOWC / 100).toFixed(2)));
-    const devCut = Math.round(amount * 0.10);
+    const devCut = Math.round(amount * 0.15);
     setBuilderReserveETB((prev) => prev + devCut);
     void syncWalletTransaction(
       {
@@ -1087,14 +1148,26 @@ export default function App() {
     setVipExpiresAt(null);
     setRoyaltyPoints(0);
     setBuilderReserveETB(0);
+    setReferralInfo({
+      referralCode: '',
+      referredBy: null,
+      referralBoundAt: null,
+      referralEarningsOWC: 0,
+      referredUsersCount: 0
+    });
+    setAutoPayoutConfig({
+      enabled: false,
+      method: 'telebirr',
+      accountDetail: ''
+    });
     setIsAuthOpen(true);
     showToast('ከመለያዎ በተሳካ ሁኔታ ወጥተዋል (Logged Out)። በድጋሚ ለመግባት ፓስዋርድዎን ያስገቡ።');
   };
 
   const handleCreditBalance = (amount: number, reason: string) => {
-    const memberShare = Math.round(amount * 0.80);
+    const memberShare = Math.round(amount * 0.70);
     const addedOWC = Math.round(memberShare / 1.2);
-    const devCut = Math.round(amount * 0.10);
+    const devCut = Math.round(amount * 0.15);
     const nextOWC = balanceOWC + addedOWC;
     setBalanceOWC(nextOWC);
     setBalanceETB(Math.round(nextOWC * 1.2));
@@ -1112,12 +1185,12 @@ export default function App() {
 
   const handleAddRoyalty = (points: number, reason: string) => {
     setRoyaltyPoints((prev) => prev + points);
-    const bonusOWC = Math.round(points * 0.80);
+    const bonusOWC = Math.round(points * 0.70);
     const nextOWC = balanceOWC + bonusOWC;
     setBalanceOWC(nextOWC);
     setBalanceETB(Math.round(nextOWC * 1.2));
     setBalanceUSD(Number((nextOWC / 100).toFixed(2)));
-    const devCut = Math.round(bonusOWC * 0.10);
+    const devCut = Math.round(points * 0.15);
     setBuilderReserveETB((prev) => prev + devCut);
     void syncWalletTransaction({
       type: 'add_royalty',
@@ -1231,7 +1304,7 @@ export default function App() {
           />
         )}
 
-        {/* Revenue Formula Modal (80% Member · 10% Bank · 10% Founder Zebene Asfye) */}
+        {/* Revenue Formula Modal (70% Creator/Member · 30% Platform, Gateway & Architect) */}
         {isRevenueFormulaOpen && (
           <RevenueFormulaModal
             isOpen={isRevenueFormulaOpen}
@@ -1299,7 +1372,7 @@ export default function App() {
                 : undefined
             }
             inviterName={currentUser?.fullName}
-            inviterId={currentUser?.idNumber}
+            inviterId={referralInfo.referralCode || currentUser?.idNumber}
             currentLang={currentLang}
             onShowToast={showToast}
           />
@@ -1496,6 +1569,9 @@ export default function App() {
             vipTier={vipTier}
             vipExpiresAt={vipExpiresAt}
             royaltyPoints={royaltyPoints}
+            creatorTier={creatorTier}
+            referralInfo={referralInfo}
+            autoPayoutConfig={autoPayoutConfig}
             currentLang={currentLang}
             onCoinsPurchased={handleCoinsPurchased}
             onVipUpgraded={handleVipUpgraded}

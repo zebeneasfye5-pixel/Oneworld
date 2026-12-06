@@ -93,9 +93,8 @@ export const EqubAndLottery: React.FC<EqubAndLotteryProps> = ({
     setTimeout(() => {
       setIsDrawingEqub(false);
       const totalCollected = activePool.amountPerMember * activePool.members.length;
-      const bankCut = Math.round(totalCollected * 0.10);
-      const devCut = Math.round(totalCollected * 0.05);
-      const winnerNet = totalCollected - bankCut - devCut;
+      const platformFee = Math.round(totalCollected * 0.30);
+      const winnerNet = totalCollected - platformFee;
 
       setEqubWinnerAlert({
         name: chosenWinner.name,
@@ -178,10 +177,10 @@ export const EqubAndLottery: React.FC<EqubAndLotteryProps> = ({
         <div className="p-2.5 bg-amber-950/30 border border-amber-600/40 rounded-xl text-[11px] text-amber-200">
           <div className="flex items-center gap-1 font-bold text-amber-400 mb-0.5">
             <Percent className="w-3.5 h-3.5" />
-            የገቢና የዋስትና ቀመር (85% / 10% / 5%)
+            የገቢና የዋስትና ቀመር (70% / 30%)
           </div>
           <p className="text-[10px] text-slate-400">
-            85% ለአሸናፊው · 10% ለባንኮች ዋስትና · 5% የገንቢው ተቆጣቢ ፈንድ
+            70% ለአሸናፊው/ለአባሉ · 30% ለባንክ ዋስትና፣ ጌትዌይ እና መድረክ አገልግሎት
           </p>
         </div>
       </div>
@@ -250,42 +249,34 @@ export const EqubAndLottery: React.FC<EqubAndLotteryProps> = ({
                     </p>
                   </div>
                 </div>
-                <span className="text-[10px] text-slate-400">85% ተከፍሏል</span>
+                <span className="text-[10px] text-slate-400">70% ተከፍሏል</span>
               </div>
             )}
 
-            {/* Financial Split Breakdown Visual (60/10/10/20) */}
-            <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-              <div className="p-3.5 bg-slate-900/80 border border-slate-800 rounded-xl">
-                <span className="text-[10px] text-emerald-400 font-bold">ለአሸናፊው/አባሉ (60%)</span>
+            {/* Financial Split Breakdown Visual (70/30) */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="p-3.5 bg-slate-900/80 border border-emerald-500/30 rounded-xl">
+                <span className="text-[10px] text-emerald-400 font-bold">ለአሸናፊው/ለአባሉ (70%)</span>
                 <div className="text-base font-black text-white mt-1">
-                  {Math.round(activePool.amountPerMember * activePool.maxMembers * 0.60).toLocaleString()} {activePool.currency}
+                  {Math.round(activePool.amountPerMember * activePool.maxMembers * 0.70).toLocaleString()} {activePool.currency}
                 </div>
-                <p className="text-[10px] text-slate-400">የአባሉ ቀጥታ ድርሻ</p>
+                <p className="text-[10px] text-slate-400">የአባሉ ቀጥታ ድርሻ (70% Creator/Member)</p>
               </div>
 
               <div className="p-3.5 bg-slate-900/80 border border-slate-800 rounded-xl">
-                <span className="text-[10px] text-amber-400 font-bold">ለባንክ ዋስትና (10%)</span>
+                <span className="text-[10px] text-amber-400 font-bold">ለባንክና ጌትዌይ ዋስትና (15%)</span>
                 <div className="text-base font-black text-white mt-1">
-                  {Math.round(activePool.amountPerMember * activePool.maxMembers * 0.10).toLocaleString()} {activePool.currency}
+                  {Math.round(activePool.amountPerMember * activePool.maxMembers * 0.15).toLocaleString()} {activePool.currency}
                 </div>
-                <p className="text-[10px] text-slate-400">የብሄራዊ ባንክ ተቆጣቢ</p>
+                <p className="text-[10px] text-slate-400">የክፍያ መሰረተ ልማት ዋስትና</p>
               </div>
 
               <div className="p-3.5 bg-slate-900/80 border border-slate-800 rounded-xl">
-                <span className="text-[10px] text-indigo-400 font-bold">ለገንቢው/ድርጅቱ (10%)</span>
+                <span className="text-[10px] text-indigo-400 font-bold">ለመድረኩና ገንቢው (15%)</span>
                 <div className="text-base font-black text-white mt-1">
-                  {Math.round(activePool.amountPerMember * activePool.maxMembers * 0.10).toLocaleString()} {activePool.currency}
+                  {Math.round(activePool.amountPerMember * activePool.maxMembers * 0.15).toLocaleString()} {activePool.currency}
                 </div>
-                <p className="text-[10px] text-slate-400">ዘበነ አስፍዬ (CBE)</p>
-              </div>
-
-              <div className="p-3.5 bg-slate-900/80 border border-slate-800 rounded-xl">
-                <span className="text-[10px] text-teal-400 font-bold">ለማህበረሰብ እቁብ (20%)</span>
-                <div className="text-base font-black text-white mt-1">
-                  {Math.round(activePool.amountPerMember * activePool.maxMembers * 0.20).toLocaleString()} {activePool.currency}
-                </div>
-                <p className="text-[10px] text-slate-400">የጋራ እድገት ፈንድ</p>
+                <p className="text-[10px] text-slate-400">30% Platform Fee ድምር አካል</p>
               </div>
             </div>
 

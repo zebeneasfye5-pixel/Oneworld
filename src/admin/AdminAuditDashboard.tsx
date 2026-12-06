@@ -229,13 +229,13 @@ export const AdminAuditDashboard: React.FC<{ isOpen: boolean; onClose: () => voi
               </div>
               <div className="flex items-center gap-4 text-slate-300 font-mono">
                 <span className="bg-emerald-950/80 px-3 py-1 rounded-lg border border-emerald-500/40 text-emerald-300 font-bold">
-                  80% ለአባላት/ተሳታፊዎች
+                  70% ለፈጣሪ/ለአባሉ (Creator Share)
                 </span>
                 <span className="bg-blue-950/80 px-3 py-1 rounded-lg border border-blue-500/40 text-blue-300 font-bold">
-                  10% CBE የባንክ መጠባበቂያ
+                  15% ጌትዌይ/ባንክ መጠባበቂያ
                 </span>
                 <span className="bg-amber-950/80 px-3 py-1 rounded-lg border border-amber-500/40 text-amber-300 font-bold">
-                  10% ለገንቢው (ዘበነ አስፍዬ)
+                  15% መድረክና ገንቢ (30% Platform Fee)
                 </span>
               </div>
             </div>
@@ -274,8 +274,53 @@ export const AdminAuditDashboard: React.FC<{ isOpen: boolean; onClose: () => voi
             </div>
 
             <div className="flex-1 overflow-y-auto p-6 space-y-4">
-              {activeTab === 'transactions' && (
+              {activeTab === 'transactions' && (() => {
+                const totalGrossETB = summary.transactions.reduce((acc, tx) => acc + (tx.grossETB || 0), 0);
+                const totalPlatformETB = summary.transactions.reduce(
+                  (acc, tx) => acc + (tx.bankReserveETB || 0) + (tx.developerShareETB || 0),
+                  0
+                );
+                const gatewayBucketETB = Math.round(totalPlatformETB * (5 / 30));
+                const serverAiBucketETB = Math.round(totalPlatformETB * (10 / 30));
+                const taxReserveBucketETB = Math.round(totalPlatformETB * (5 / 30));
+                const architectNetETB = Math.max(0, totalPlatformETB - gatewayBucketETB - serverAiBucketETB - taxReserveBucketETB);
+
+                return (
                 <div className="space-y-4">
+                  {/* Transparent 30% Platform Internal Allocation */}
+                  <div className="p-4 rounded-2xl bg-slate-950/90 border border-amber-500/30 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span className="font-black text-amber-300">
+                        የ30% መድረክ ድርሻ ግልጽ የውስጥ ክፍፍል (Internal Allocation Breakdown)
+                      </span>
+                      <span className="font-mono text-slate-300">
+                        Gross: <strong className="text-white">{totalGrossETB.toLocaleString()} ETB</strong> · 30% Fee: <strong className="text-amber-400">{totalPlatformETB.toLocaleString()} ETB</strong>
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+                      <div className="p-3 rounded-xl bg-slate-900 border border-slate-800">
+                        <div className="text-[11px] font-bold text-sky-400">5% የክፍያ ጌትዌይ</div>
+                        <div className="text-base font-black text-white font-mono mt-1">{gatewayBucketETB.toLocaleString()} ETB</div>
+                        <div className="text-[10px] text-slate-400">Chapa / P2P / Cards</div>
+                      </div>
+                      <div className="p-3 rounded-xl bg-slate-900 border border-slate-800">
+                        <div className="text-[11px] font-bold text-emerald-400">10% ቪዲዮና AI ሰርቨር</div>
+                        <div className="text-base font-black text-white font-mono mt-1">{serverAiBucketETB.toLocaleString()} ETB</div>
+                        <div className="text-[10px] text-slate-400">LiveKit HD & 9-Lang AI</div>
+                      </div>
+                      <div className="p-3 rounded-xl bg-slate-900 border border-slate-800">
+                        <div className="text-[11px] font-bold text-purple-300">5% ግብርና ህጋዊ መጠባበቂያ</div>
+                        <div className="text-base font-black text-white font-mono mt-1">{taxReserveBucketETB.toLocaleString()} ETB</div>
+                        <div className="text-[10px] text-slate-400">Tax & Legal Reserve</div>
+                      </div>
+                      <div className="p-3 rounded-xl bg-slate-900 border border-slate-800">
+                        <div className="text-[11px] font-bold text-amber-400">10% መስራችና ኦፕሬሽን</div>
+                        <div className="text-base font-black text-white font-mono mt-1">{architectNetETB.toLocaleString()} ETB</div>
+                        <div className="text-[10px] text-slate-400">Zebene Asfye (Net)</div>
+                      </div>
+                    </div>
+                  </div>
+
                   <div className="flex items-center justify-between">
                     <h3 className="text-sm font-bold text-white flex items-center gap-2">
                       <DollarSign className="w-4 h-4 text-emerald-400" />
@@ -297,9 +342,9 @@ export const AdminAuditDashboard: React.FC<{ isOpen: boolean; onClose: () => voi
                             <th className="p-3">አገልግሎት</th>
                             <th className="p-3">መንገድ</th>
                             <th className="p-3 text-right">ጠቅላላ</th>
-                            <th className="p-3 text-right text-emerald-400">80% አባል</th>
-                            <th className="p-3 text-right text-blue-400">10% ባንክ</th>
-                            <th className="p-3 text-right text-amber-400">10% ዘበነ</th>
+                            <th className="p-3 text-right text-emerald-400">70%+ ፈጣሪ/አባል</th>
+                            <th className="p-3 text-right text-blue-400">15% ባንክ/ጌትዌይ</th>
+                            <th className="p-3 text-right text-amber-400">15% መድረክ/ዘበነ</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-800/80 font-mono">
@@ -324,7 +369,8 @@ export const AdminAuditDashboard: React.FC<{ isOpen: boolean; onClose: () => voi
                     </div>
                   )}
                 </div>
-              )}
+                );
+              })()}
 
               {activeTab === 'houses' && (
                 <div className="space-y-4">

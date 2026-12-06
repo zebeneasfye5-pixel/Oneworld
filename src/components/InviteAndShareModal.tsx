@@ -342,6 +342,23 @@ export const InviteAndShareModal: React.FC<InviteAndShareModalProps> = ({
 
         {/* Scrollable Body */}
         <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-5">
+          {/* 5% Referral Commission Banner */}
+          <div className="p-3.5 rounded-2xl bg-gradient-to-r from-emerald-950/60 via-[#11192b] to-amber-950/40 border border-emerald-500/40 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="space-y-0.5">
+              <div className="text-xs font-black text-emerald-300">
+                🎁 የ5% የግብዣ ኮሚሽን (5% Referral Share · 90 Days)
+              </div>
+              <p className="text-[11px] text-slate-300 leading-relaxed">
+                በሊንክዎ የገባ አዲስ አባል ሳንቲም ወይም VIP ሲገዛ ለ90 ቀናት ከመድረኩ 30% ድርሻ ላይ 5% OWC በቀጥታ ያገኛሉ!
+              </p>
+            </div>
+            {inviterId && !inviterId.startsWith('guest') && inviterId !== 'pending-auth' && (
+              <span className="px-3 py-1 rounded-xl bg-slate-950 border border-amber-500/40 text-amber-300 font-mono text-xs font-black shrink-0 w-fit">
+                Code: {inviterId}
+              </span>
+            )}
+          </div>
+
           {/* Share Scope Selector & Live Link Box */}
           <div className="p-3.5 sm:p-4 rounded-2xl bg-slate-950/90 border border-amber-500/35 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">

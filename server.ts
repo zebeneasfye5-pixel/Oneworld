@@ -309,6 +309,14 @@ interface StoredUser {
   vipTier?: 'free' | 'plus' | 'vip';
   vipExpiresAt?: string | null;
   royaltyPoints?: number;
+  referralCode?: string;
+  referredBy?: string | null;
+  referralBoundAt?: string | null;
+  referralEarningsOWC?: number;
+  referredUsersCount?: number;
+  autoPayoutEnabled?: boolean;
+  autoPayoutMethod?: 'telebirr' | 'ethiopian_bank' | 'payoneer';
+  autoPayoutAccount?: string;
   createdAt: string;
 }
 
@@ -434,6 +442,14 @@ async function initDatabase(): Promise<void> {
     await dbPool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS earned_gift_owc INTEGER NOT NULL DEFAULT 0;`);
     await dbPool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS vip_tier TEXT NOT NULL DEFAULT 'free';`);
     await dbPool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS vip_expires_at TIMESTAMPTZ;`);
+    await dbPool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS referral_code TEXT;`);
+    await dbPool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS referred_by TEXT;`);
+    await dbPool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS referral_bound_at TIMESTAMPTZ;`);
+    await dbPool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS referral_earnings_owc INTEGER NOT NULL DEFAULT 0;`);
+    await dbPool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS referred_users_count INTEGER NOT NULL DEFAULT 0;`);
+    await dbPool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS auto_payout_enabled BOOLEAN NOT NULL DEFAULT FALSE;`);
+    await dbPool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS auto_payout_method TEXT NOT NULL DEFAULT 'telebirr';`);
+    await dbPool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS auto_payout_account TEXT NOT NULL DEFAULT '';`);
     await dbPool.query(`
       CREATE TABLE IF NOT EXISTS sessions (
         token TEXT PRIMARY KEY,
@@ -526,6 +542,17 @@ async function initDatabase(): Promise<void> {
   }
 }
 
+interface CreatorTierInfo {
+  id: 'standard' | 'plus_silver' | 'vip_gold';
+  labelEn: string;
+  labelAm: string;
+  creatorPercent: number;
+  platformPercent: number;
+  nextTierLabelEn?: string;
+  nextTierLabelAm?: string;
+  nextTierTargetOWC?: number;
+}
+
 interface WalletState {
   balanceETB: number;
   balanceUSD: number;
@@ -535,12 +562,74 @@ interface WalletState {
   vipExpiresAt: string | null;
   royaltyPoints: number;
   builderReserveETB: number;
+  creatorTier: CreatorTierInfo;
+  referral: {
+    referralCode: string;
+    referredBy: string | null;
+    referralBoundAt: string | null;
+    referralEarningsOWC: number;
+    referredUsersCount: number;
+  };
+  autoPayout: {
+    enabled: boolean;
+    method: 'telebirr' | 'ethiopian_bank' | 'payoneer';
+    accountDetail: string;
+    nextFridayISO: string;
+  };
+}
+
+function makeReferralCode(userKey: string, idNumber?: string): string {
+  const seed = String(idNumber || userKey || 'ow').trim();
+  const digest = crypto.createHash('sha256').update(seed).digest('hex').slice(0, 6).toUpperCase();
+  return `OW-${digest}`;
+}
+
+function getCreatorTierInfo(vipTier: 'free' | 'plus' | 'vip', earnedGiftOWC: number): CreatorTierInfo {
+  if (vipTier === 'vip' || earnedGiftOWC >= 20000) {
+    return {
+      id: 'vip_gold',
+      labelEn: 'VIP Gold Creator (80/20)',
+      labelAm: 'የወርቅ VIP ፈጣሪ (80/20)',
+      creatorPercent: 80,
+      platformPercent: 20
+    };
+  }
+  if (vipTier === 'plus' || earnedGiftOWC >= 5000) {
+    return {
+      id: 'plus_silver',
+      labelEn: 'Silver / Plus Creator (75/25)',
+      labelAm: 'የብር / Plus ፈጣሪ (75/25)',
+      creatorPercent: 75,
+      platformPercent: 25,
+      nextTierLabelEn: 'VIP Gold (80%)',
+      nextTierLabelAm: 'ወርቅ VIP (80%)',
+      nextTierTargetOWC: 20000
+    };
+  }
+  return {
+    id: 'standard',
+    labelEn: 'Standard Creator (70/30)',
+    labelAm: 'መደበኛ ፈጣሪ (70/30)',
+    creatorPercent: 70,
+    platformPercent: 30,
+    nextTierLabelEn: 'Silver / Plus (75%)',
+    nextTierLabelAm: 'ብር / Plus (75%)',
+    nextTierTargetOWC: 5000
+  };
+}
+
+function getNextFridayISO(): string {
+  const d = new Date();
+  const day = d.getUTCDay();
+  const diff = (5 - day + 7) % 7 || 7;
+  d.setUTCDate(d.getUTCDate() + diff);
+  return d.toISOString().split('T')[0];
 }
 
 async function repoGetUser(accountKey: string, rawLowerKey?: string): Promise<{ key: string; user: StoredUser } | null> {
   if (dbReady && dbPool) {
     const res = await dbPool.query(
-      `SELECT phone_number, password_salt, password_hash, profile_json, balance_etb, balance_usd, balance_owc, earned_gift_owc, vip_tier, vip_expires_at, royalty_points, created_at
+      `SELECT phone_number, password_salt, password_hash, profile_json, balance_etb, balance_usd, balance_owc, earned_gift_owc, vip_tier, vip_expires_at, royalty_points, referral_code, referred_by, referral_bound_at, referral_earnings_owc, referred_users_count, auto_payout_enabled, auto_payout_method, auto_payout_account, created_at
        FROM users
        WHERE phone_number = $1 OR ($2::text IS NOT NULL AND phone_number = $2)
        LIMIT 1`,
@@ -562,6 +651,14 @@ async function repoGetUser(accountKey: string, rawLowerKey?: string): Promise<{ 
         vipTier: (row.vip_tier as 'free' | 'plus' | 'vip') || 'free',
         vipExpiresAt: row.vip_expires_at ? new Date(row.vip_expires_at).toISOString() : null,
         royaltyPoints: Number(row.royalty_points) || 0,
+        referralCode: row.referral_code || makeReferralCode(row.phone_number, row.profile_json?.idNumber),
+        referredBy: row.referred_by || null,
+        referralBoundAt: row.referral_bound_at ? new Date(row.referral_bound_at).toISOString() : null,
+        referralEarningsOWC: Number(row.referral_earnings_owc) || 0,
+        referredUsersCount: Number(row.referred_users_count) || 0,
+        autoPayoutEnabled: Boolean(row.auto_payout_enabled),
+        autoPayoutMethod: (row.auto_payout_method as any) || 'telebirr',
+        autoPayoutAccount: row.auto_payout_account || '',
         createdAt: row.created_at instanceof Date ? row.created_at.toISOString() : String(row.created_at)
       }
     };
@@ -569,7 +666,66 @@ async function repoGetUser(accountKey: string, rawLowerKey?: string): Promise<{ 
   const direct = store.users[accountKey] || (rawLowerKey ? store.users[rawLowerKey] : undefined);
   if (!direct) return null;
   const resolvedKey = store.users[accountKey] ? accountKey : (rawLowerKey as string);
+  if (!direct.referralCode) {
+    direct.referralCode = makeReferralCode(resolvedKey, direct.profile?.idNumber);
+  }
   return { key: resolvedKey, user: direct };
+}
+
+async function repoResolveUserIdentifier(identifier: string): Promise<{ key: string; user: StoredUser } | null> {
+  const clean = String(identifier || '').trim();
+  if (!clean) return null;
+  const upper = clean.toUpperCase();
+  const normalizedPhone = clean.replace(/[\s\-()]/g, '').toLowerCase();
+
+  if (dbReady && dbPool) {
+    const res = await dbPool.query(
+      `SELECT phone_number, password_salt, password_hash, profile_json, balance_etb, balance_usd, balance_owc, earned_gift_owc, vip_tier, vip_expires_at, royalty_points, referral_code, referred_by, referral_bound_at, referral_earnings_owc, referred_users_count, auto_payout_enabled, auto_payout_method, auto_payout_account, created_at
+       FROM users
+       WHERE UPPER(COALESCE(referral_code, '')) = $1
+          OR UPPER(COALESCE(profile_json->>'idNumber', '')) = $1
+          OR phone_number = $2
+       LIMIT 1`,
+      [upper, normalizedPhone]
+    );
+    if (res.rows.length === 0) return null;
+    const row = res.rows[0];
+    return {
+      key: row.phone_number,
+      user: {
+        phoneNumber: row.profile_json?.phoneNumber || row.phone_number,
+        passwordSalt: row.password_salt,
+        passwordHash: row.password_hash,
+        profile: row.profile_json,
+        balanceETB: Number(row.balance_etb) || 0,
+        balanceUSD: Number(row.balance_usd) || 0,
+        balanceOWC: Number(row.balance_owc) || 0,
+        earnedGiftOWC: Number(row.earned_gift_owc) || 0,
+        vipTier: (row.vip_tier as 'free' | 'plus' | 'vip') || 'free',
+        vipExpiresAt: row.vip_expires_at ? new Date(row.vip_expires_at).toISOString() : null,
+        royaltyPoints: Number(row.royalty_points) || 0,
+        referralCode: row.referral_code || makeReferralCode(row.phone_number, row.profile_json?.idNumber),
+        referredBy: row.referred_by || null,
+        referralBoundAt: row.referral_bound_at ? new Date(row.referral_bound_at).toISOString() : null,
+        referralEarningsOWC: Number(row.referral_earnings_owc) || 0,
+        referredUsersCount: Number(row.referred_users_count) || 0,
+        autoPayoutEnabled: Boolean(row.auto_payout_enabled),
+        autoPayoutMethod: (row.auto_payout_method as any) || 'telebirr',
+        autoPayoutAccount: row.auto_payout_account || '',
+        createdAt: row.created_at instanceof Date ? row.created_at.toISOString() : String(row.created_at)
+      }
+    };
+  }
+
+  for (const [k, u] of Object.entries(store.users)) {
+    const code = (u.referralCode || makeReferralCode(k, u.profile?.idNumber)).toUpperCase();
+    const idNum = String(u.profile?.idNumber || '').toUpperCase();
+    if (code === upper || idNum === upper || k.toLowerCase() === normalizedPhone) {
+      if (!u.referralCode) u.referralCode = code;
+      return { key: k, user: u };
+    }
+  }
+  return null;
 }
 
 async function repoFindUserByIdNumber(idNumber: string): Promise<{ key: string; user: StoredUser } | null> {
@@ -610,10 +766,11 @@ async function repoFindUserByIdNumber(idNumber: string): Promise<{ key: string; 
 }
 
 async function repoCreateUser(accountKey: string, user: StoredUser): Promise<void> {
+  const refCode = user.referralCode || makeReferralCode(accountKey, user.profile?.idNumber);
   if (dbReady && dbPool) {
     await dbPool.query(
-      `INSERT INTO users (phone_number, password_salt, password_hash, profile_json, balance_etb, balance_usd, balance_owc, earned_gift_owc, vip_tier, vip_expires_at, royalty_points, created_at)
-       VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9, $10, $11, $12)
+      `INSERT INTO users (phone_number, password_salt, password_hash, profile_json, balance_etb, balance_usd, balance_owc, earned_gift_owc, vip_tier, vip_expires_at, royalty_points, referral_code, created_at)
+       VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9, $10, $11, $12, $13)
        ON CONFLICT (phone_number) DO UPDATE SET
          password_salt = EXCLUDED.password_salt,
          password_hash = EXCLUDED.password_hash,
@@ -630,6 +787,7 @@ async function repoCreateUser(accountKey: string, user: StoredUser): Promise<voi
         user.vipTier || 'free',
         user.vipExpiresAt || null,
         Math.round(Number(user.royaltyPoints) || 0),
+        refCode,
         user.createdAt
       ]
     );
@@ -643,7 +801,15 @@ async function repoCreateUser(accountKey: string, user: StoredUser): Promise<voi
     earnedGiftOWC: Math.round(Number(user.earnedGiftOWC) || 0),
     vipTier: user.vipTier || 'free',
     vipExpiresAt: user.vipExpiresAt || null,
-    royaltyPoints: Math.round(Number(user.royaltyPoints) || 0)
+    royaltyPoints: Math.round(Number(user.royaltyPoints) || 0),
+    referralCode: refCode,
+    referredBy: user.referredBy || null,
+    referralBoundAt: user.referralBoundAt || null,
+    referralEarningsOWC: Number(user.referralEarningsOWC) || 0,
+    referredUsersCount: Number(user.referredUsersCount) || 0,
+    autoPayoutEnabled: Boolean(user.autoPayoutEnabled),
+    autoPayoutMethod: user.autoPayoutMethod || 'telebirr',
+    autoPayoutAccount: user.autoPayoutAccount || ''
   };
   schedulePersist();
 }
@@ -660,9 +826,17 @@ async function repoUpdateUserProfile(oldKey: string | null, newKey: string, upda
       let vipTier = updated.vipTier || 'free';
       let vipExpiresAt = updated.vipExpiresAt || null;
       let royaltyPoints = Math.round(Number(updated.royaltyPoints) || 0);
+      let referralCode = updated.referralCode || makeReferralCode(newKey, updated.profile?.idNumber);
+      let referredBy = updated.referredBy || null;
+      let referralBoundAt = updated.referralBoundAt || null;
+      let referralEarningsOWC = Math.round(Number(updated.referralEarningsOWC) || 0);
+      let referredUsersCount = Math.round(Number(updated.referredUsersCount) || 0);
+      let autoPayoutEnabled = Boolean(updated.autoPayoutEnabled);
+      let autoPayoutMethod = updated.autoPayoutMethod || 'telebirr';
+      let autoPayoutAccount = updated.autoPayoutAccount || '';
       if (oldKey && oldKey !== newKey) {
         const prevRes = await client.query(
-          `SELECT balance_etb, balance_usd, balance_owc, earned_gift_owc, vip_tier, vip_expires_at, royalty_points FROM users WHERE phone_number = $1 FOR UPDATE`,
+          `SELECT balance_etb, balance_usd, balance_owc, earned_gift_owc, vip_tier, vip_expires_at, royalty_points, referral_code, referred_by, referral_bound_at, referral_earnings_owc, referred_users_count, auto_payout_enabled, auto_payout_method, auto_payout_account FROM users WHERE phone_number = $1 FOR UPDATE`,
           [oldKey]
         );
         if (prevRes.rows.length > 0) {
@@ -673,6 +847,14 @@ async function repoUpdateUserProfile(oldKey: string | null, newKey: string, upda
           vipTier = (prevRes.rows[0].vip_tier as any) || 'free';
           vipExpiresAt = prevRes.rows[0].vip_expires_at ? new Date(prevRes.rows[0].vip_expires_at).toISOString() : null;
           royaltyPoints = Number(prevRes.rows[0].royalty_points) || 0;
+          referralCode = prevRes.rows[0].referral_code || referralCode;
+          referredBy = prevRes.rows[0].referred_by || null;
+          referralBoundAt = prevRes.rows[0].referral_bound_at ? new Date(prevRes.rows[0].referral_bound_at).toISOString() : null;
+          referralEarningsOWC = Number(prevRes.rows[0].referral_earnings_owc) || 0;
+          referredUsersCount = Number(prevRes.rows[0].referred_users_count) || 0;
+          autoPayoutEnabled = Boolean(prevRes.rows[0].auto_payout_enabled);
+          autoPayoutMethod = (prevRes.rows[0].auto_payout_method as any) || 'telebirr';
+          autoPayoutAccount = prevRes.rows[0].auto_payout_account || '';
         }
         await client.query(`DELETE FROM users WHERE phone_number = $1`, [oldKey]);
         await client.query(
@@ -681,8 +863,8 @@ async function repoUpdateUserProfile(oldKey: string | null, newKey: string, upda
         );
       }
       await client.query(
-        `INSERT INTO users (phone_number, password_salt, password_hash, profile_json, balance_etb, balance_usd, balance_owc, earned_gift_owc, vip_tier, vip_expires_at, royalty_points, created_at)
-         VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9, $10, $11, $12)
+        `INSERT INTO users (phone_number, password_salt, password_hash, profile_json, balance_etb, balance_usd, balance_owc, earned_gift_owc, vip_tier, vip_expires_at, royalty_points, referral_code, referred_by, referral_bound_at, referral_earnings_owc, referred_users_count, auto_payout_enabled, auto_payout_method, auto_payout_account, created_at)
+         VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
          ON CONFLICT (phone_number) DO UPDATE SET
            password_salt = EXCLUDED.password_salt,
            password_hash = EXCLUDED.password_hash,
@@ -699,6 +881,14 @@ async function repoUpdateUserProfile(oldKey: string | null, newKey: string, upda
           vipTier,
           vipExpiresAt,
           royaltyPoints,
+          referralCode,
+          referredBy,
+          referralBoundAt,
+          referralEarningsOWC,
+          referredUsersCount,
+          autoPayoutEnabled,
+          autoPayoutMethod,
+          autoPayoutAccount,
           updated.createdAt
         ]
       );
@@ -719,6 +909,14 @@ async function repoUpdateUserProfile(oldKey: string | null, newKey: string, upda
   let vipTier = updated.vipTier || 'free';
   let vipExpiresAt = updated.vipExpiresAt || null;
   let royaltyPoints = Math.round(Number(updated.royaltyPoints) || 0);
+  let referralCode = updated.referralCode || makeReferralCode(newKey, updated.profile?.idNumber);
+  let referredBy = updated.referredBy || null;
+  let referralBoundAt = updated.referralBoundAt || null;
+  let referralEarningsOWC = Math.round(Number(updated.referralEarningsOWC) || 0);
+  let referredUsersCount = Math.round(Number(updated.referredUsersCount) || 0);
+  let autoPayoutEnabled = Boolean(updated.autoPayoutEnabled);
+  let autoPayoutMethod = updated.autoPayoutMethod || 'telebirr';
+  let autoPayoutAccount = updated.autoPayoutAccount || '';
   if (oldKey && store.users[oldKey]) {
     balanceETB = Number(store.users[oldKey].balanceETB) || balanceETB;
     balanceUSD = Number(store.users[oldKey].balanceUSD) || balanceUSD;
@@ -727,6 +925,14 @@ async function repoUpdateUserProfile(oldKey: string | null, newKey: string, upda
     vipTier = store.users[oldKey].vipTier || vipTier;
     vipExpiresAt = store.users[oldKey].vipExpiresAt || vipExpiresAt;
     royaltyPoints = Number(store.users[oldKey].royaltyPoints) || royaltyPoints;
+    referralCode = store.users[oldKey].referralCode || referralCode;
+    referredBy = store.users[oldKey].referredBy ?? referredBy;
+    referralBoundAt = store.users[oldKey].referralBoundAt ?? referralBoundAt;
+    referralEarningsOWC = Number(store.users[oldKey].referralEarningsOWC) || referralEarningsOWC;
+    referredUsersCount = Number(store.users[oldKey].referredUsersCount) || referredUsersCount;
+    autoPayoutEnabled = Boolean(store.users[oldKey].autoPayoutEnabled);
+    autoPayoutMethod = store.users[oldKey].autoPayoutMethod || autoPayoutMethod;
+    autoPayoutAccount = store.users[oldKey].autoPayoutAccount || autoPayoutAccount;
     if (oldKey !== newKey) {
       delete store.users[oldKey];
       for (const s of Object.values(store.sessions)) {
@@ -745,7 +951,15 @@ async function repoUpdateUserProfile(oldKey: string | null, newKey: string, upda
     earnedGiftOWC,
     vipTier,
     vipExpiresAt,
-    royaltyPoints
+    royaltyPoints,
+    referralCode,
+    referredBy,
+    referralBoundAt,
+    referralEarningsOWC,
+    referredUsersCount,
+    autoPayoutEnabled,
+    autoPayoutMethod,
+    autoPayoutAccount
   };
   schedulePersist();
 }
@@ -943,7 +1157,7 @@ async function repoGetWallet(userKey: string): Promise<WalletState> {
   if (dbReady && dbPool) {
     const [uRes, tRes] = await Promise.all([
       dbPool.query(
-        `SELECT balance_etb, balance_usd, balance_owc, earned_gift_owc, vip_tier, vip_expires_at, royalty_points FROM users WHERE phone_number = $1 LIMIT 1`,
+        `SELECT profile_json, balance_etb, balance_usd, balance_owc, earned_gift_owc, vip_tier, vip_expires_at, royalty_points, referral_code, referred_by, referral_bound_at, referral_earnings_owc, referred_users_count, auto_payout_enabled, auto_payout_method, auto_payout_account FROM users WHERE phone_number = $1 LIMIT 1`,
         [userKey]
       ),
       dbPool.query(`SELECT builder_reserve_etb FROM platform_treasury WHERE id = 'sovereign' LIMIT 1`)
@@ -955,15 +1169,31 @@ async function repoGetWallet(userKey: string): Promise<WalletState> {
       typeof uRow.balance_owc === 'number' && (uRow.balance_owc > 0 || balanceETB === 0)
         ? uRow.balance_owc
         : Math.round(balanceETB / 1.2);
+    const earnedGiftOWC = Number(uRow.earned_gift_owc) || 0;
+    const vipTier = (uRow.vip_tier as 'free' | 'plus' | 'vip') || 'free';
     return {
       balanceETB,
       balanceUSD: Number(uRow.balance_usd) || Number((balanceOWC / 100).toFixed(2)),
       balanceOWC,
-      earnedGiftOWC: Number(uRow.earned_gift_owc) || 0,
-      vipTier: (uRow.vip_tier as 'free' | 'plus' | 'vip') || 'free',
+      earnedGiftOWC,
+      vipTier,
       vipExpiresAt: uRow.vip_expires_at ? new Date(uRow.vip_expires_at).toISOString() : null,
       royaltyPoints: Number(uRow.royalty_points) || 0,
-      builderReserveETB: Number(tRow.builder_reserve_etb) || 0
+      builderReserveETB: Number(tRow.builder_reserve_etb) || 0,
+      creatorTier: getCreatorTierInfo(vipTier, earnedGiftOWC),
+      referral: {
+        referralCode: uRow.referral_code || makeReferralCode(userKey, uRow.profile_json?.idNumber),
+        referredBy: uRow.referred_by || null,
+        referralBoundAt: uRow.referral_bound_at ? new Date(uRow.referral_bound_at).toISOString() : null,
+        referralEarningsOWC: Number(uRow.referral_earnings_owc) || 0,
+        referredUsersCount: Number(uRow.referred_users_count) || 0
+      },
+      autoPayout: {
+        enabled: Boolean(uRow.auto_payout_enabled),
+        method: (uRow.auto_payout_method as any) || 'telebirr',
+        accountDetail: uRow.auto_payout_account || '',
+        nextFridayISO: getNextFridayISO()
+      }
     };
   }
   const u = store.users[userKey];
@@ -972,15 +1202,31 @@ async function repoGetWallet(userKey: string): Promise<WalletState> {
     typeof u?.balanceOWC === 'number'
       ? u.balanceOWC
       : Math.round(balanceETB / 1.2);
+  const earnedGiftOWC = Number(u?.earnedGiftOWC) || 0;
+  const vipTier = u?.vipTier || 'free';
   return {
     balanceETB,
     balanceUSD: Number(u?.balanceUSD) || Number((balanceOWC / 100).toFixed(2)),
     balanceOWC,
-    earnedGiftOWC: Number(u?.earnedGiftOWC) || 0,
-    vipTier: u?.vipTier || 'free',
+    earnedGiftOWC,
+    vipTier,
     vipExpiresAt: u?.vipExpiresAt || null,
     royaltyPoints: Number(u?.royaltyPoints) || 0,
-    builderReserveETB: Number(store.builderReserveETB) || 0
+    builderReserveETB: Number(store.builderReserveETB) || 0,
+    creatorTier: getCreatorTierInfo(vipTier, earnedGiftOWC),
+    referral: {
+      referralCode: u?.referralCode || makeReferralCode(userKey, u?.profile?.idNumber),
+      referredBy: u?.referredBy || null,
+      referralBoundAt: u?.referralBoundAt || null,
+      referralEarningsOWC: Number(u?.referralEarningsOWC) || 0,
+      referredUsersCount: Number(u?.referredUsersCount) || 0
+    },
+    autoPayout: {
+      enabled: Boolean(u?.autoPayoutEnabled),
+      method: u?.autoPayoutMethod || 'telebirr',
+      accountDetail: u?.autoPayoutAccount || '',
+      nextFridayISO: getNextFridayISO()
+    }
   };
 }
 
@@ -1017,23 +1263,39 @@ async function repoApplyWalletTransaction(params: {
   coinsOWC?: number;
   packageId?: string;
   vipTier?: 'plus' | 'vip';
+  coHostAccount?: string;
+  coHostPercent?: number;
   source: string;
   gateway: string;
   txId?: string;
-}): Promise<{ ok: true; wallet: WalletState; transaction?: StoredAuditTx } | { ok: false; status: number; error: string }> {
+}): Promise<
+  | {
+      ok: true;
+      wallet: WalletState;
+      transaction?: StoredAuditTx;
+      meta?: {
+        creatorPercent?: number;
+        platformPercent?: number;
+        coHostCreditedOWC?: number;
+        referralCreditedOWC?: number;
+      };
+    }
+  | { ok: false; status: number; error: string }
+> {
   const { userKey, type, source, gateway } = params;
   const gross = Math.round(Number(params.amount) || 0);
   const pts = Math.round(Number(params.points) || 0);
   const coinsReq = Math.round(Number(params.coinsOWC) || 0);
   const txId = params.txId || `TX-${Date.now().toString().slice(-6)}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
   const timestamp = new Date().toISOString().replace('T', ' ').slice(0, 19);
+  const NINETY_DAYS_MS = 90 * 24 * 60 * 60 * 1000;
 
   if (dbReady && dbPool) {
     const client = await dbPool.connect();
     try {
       await client.query('BEGIN');
       const uRes = await client.query(
-        `SELECT balance_etb, balance_usd, balance_owc, earned_gift_owc, vip_tier, vip_expires_at, royalty_points FROM users WHERE phone_number = $1 FOR UPDATE`,
+        `SELECT profile_json, balance_etb, balance_usd, balance_owc, earned_gift_owc, vip_tier, vip_expires_at, royalty_points, referral_code, referred_by, referral_bound_at, referral_earnings_owc, referred_users_count, auto_payout_enabled, auto_payout_method, auto_payout_account FROM users WHERE phone_number = $1 FOR UPDATE`,
         [userKey]
       );
       if (uRes.rows.length === 0) {
@@ -1050,21 +1312,66 @@ async function repoApplyWalletTransaction(params: {
         }
       }
 
-      let balanceETB = Number(uRes.rows[0].balance_etb) || 0;
+      const row = uRes.rows[0];
+      let balanceETB = Number(row.balance_etb) || 0;
       let balanceOWC =
-        typeof uRes.rows[0].balance_owc === 'number' && (uRes.rows[0].balance_owc > 0 || balanceETB === 0)
-          ? Number(uRes.rows[0].balance_owc)
+        typeof row.balance_owc === 'number' && (row.balance_owc > 0 || balanceETB === 0)
+          ? Number(row.balance_owc)
           : Math.round(balanceETB / 1.2);
       let balanceUSD = Number((balanceOWC / 100).toFixed(2));
-      let earnedGiftOWC = Number(uRes.rows[0].earned_gift_owc) || 0;
-      let vipTier: 'free' | 'plus' | 'vip' = (uRes.rows[0].vip_tier as any) || 'free';
-      let vipExpiresAt: string | null = uRes.rows[0].vip_expires_at ? new Date(uRes.rows[0].vip_expires_at).toISOString() : null;
-      let royaltyPoints = Number(uRes.rows[0].royalty_points) || 0;
+      let earnedGiftOWC = Number(row.earned_gift_owc) || 0;
+      let vipTier: 'free' | 'plus' | 'vip' = (row.vip_tier as any) || 'free';
+      let vipExpiresAt: string | null = row.vip_expires_at ? new Date(row.vip_expires_at).toISOString() : null;
+      let royaltyPoints = Number(row.royalty_points) || 0;
+      const referralCode = row.referral_code || makeReferralCode(userKey, row.profile_json?.idNumber);
+      const referredBy: string | null = row.referred_by || null;
+      const referralBoundAt: string | null = row.referral_bound_at ? new Date(row.referral_bound_at).toISOString() : null;
+      const referralEarningsOWC = Number(row.referral_earnings_owc) || 0;
+      const referredUsersCount = Number(row.referred_users_count) || 0;
+      const autoPayoutEnabled = Boolean(row.auto_payout_enabled);
+      const autoPayoutMethod = (row.auto_payout_method as any) || 'telebirr';
+      const autoPayoutAccount = row.auto_payout_account || '';
+
       let auditGross = gross;
-      let memberShareETB = Math.round(gross * 0.80);
-      let bankReserveETB = Math.round(gross * 0.10);
-      let developerShareETB = Math.round(gross * 0.10);
+      let memberShareETB = Math.round(gross * 0.70);
+      let bankReserveETB = Math.round(gross * 0.15);
+      let developerShareETB = Math.round(gross * 0.15);
       let createAudit = true;
+      let usedCreatorPercent: number | undefined;
+      let usedPlatformPercent: number | undefined;
+      let coHostCreditedOWC = 0;
+      let referralCreditedOWC = 0;
+
+      const applyReferralCommission = async (paidETB: number) => {
+        if (!referredBy || referredBy === userKey || !referralBoundAt || paidETB <= 0) return;
+        const elapsed = Date.now() - new Date(referralBoundAt).getTime();
+        if (!Number.isFinite(elapsed) || elapsed < 0 || elapsed > NINETY_DAYS_MS) return;
+        const refBonusETB = Math.round(paidETB * 0.05);
+        const refBonusOWC = Math.max(1, Math.round(refBonusETB / 1.2));
+        const refRes = await client.query(
+          `SELECT balance_owc, referral_earnings_owc FROM users WHERE phone_number = $1 FOR UPDATE`,
+          [referredBy]
+        );
+        if (refRes.rows.length > 0) {
+          const nextRefOWC = (Number(refRes.rows[0].balance_owc) || 0) + refBonusOWC;
+          const nextRefETB = Math.round(nextRefOWC * 1.2);
+          const nextRefUSD = Number((nextRefOWC / 100).toFixed(2));
+          const nextRefEarned = (Number(refRes.rows[0].referral_earnings_owc) || 0) + refBonusOWC;
+          await client.query(
+            `UPDATE users SET balance_owc = $1, balance_etb = $2, balance_usd = $3, referral_earnings_owc = $4 WHERE phone_number = $5`,
+            [nextRefOWC, nextRefETB, nextRefUSD, nextRefEarned, referredBy]
+          );
+          // Deduct 5% referral bonus strictly from Platform's 30% fee (never creator's 70%)
+          if (developerShareETB >= refBonusETB) {
+            developerShareETB -= refBonusETB;
+          } else {
+            const overflow = refBonusETB - developerShareETB;
+            developerShareETB = 0;
+            bankReserveETB = Math.max(0, bankReserveETB - overflow);
+          }
+          referralCreditedOWC = refBonusOWC;
+        }
+      };
 
       switch (type) {
         case 'deposit': {
@@ -1090,9 +1397,10 @@ async function repoApplyWalletTransaction(params: {
           balanceETB = Math.round(balanceOWC * 1.2);
           balanceUSD = Number((balanceOWC / 100).toFixed(2));
           auditGross = paidETB;
-          memberShareETB = Math.round(paidETB * 0.80);
-          bankReserveETB = Math.round(paidETB * 0.10);
-          developerShareETB = Math.round(paidETB * 0.10);
+          memberShareETB = Math.round(paidETB * 0.70);
+          bankReserveETB = Math.round(paidETB * 0.15);
+          developerShareETB = Math.round(paidETB * 0.15);
+          await applyReferralCommission(paidETB);
           break;
         }
         case 'subscribe_vip': {
@@ -1104,9 +1412,10 @@ async function repoApplyWalletTransaction(params: {
           vipTier = plan.vipTier;
           vipExpiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
           auditGross = plan.priceETB;
-          memberShareETB = Math.round(plan.priceETB * 0.80);
-          bankReserveETB = Math.round(plan.priceETB * 0.10);
-          developerShareETB = Math.round(plan.priceETB * 0.10);
+          memberShareETB = Math.round(plan.priceETB * 0.70);
+          bankReserveETB = Math.round(plan.priceETB * 0.15);
+          developerShareETB = Math.round(plan.priceETB * 0.15);
+          await applyReferralCommission(plan.priceETB);
           break;
         }
         case 'earn_gift': {
@@ -1130,12 +1439,41 @@ async function repoApplyWalletTransaction(params: {
             await client.query('ROLLBACK');
             return { ok: false, status: 409, error: 'በቂ የተከማቸ የስጦታ OWC የለዎትም (Insufficient earned gift coins).' };
           }
+          const tierBefore = getCreatorTierInfo(vipTier, earnedGiftOWC);
+          usedCreatorPercent = tierBefore.creatorPercent;
+          usedPlatformPercent = tierBefore.platformPercent;
           earnedGiftOWC -= withdrawCoins;
+
           const grossETB = Math.round(withdrawCoins * 1.2);
           auditGross = grossETB;
-          memberShareETB = Math.round(grossETB * 0.70);
-          bankReserveETB = Math.round(grossETB * 0.15);
-          developerShareETB = Math.round(grossETB * 0.15);
+          memberShareETB = Math.round(grossETB * (tierBefore.creatorPercent / 100));
+          const platformTotalETB = Math.max(0, grossETB - memberShareETB);
+          bankReserveETB = Math.round(platformTotalETB * 0.50);
+          developerShareETB = platformTotalETB - bankReserveETB;
+
+          const coHostClean = String(params.coHostAccount || '').trim();
+          const rawCoPct = Math.round(Number(params.coHostPercent) || 0);
+          if (coHostClean && rawCoPct > 0) {
+            const coPct = Math.min(25, Math.min(tierBefore.creatorPercent - 10, rawCoPct));
+            const coHostCoins = Math.round(withdrawCoins * (coPct / 100));
+            if (coHostCoins > 0) {
+              coHostCreditedOWC = coHostCoins;
+              const coTarget = await client.query(
+                `SELECT phone_number FROM users
+                 WHERE UPPER(COALESCE(referral_code, '')) = $1
+                    OR UPPER(COALESCE(profile_json->>'idNumber', '')) = $1
+                    OR phone_number = $2
+                 LIMIT 1`,
+                [coHostClean.toUpperCase(), coHostClean.replace(/[\s\-()]/g, '').toLowerCase()]
+              );
+              if (coTarget.rows.length > 0 && coTarget.rows[0].phone_number !== userKey) {
+                await client.query(
+                  `UPDATE users SET earned_gift_owc = earned_gift_owc + $1 WHERE phone_number = $2`,
+                  [coHostCoins, coTarget.rows[0].phone_number]
+                );
+              }
+            }
+          }
           break;
         }
         case 'withdraw':
@@ -1177,15 +1515,15 @@ async function repoApplyWalletTransaction(params: {
             await client.query('ROLLBACK');
             return { ok: false, status: 400, error: 'Invalid royalty points amount.' };
           }
-          const bonusOWC = Math.round(pts * 0.80);
+          const bonusOWC = Math.round(pts * 0.70);
           royaltyPoints += pts;
           balanceOWC += bonusOWC;
           balanceETB = Math.round(balanceOWC * 1.2);
           balanceUSD = Number((balanceOWC / 100).toFixed(2));
           auditGross = pts;
           memberShareETB = bonusOWC;
-          bankReserveETB = Math.round(pts * 0.10);
-          developerShareETB = Math.round(bonusOWC * 0.10);
+          bankReserveETB = Math.round(pts * 0.15);
+          developerShareETB = Math.round(pts * 0.15);
           createAudit = bonusOWC > 0;
           break;
         }
@@ -1278,9 +1616,29 @@ async function repoApplyWalletTransaction(params: {
           vipTier,
           vipExpiresAt,
           royaltyPoints,
-          builderReserveETB
+          builderReserveETB,
+          creatorTier: getCreatorTierInfo(vipTier, earnedGiftOWC),
+          referral: {
+            referralCode,
+            referredBy,
+            referralBoundAt,
+            referralEarningsOWC,
+            referredUsersCount
+          },
+          autoPayout: {
+            enabled: autoPayoutEnabled,
+            method: autoPayoutMethod,
+            accountDetail: autoPayoutAccount,
+            nextFridayISO: getNextFridayISO()
+          }
         },
-        transaction
+        transaction,
+        meta: {
+          creatorPercent: usedCreatorPercent,
+          platformPercent: usedPlatformPercent,
+          coHostCreditedOWC,
+          referralCreditedOWC
+        }
       };
     } catch (err) {
       await client.query('ROLLBACK').catch(() => {});
@@ -1309,11 +1667,43 @@ async function repoApplyWalletTransaction(params: {
   let vipTier: 'free' | 'plus' | 'vip' = u.vipTier || 'free';
   let vipExpiresAt: string | null = u.vipExpiresAt || null;
   let royaltyPoints = Number(u.royaltyPoints) || 0;
+  const referralCode = u.referralCode || makeReferralCode(userKey, u.profile?.idNumber);
+  u.referralCode = referralCode;
+
   let auditGross = gross;
-  let memberShareETB = Math.round(gross * 0.80);
-  let bankReserveETB = Math.round(gross * 0.10);
-  let developerShareETB = Math.round(gross * 0.10);
+  let memberShareETB = Math.round(gross * 0.70);
+  let bankReserveETB = Math.round(gross * 0.15);
+  let developerShareETB = Math.round(gross * 0.15);
   let createAudit = true;
+  let usedCreatorPercent: number | undefined;
+  let usedPlatformPercent: number | undefined;
+  let coHostCreditedOWC = 0;
+  let referralCreditedOWC = 0;
+
+  const applyReferralCommissionJson = (paidETB: number) => {
+    const refKey = u.referredBy;
+    const boundAt = u.referralBoundAt;
+    if (!refKey || refKey === userKey || !boundAt || paidETB <= 0) return;
+    const elapsed = Date.now() - new Date(boundAt).getTime();
+    if (!Number.isFinite(elapsed) || elapsed < 0 || elapsed > NINETY_DAYS_MS) return;
+    const refUser = store.users[refKey];
+    if (!refUser) return;
+    const refBonusETB = Math.round(paidETB * 0.05);
+    const refBonusOWC = Math.max(1, Math.round(refBonusETB / 1.2));
+    const nextRefOWC = (Number(refUser.balanceOWC) || 0) + refBonusOWC;
+    refUser.balanceOWC = nextRefOWC;
+    refUser.balanceETB = Math.round(nextRefOWC * 1.2);
+    refUser.balanceUSD = Number((nextRefOWC / 100).toFixed(2));
+    refUser.referralEarningsOWC = (Number(refUser.referralEarningsOWC) || 0) + refBonusOWC;
+    if (developerShareETB >= refBonusETB) {
+      developerShareETB -= refBonusETB;
+    } else {
+      const overflow = refBonusETB - developerShareETB;
+      developerShareETB = 0;
+      bankReserveETB = Math.max(0, bankReserveETB - overflow);
+    }
+    referralCreditedOWC = refBonusOWC;
+  };
 
   switch (type) {
     case 'deposit': {
@@ -1335,9 +1725,10 @@ async function repoApplyWalletTransaction(params: {
       balanceETB = Math.round(balanceOWC * 1.2);
       balanceUSD = Number((balanceOWC / 100).toFixed(2));
       auditGross = paidETB;
-      memberShareETB = Math.round(paidETB * 0.80);
-      bankReserveETB = Math.round(paidETB * 0.10);
-      developerShareETB = Math.round(paidETB * 0.10);
+      memberShareETB = Math.round(paidETB * 0.70);
+      bankReserveETB = Math.round(paidETB * 0.15);
+      developerShareETB = Math.round(paidETB * 0.15);
+      applyReferralCommissionJson(paidETB);
       break;
     }
     case 'subscribe_vip': {
@@ -1346,9 +1737,10 @@ async function repoApplyWalletTransaction(params: {
       vipTier = plan.vipTier;
       vipExpiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
       auditGross = plan.priceETB;
-      memberShareETB = Math.round(plan.priceETB * 0.80);
-      bankReserveETB = Math.round(plan.priceETB * 0.10);
-      developerShareETB = Math.round(plan.priceETB * 0.10);
+      memberShareETB = Math.round(plan.priceETB * 0.70);
+      bankReserveETB = Math.round(plan.priceETB * 0.15);
+      developerShareETB = Math.round(plan.priceETB * 0.15);
+      applyReferralCommissionJson(plan.priceETB);
       break;
     }
     case 'earn_gift': {
@@ -1367,12 +1759,38 @@ async function repoApplyWalletTransaction(params: {
       if (earnedGiftOWC < withdrawCoins) {
         return { ok: false, status: 409, error: 'በቂ የተከማቸ የስጦታ OWC የለዎትም (Insufficient earned gift coins).' };
       }
+      const tierBefore = getCreatorTierInfo(vipTier, earnedGiftOWC);
+      usedCreatorPercent = tierBefore.creatorPercent;
+      usedPlatformPercent = tierBefore.platformPercent;
       earnedGiftOWC -= withdrawCoins;
+
       const grossETB = Math.round(withdrawCoins * 1.2);
       auditGross = grossETB;
-      memberShareETB = Math.round(grossETB * 0.70);
-      bankReserveETB = Math.round(grossETB * 0.15);
-      developerShareETB = Math.round(grossETB * 0.15);
+      memberShareETB = Math.round(grossETB * (tierBefore.creatorPercent / 100));
+      const platformTotalETB = Math.max(0, grossETB - memberShareETB);
+      bankReserveETB = Math.round(platformTotalETB * 0.50);
+      developerShareETB = platformTotalETB - bankReserveETB;
+
+      const coHostClean = String(params.coHostAccount || '').trim();
+      const rawCoPct = Math.round(Number(params.coHostPercent) || 0);
+      if (coHostClean && rawCoPct > 0) {
+        const coPct = Math.min(25, Math.min(tierBefore.creatorPercent - 10, rawCoPct));
+        const coHostCoins = Math.round(withdrawCoins * (coPct / 100));
+        if (coHostCoins > 0) {
+          coHostCreditedOWC = coHostCoins;
+          const upper = coHostClean.toUpperCase();
+          const normPhone = coHostClean.replace(/[\s\-()]/g, '').toLowerCase();
+          for (const [k, cand] of Object.entries(store.users)) {
+            if (k === userKey) continue;
+            const candCode = (cand.referralCode || makeReferralCode(k, cand.profile?.idNumber)).toUpperCase();
+            const candId = String(cand.profile?.idNumber || '').toUpperCase();
+            if (candCode === upper || candId === upper || k.toLowerCase() === normPhone) {
+              cand.earnedGiftOWC = (Number(cand.earnedGiftOWC) || 0) + coHostCoins;
+              break;
+            }
+          }
+        }
+      }
       break;
     }
     case 'withdraw':
@@ -1404,15 +1822,15 @@ async function repoApplyWalletTransaction(params: {
     }
     case 'add_royalty': {
       if (pts <= 0 || pts > 10000) return { ok: false, status: 400, error: 'Invalid royalty points amount.' };
-      const bonusOWC = Math.round(pts * 0.80);
+      const bonusOWC = Math.round(pts * 0.70);
       royaltyPoints += pts;
       balanceOWC += bonusOWC;
       balanceETB = Math.round(balanceOWC * 1.2);
       balanceUSD = Number((balanceOWC / 100).toFixed(2));
       auditGross = pts;
       memberShareETB = bonusOWC;
-      bankReserveETB = Math.round(pts * 0.10);
-      developerShareETB = Math.round(bonusOWC * 0.10);
+      bankReserveETB = Math.round(pts * 0.15);
+      developerShareETB = Math.round(pts * 0.15);
       createAudit = bonusOWC > 0;
       break;
     }
@@ -1467,9 +1885,29 @@ async function repoApplyWalletTransaction(params: {
       vipTier,
       vipExpiresAt,
       royaltyPoints,
-      builderReserveETB: Number(store.builderReserveETB) || 0
+      builderReserveETB: Number(store.builderReserveETB) || 0,
+      creatorTier: getCreatorTierInfo(vipTier, earnedGiftOWC),
+      referral: {
+        referralCode,
+        referredBy: u.referredBy || null,
+        referralBoundAt: u.referralBoundAt || null,
+        referralEarningsOWC: Number(u.referralEarningsOWC) || 0,
+        referredUsersCount: Number(u.referredUsersCount) || 0
+      },
+      autoPayout: {
+        enabled: Boolean(u.autoPayoutEnabled),
+        method: u.autoPayoutMethod || 'telebirr',
+        accountDetail: u.autoPayoutAccount || '',
+        nextFridayISO: getNextFridayISO()
+      }
     },
-    transaction
+    transaction,
+    meta: {
+      creatorPercent: usedCreatorPercent,
+      platformPercent: usedPlatformPercent,
+      coHostCreditedOWC,
+      referralCreditedOWC
+    }
   };
 }
 
@@ -3006,7 +3444,7 @@ app.put('/api/auth/profile', requireUserAuth, async (req: Request, res: Response
 
 // ---------------------------------------------------------------------------
 // Server-Verified Financial Wallet Endpoints (/api/wallet*)
-// Enforces 80% Member / 10% Bank Reserve / 10% Founder (CBE 1000167413618)
+// Enforces 70% Creator/Member Share / 30% Platform, Gateway & Architect Reserve (CBE 1000167413618)
 // ---------------------------------------------------------------------------
 app.get('/api/wallet', requireUserAuth, async (req: Request, res: Response) => {
   try {
@@ -3086,7 +3524,7 @@ app.post('/api/wallet/transaction', requireUserAuth, async (req: Request, res: R
   }
 });
 
-// Multi-Region Checkout Endpoint (Chapa / Lemon Squeezy / NOWPayments + Simulated Test Mode)
+// Multi-Region Checkout Endpoint (Chapa / Lemon Squeezy / NOWPayments / Direct P2P + Simulated Test Mode)
 app.post('/api/wallet/checkout', requireUserAuth, async (req: Request, res: Response) => {
   try {
     const sess = (req as any).authSession;
@@ -3096,13 +3534,19 @@ app.post('/api/wallet/checkout', requireUserAuth, async (req: Request, res: Resp
       vipTier,
       gateway = 'chapa',
       subMethod = 'telebirr',
+      receiptRef = '',
       simulatedTest = false
     } = req.body || {};
 
     if (itemType !== 'coins' && itemType !== 'vip') {
       return res.status(400).json({ error: 'Invalid checkout itemType.' });
     }
-    if (gateway !== 'chapa' && gateway !== 'lemonsqueezy' && gateway !== 'nowpayments') {
+    if (
+      gateway !== 'chapa' &&
+      gateway !== 'lemonsqueezy' &&
+      gateway !== 'nowpayments' &&
+      gateway !== 'direct_p2p'
+    ) {
       return res.status(400).json({ error: 'Unsupported payment gateway.' });
     }
 
@@ -3119,12 +3563,15 @@ app.post('/api/wallet/checkout', requireUserAuth, async (req: Request, res: Resp
       return res.status(400).json({ error: 'Invalid package or subscription tier.' });
     }
 
+    const cleanReceiptRef = String(receiptRef || '').trim().slice(0, 64);
     const gatewayLabel =
       gateway === 'chapa'
         ? `Chapa (${String(subMethod).slice(0, 24)})`
         : gateway === 'lemonsqueezy'
         ? `Lemon Squeezy / Stripe (${String(subMethod).slice(0, 24)})`
-        : `NOWPayments Crypto (${String(subMethod).slice(0, 24)})`;
+        : gateway === 'nowpayments'
+        ? `NOWPayments Crypto (${String(subMethod).slice(0, 24)})`
+        : `Direct P2P (${String(subMethod).slice(0, 24)}${cleanReceiptRef ? ` · Ref: ${cleanReceiptRef}` : ''})`;
 
     // Check whether live server-side gateway secrets are configured
     const chapaSecretKey = process.env.CHAPA_SECRET_KEY || '';
@@ -3183,7 +3630,7 @@ app.post('/api/wallet/checkout', requireUserAuth, async (req: Request, res: Resp
       return res.status(502).json({ error: 'Chapa checkout initialization failed. Please try again.' });
     }
 
-    if (!simulatedTest && isGatewayConfigured) {
+    if (!simulatedTest && gateway !== 'direct_p2p' && isGatewayConfigured) {
       return res.status(400).json({
         error: 'Please complete live payment through the external gateway or switch to Test Mode.'
       });
@@ -3197,24 +3644,36 @@ app.post('/api/wallet/checkout', requireUserAuth, async (req: Request, res: Resp
       packageId: pkg ? packageId : undefined,
       vipTier: plan ? plan.vipTier : undefined,
       source: pkg ? `Coin Top-Up: ${pkg.label}` : `VIP Subscription: ${plan!.label}`,
-      gateway: simulatedTest ? `Test Checkout · ${gatewayLabel}` : gatewayLabel
+      gateway: simulatedTest && gateway !== 'direct_p2p' ? `Test Checkout · ${gatewayLabel}` : gatewayLabel
     });
 
     if (!result.ok) {
       return res.status(result.status).json({ error: result.error });
     }
-    return res.json({ status: 'completed', wallet: result.wallet, transaction: result.transaction });
+    return res.json({
+      status: 'completed',
+      wallet: result.wallet,
+      transaction: result.transaction,
+      meta: result.meta
+    });
   } catch (err: any) {
     console.error('[Wallet Checkout Error]', err?.message || err);
     return res.status(500).json({ error: 'Checkout processing failed.' });
   }
 });
 
-// Creator Payout Endpoint (70% Creator Share / 30% Platform Fee, Minimum 1,000 OWC)
+// Creator Payout Endpoint (Dynamic Performance Tiers 70/75/80 + Optional Co-Host Split, Min 1,000 OWC)
 app.post('/api/wallet/creator-withdraw', requireUserAuth, async (req: Request, res: Response) => {
   try {
     const sess = (req as any).authSession;
-    const { coinsOWC, method, accountDetail, currency = 'ETB' } = req.body || {};
+    const {
+      coinsOWC,
+      method,
+      accountDetail,
+      currency = 'ETB',
+      coHostAccount = '',
+      coHostPercent = 0
+    } = req.body || {};
     const numCoins = Math.round(Number(coinsOWC) || 0);
     if (!Number.isFinite(numCoins) || numCoins < 1000) {
       return res.status(400).json({ error: 'Minimum withdrawal is 1,000 OWC ($10 USD / 1,200 ETB).' });
@@ -3227,22 +3686,138 @@ app.post('/api/wallet/creator-withdraw', requireUserAuth, async (req: Request, r
       return res.status(400).json({ error: 'Please provide a valid payout account or phone number.' });
     }
 
+    const cleanCoHost = String(coHostAccount || '').trim().slice(0, 80);
+    const numCoHostPct = Math.max(0, Math.min(25, Math.round(Number(coHostPercent) || 0)));
+    const sourceSuffix =
+      cleanCoHost && numCoHostPct > 0
+        ? ` + Co-Host ${numCoHostPct}% -> ${cleanCoHost}`
+        : '';
+
     const result = await repoApplyWalletTransaction({
       userKey: sess.userKey,
       type: 'creator_withdraw',
       amount: Math.round(numCoins * 1.2),
       coinsOWC: numCoins,
-      source: `Creator Payout (70% Share -> ${cleanAccount})`,
+      coHostAccount: cleanCoHost || undefined,
+      coHostPercent: numCoHostPct || undefined,
+      source: `Creator Payout (${cleanAccount}${sourceSuffix})`,
       gateway: `${String(method)} (${String(currency)})`
     });
 
     if (!result.ok) {
       return res.status(result.status).json({ error: result.error });
     }
-    return res.json({ status: 'ok', wallet: result.wallet, transaction: result.transaction });
+    return res.json({
+      status: 'ok',
+      wallet: result.wallet,
+      transaction: result.transaction,
+      meta: result.meta
+    });
   } catch (err: any) {
     console.error('[Creator Withdraw Error]', err?.message || err);
     return res.status(500).json({ error: 'Creator withdrawal request failed.' });
+  }
+});
+
+// Referral Commission Binding (5% from Platform 30% Share for 90 Days)
+app.post('/api/wallet/referral/bind', requireUserAuth, async (req: Request, res: Response) => {
+  try {
+    const sess = (req as any).authSession;
+    const rawCode = String(req.body?.code || '').trim();
+    if (!rawCode || rawCode.length < 3 || rawCode.length > 80) {
+      return res.status(400).json({ error: 'እባክዎ ትክክለኛ የግብዣ ኮድ (Referral Code) ያስገቡ።' });
+    }
+
+    const current = await repoGetUser(sess.userKey);
+    if (!current) {
+      return res.status(404).json({ error: 'Account not found.' });
+    }
+    if (current.user.referredBy) {
+      const wallet = await repoGetWallet(sess.userKey);
+      return res.json({ status: 'already_bound', wallet });
+    }
+
+    const referrer = await repoResolveUserIdentifier(rawCode);
+    if (!referrer) {
+      return res.status(404).json({ error: 'ይህ የግብዣ ኮድ አልተገኘም (Referral code not found).' });
+    }
+    if (referrer.key === sess.userKey) {
+      return res.status(400).json({ error: 'የራስዎን የግብዣ ኮድ መጠቀም አይቻልም (Cannot self-refer).' });
+    }
+
+    const boundAt = new Date().toISOString();
+    if (dbReady && dbPool) {
+      const client = await dbPool.connect();
+      try {
+        await client.query('BEGIN');
+        await client.query(
+          `UPDATE users SET referred_by = $1, referral_bound_at = $2 WHERE phone_number = $3 AND referred_by IS NULL`,
+          [referrer.key, boundAt, sess.userKey]
+        );
+        await client.query(
+          `UPDATE users SET referred_users_count = COALESCE(referred_users_count, 0) + 1 WHERE phone_number = $1`,
+          [referrer.key]
+        );
+        await client.query('COMMIT');
+      } catch (e) {
+        await client.query('ROLLBACK').catch(() => {});
+        throw e;
+      } finally {
+        client.release();
+      }
+    } else {
+      current.user.referredBy = referrer.key;
+      current.user.referralBoundAt = boundAt;
+      referrer.user.referredUsersCount = (Number(referrer.user.referredUsersCount) || 0) + 1;
+      schedulePersist();
+    }
+
+    const wallet = await repoGetWallet(sess.userKey);
+    return res.json({
+      status: 'ok',
+      wallet,
+      referrerCode: referrer.user.referralCode || makeReferralCode(referrer.key, referrer.user.profile?.idNumber)
+    });
+  } catch (err: any) {
+    console.error('[Referral Bind Error]', err?.message || err);
+    return res.status(500).json({ error: 'Failed to bind referral code.' });
+  }
+});
+
+// Scheduled Weekly Friday Auto-Payout Settings (>= 1,000 OWC)
+app.post('/api/wallet/auto-payout', requireUserAuth, async (req: Request, res: Response) => {
+  try {
+    const sess = (req as any).authSession;
+    const enabled = Boolean(req.body?.enabled);
+    const method = req.body?.method;
+    const accountDetail = String(req.body?.accountDetail || '').trim().slice(0, 100);
+
+    if (method !== 'telebirr' && method !== 'ethiopian_bank' && method !== 'payoneer') {
+      return res.status(400).json({ error: 'Invalid payout method.' });
+    }
+    if (enabled && accountDetail.length < 4) {
+      return res.status(400).json({ error: 'አውቶማቲክ ክፍያ ለማብራት ትክክለኛ የቴሌብር/ባንክ/Payoneer አካውንት ያስገቡ።' });
+    }
+
+    if (dbReady && dbPool) {
+      await dbPool.query(
+        `UPDATE users SET auto_payout_enabled = $1, auto_payout_method = $2, auto_payout_account = $3 WHERE phone_number = $4`,
+        [enabled, method, accountDetail, sess.userKey]
+      );
+    } else {
+      const u = store.users[sess.userKey];
+      if (!u) return res.status(404).json({ error: 'Account not found.' });
+      u.autoPayoutEnabled = enabled;
+      u.autoPayoutMethod = method;
+      u.autoPayoutAccount = accountDetail;
+      schedulePersist();
+    }
+
+    const wallet = await repoGetWallet(sess.userKey);
+    return res.json({ status: 'ok', wallet });
+  } catch (err: any) {
+    console.error('[Auto-Payout Settings Error]', err?.message || err);
+    return res.status(500).json({ error: 'Failed to update weekly auto-payout settings.' });
   }
 });
 
@@ -4292,9 +4867,9 @@ app.post('/api/audit/transaction', requireUserAuth, async (req: Request, res: Re
     source: String(source),
     gateway: String(gateway),
     grossETB: amount,
-    memberShareETB: Math.round(amount * 0.80),
-    bankReserveETB: Math.round(amount * 0.10),
-    developerShareETB: Math.round(amount * 0.10),
+    memberShareETB: Math.round(amount * 0.70),
+    bankReserveETB: Math.round(amount * 0.15),
+    developerShareETB: Math.round(amount * 0.15),
     status: 'SETTLED'
   };
   await repoInsertAuditTransaction(tx);
@@ -4340,7 +4915,7 @@ app.post('/api/payments/chapa/initialize', requireVaultAuth, async (req: Request
         return_url: `${appUrl}/?status=success&tx_ref=${reference}`,
         customization: {
           title: 'Oneworld (Zebene Asfye)',
-          description: '10% Sovereign Reserve & Activity Contribution'
+          description: 'Oneworld Global Wallet & 70/30 Creator Platform'
         }
       })
     });
@@ -4413,9 +4988,9 @@ app.post('/api/payments/chapa/webhook', async (req: Request, res: Response) => {
             source: 'Chapa Live Payment Webhook',
             gateway: 'Chapa',
             grossETB: amount,
-            memberShareETB: Math.round(amount * 0.80),
-            bankReserveETB: Math.round(amount * 0.10),
-            developerShareETB: Math.round(amount * 0.10),
+            memberShareETB: Math.round(amount * 0.70),
+            bankReserveETB: Math.round(amount * 0.15),
+            developerShareETB: Math.round(amount * 0.15),
             status: 'SETTLED'
           });
         }
@@ -4426,9 +5001,9 @@ app.post('/api/payments/chapa/webhook', async (req: Request, res: Response) => {
           source: 'Chapa Live Payment Webhook',
           gateway: 'Chapa',
           grossETB: amount,
-          memberShareETB: Math.round(amount * 0.80),
-          bankReserveETB: Math.round(amount * 0.10),
-          developerShareETB: Math.round(amount * 0.10),
+          memberShareETB: Math.round(amount * 0.70),
+          bankReserveETB: Math.round(amount * 0.15),
+          developerShareETB: Math.round(amount * 0.15),
           status: 'SETTLED'
         });
       }

@@ -219,9 +219,34 @@ export type VipTier = 'free' | 'plus' | 'vip';
 
 export type WalletCurrency = 'ETB' | 'USD';
 
-export type PaymentRegionGateway = 'chapa' | 'lemonsqueezy' | 'nowpayments';
+export type PaymentRegionGateway = 'chapa' | 'lemonsqueezy' | 'nowpayments' | 'direct_p2p';
 
 export type CreatorPayoutMethod = 'telebirr' | 'ethiopian_bank' | 'payoneer';
+
+export interface CreatorTierInfo {
+  id: 'standard' | 'plus_silver' | 'vip_gold';
+  labelEn: string;
+  labelAm: string;
+  creatorPercent: number;
+  platformPercent: number;
+  nextTierLabelEn?: string;
+  nextTierLabelAm?: string;
+  nextTierTargetOWC?: number;
+}
+
+export interface AutoPayoutConfig {
+  enabled: boolean;
+  method: CreatorPayoutMethod;
+  accountDetail: string;
+}
+
+export interface WalletReferralInfo {
+  referralCode: string;
+  referredBy: string | null;
+  referralBoundAt: string | null;
+  referralEarningsOWC: number;
+  referredUsersCount: number;
+}
 
 export interface CoinPackage {
   id: 'starter' | 'popular' | 'pro' | 'royal';

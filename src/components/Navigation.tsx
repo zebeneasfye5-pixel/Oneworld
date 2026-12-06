@@ -72,14 +72,14 @@ export const Navigation: React.FC<NavigationProps> = ({
             <span>መመሪያና ህግ</span>
           </button>
 
-          {/* Revenue Formula 80/10/10 Modal Trigger */}
+          {/* Revenue Formula 70/30 Modal Trigger */}
           <button
             onClick={onOpenRevenueFormula}
             className="flex items-center gap-1.5 px-3 py-2 bg-slate-900/90 hover:bg-slate-800 text-slate-100 hover:text-white border border-slate-700/80 rounded-2xl text-xs font-extrabold transition-all cursor-pointer shadow-sm"
-            title="የገቢ ክፍፍል ቀመር (80% አባል · 10% ባንክ · 10% ገንቢ ዘበነ አስፍዬ)"
+            title="የገቢ ክፍፍል ቀመር (70% ፈጣሪ/አባል · 30% መድረክና ኦፕሬሽን)"
           >
             <Scale className="w-4 h-4 text-amber-400 flex-shrink-0" />
-            <span>የገቢ ቀመር (80/10/10)</span>
+            <span>የገቢ ቀመር (70/30)</span>
           </button>
 
           {/* Grand Games & Contests */}

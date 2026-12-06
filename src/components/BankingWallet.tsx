@@ -1,12 +1,15 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
+  AutoPayoutConfig,
   CoinPackage,
   CreatorPayoutMethod,
+  CreatorTierInfo,
   PaymentRegionGateway,
   TransactionRecord,
   VipMembershipPlan,
   VipTier,
-  WalletCurrency
+  WalletCurrency,
+  WalletReferralInfo
 } from '../types';
 import { INITIAL_TRANSACTIONS } from '../data/initialData';
 import confetti from 'canvas-confetti';
@@ -29,7 +32,13 @@ import {
   Gift,
   Star,
   Lock,
-  ExternalLink
+  ExternalLink,
+  Users,
+  Calendar,
+  Share2,
+  Copy,
+  Check,
+  TrendingUp
 } from 'lucide-react';
 import { ENV_CONFIG, getApiUrl } from '../config/env';
 import { getStoredSessionToken } from '../services/authStorage';
@@ -149,10 +158,20 @@ interface BankingWalletProps {
   vipTier: VipTier;
   vipExpiresAt?: string | null;
   royaltyPoints: number;
+  creatorTier?: CreatorTierInfo;
+  referralInfo?: WalletReferralInfo;
+  autoPayoutConfig?: AutoPayoutConfig & { nextFridayISO?: string };
   currentLang?: string;
   onCoinsPurchased: (coinsOWC: number, priceETB: number, gatewayLabel: string, pkgId?: string) => void;
   onVipUpgraded: (tier: 'plus' | 'vip', priceETB: number, gatewayLabel: string) => void;
-  onCreatorWithdraw: (coinsOWC: number, method: CreatorPayoutMethod, accountDetail: string, currency: WalletCurrency) => boolean;
+  onCreatorWithdraw: (
+    coinsOWC: number,
+    method: CreatorPayoutMethod,
+    accountDetail: string,
+    currency: WalletCurrency,
+    coHostAccount?: string,
+    coHostPercent?: number
+  ) => boolean;
   onConvertRoyalties: (points: number) => void;
   onWalletSynced?: (wallet: any) => void;
   onShowToast?: (msg: string) => void;
@@ -166,6 +185,9 @@ export const BankingWallet: React.FC<BankingWalletProps> = ({
   vipTier,
   vipExpiresAt,
   royaltyPoints,
+  creatorTier,
+  referralInfo,
+  autoPayoutConfig,
   currentLang = 'am',
   onCoinsPurchased,
   onVipUpgraded,
@@ -175,6 +197,39 @@ export const BankingWallet: React.FC<BankingWalletProps> = ({
   onShowToast
 }) => {
   const isAm = currentLang === 'am';
+
+  // Compute Performance Tier fallback if not yet synced
+  const effectiveTier: CreatorTierInfo = creatorTier || (
+    vipTier === 'vip' || earnedGiftOWC >= 20000
+      ? {
+          id: 'vip_gold',
+          labelEn: 'VIP Gold Creator (80/20)',
+          labelAm: 'የወርቅ VIP ፈጣሪ (80/20)',
+          creatorPercent: 80,
+          platformPercent: 20
+        }
+      : vipTier === 'plus' || earnedGiftOWC >= 5000
+      ? {
+          id: 'plus_silver',
+          labelEn: 'Silver / Plus Creator (75/25)',
+          labelAm: 'የብር / Plus ፈጣሪ (75/25)',
+          creatorPercent: 75,
+          platformPercent: 25,
+          nextTierLabelEn: 'VIP Gold (80%)',
+          nextTierLabelAm: 'ወርቅ VIP (80%)',
+          nextTierTargetOWC: 20000
+        }
+      : {
+          id: 'standard',
+          labelEn: 'Standard Creator (70/30)',
+          labelAm: 'መደበኛ ፈጣሪ (70/30)',
+          creatorPercent: 70,
+          platformPercent: 30,
+          nextTierLabelEn: 'Silver / Plus (75%)',
+          nextTierLabelAm: 'ብር / Plus (75%)',
+          nextTierTargetOWC: 5000
+        }
+  );
 
   // Currency Display Toggle: 🇪🇹 ETB (ብር) vs 🌍 USD ($)
   const [displayCurrency, setDisplayCurrency] = useState<WalletCurrency>('ETB');
@@ -192,14 +247,40 @@ export const BankingWallet: React.FC<BankingWalletProps> = ({
   const [chapaChannel, setChapaChannel] = useState<'telebirr' | 'cbe_birr' | 'awash' | 'abyssinia' | 'amole'>('telebirr');
   const [intlChannel, setIntlChannel] = useState<'visa' | 'mastercard' | 'apple_pay' | 'google_pay' | 'paypal'>('visa');
   const [cryptoChannel, setCryptoChannel] = useState<'usdt_trc20' | 'btc'>('usdt_trc20');
+  const [directP2pChannel, setDirectP2pChannel] = useState<'telebirr_p2p' | 'cbe_p2p' | 'bank_p2p'>('telebirr_p2p');
+  const [directReceiptRef, setDirectReceiptRef] = useState<string>('');
   const [isTestMode, setIsTestMode] = useState<boolean>(true);
   const [isProcessingCheckout, setIsProcessingCheckout] = useState<boolean>(false);
+
+  // Referral Binding State
+  const [refCodeInput, setRefCodeInput] = useState<string>('');
+  const [isBindingRef, setIsBindingRef] = useState<boolean>(false);
+  const [copiedRefCode, setCopiedRefCode] = useState<boolean>(false);
 
   // Withdraw Tab State (Minimum 1,000 OWC = $10 / 1,200 ETB)
   const [withdrawCoinsInput, setWithdrawCoinsInput] = useState<number>(Math.max(1000, earnedGiftOWC >= 1000 ? earnedGiftOWC : 1000));
   const [payoutMethod, setPayoutMethod] = useState<CreatorPayoutMethod>('telebirr');
   const [payoutAccount, setPayoutAccount] = useState<string>('');
   const [isProcessingWithdraw, setIsProcessingWithdraw] = useState<boolean>(false);
+
+  // Co-Host / Moderator Split State
+  const [coHostEnabled, setCoHostEnabled] = useState<boolean>(false);
+  const [coHostAccount, setCoHostAccount] = useState<string>('');
+  const [coHostPercent, setCoHostPercent] = useState<number>(20);
+
+  // Weekly Friday Auto-Payout State
+  const [autoEnabled, setAutoEnabled] = useState<boolean>(Boolean(autoPayoutConfig?.enabled));
+  const [autoMethod, setAutoMethod] = useState<CreatorPayoutMethod>(autoPayoutConfig?.method || 'telebirr');
+  const [autoAccount, setAutoAccount] = useState<string>(autoPayoutConfig?.accountDetail || '');
+  const [isSavingAutoPayout, setIsSavingAutoPayout] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (autoPayoutConfig) {
+      setAutoEnabled(Boolean(autoPayoutConfig.enabled));
+      if (autoPayoutConfig.method) setAutoMethod(autoPayoutConfig.method);
+      if (autoPayoutConfig.accountDetail !== undefined) setAutoAccount(autoPayoutConfig.accountDetail);
+    }
+  }, [autoPayoutConfig]);
 
   const notify = (msg: string) => {
     setStatusNotice(msg);
@@ -237,14 +318,19 @@ export const BankingWallet: React.FC<BankingWalletProps> = ({
         ? chapaChannel
         : selectedGateway === 'lemonsqueezy'
         ? intlChannel
-        : cryptoChannel;
+        : selectedGateway === 'nowpayments'
+        ? cryptoChannel
+        : directP2pChannel;
 
+    const cleanRef = directReceiptRef.trim();
     const gatewayLabel =
       selectedGateway === 'chapa'
         ? `Chapa (${chapaChannel.toUpperCase()})`
         : selectedGateway === 'lemonsqueezy'
         ? `Lemon Squeezy / Stripe (${intlChannel.toUpperCase()})`
-        : `NOWPayments (${cryptoChannel.toUpperCase()})`;
+        : selectedGateway === 'nowpayments'
+        ? `NOWPayments (${cryptoChannel.toUpperCase()})`
+        : `Direct P2P (${directP2pChannel.toUpperCase()}${cleanRef ? ` · ${cleanRef}` : ''})`;
 
     try {
       const token = getStoredSessionToken();
@@ -258,15 +344,19 @@ export const BankingWallet: React.FC<BankingWalletProps> = ({
               packageId: checkoutItem.pkg.id,
               gateway: selectedGateway,
               subMethod,
-              simulatedTest: isTestMode
+              receiptRef: selectedGateway === 'direct_p2p' ? cleanRef : undefined,
+              simulatedTest: selectedGateway === 'direct_p2p' ? false : isTestMode
             }
           : {
               itemType: 'vip',
               vipTier: checkoutItem.plan.id,
               gateway: selectedGateway,
               subMethod,
-              simulatedTest: isTestMode
+              receiptRef: selectedGateway === 'direct_p2p' ? cleanRef : undefined,
+              simulatedTest: selectedGateway === 'direct_p2p' ? false : isTestMode
             };
+
+
 
       let serverCompleted = false;
       try {
@@ -344,6 +434,82 @@ export const BankingWallet: React.FC<BankingWalletProps> = ({
     }
   };
 
+  const handleBindReferral = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = refCodeInput.trim();
+    if (clean.length < 3) {
+      notify(isAm ? '⚠️ እባክዎ ትክክለኛ የግብዣ ኮድ ያስገቡ።' : '⚠️ Please enter a valid referral code.');
+      return;
+    }
+    setIsBindingRef(true);
+    try {
+      const token = getStoredSessionToken();
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (token) headers.Authorization = `Bearer ${token}`;
+      const res = await fetch(getApiUrl('/api/wallet/referral/bind'), {
+        method: 'POST',
+        credentials: 'include',
+        headers,
+        body: JSON.stringify({ code: clean })
+      });
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.wallet) {
+        onWalletSynced?.(data.wallet);
+        setRefCodeInput('');
+        notify(isAm ? '✅ የግብዣ ኮድ ተያይዟል! ለ90 ቀናት 5% ከመድረኩ ድርሻ ይሰላል።' : '✅ Referral code bound for 90-day 5% platform reward!');
+      } else {
+        notify(`⚠️ ${data?.error || 'Referral binding failed'}`);
+      }
+    } catch {
+      notify(isAm ? '⚠️ ከሰርቨር ጋር መገናኘት አልተቻለም።' : '⚠️ Network error while binding referral.');
+    } finally {
+      setIsBindingRef(false);
+    }
+  };
+
+  const handleSaveAutoPayout = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (autoEnabled && autoAccount.trim().length < 4) {
+      notify(isAm ? '⚠️ ለሳምንታዊ አውቶ-ክፍያ ትክክለኛ አካውንት ያስገቡ።' : '⚠️ Enter a valid account for weekly auto-payout.');
+      return;
+    }
+    setIsSavingAutoPayout(true);
+    try {
+      const token = getStoredSessionToken();
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (token) headers.Authorization = `Bearer ${token}`;
+      const res = await fetch(getApiUrl('/api/wallet/auto-payout'), {
+        method: 'POST',
+        credentials: 'include',
+        headers,
+        body: JSON.stringify({
+          enabled: autoEnabled,
+          method: autoMethod,
+          accountDetail: autoAccount.trim()
+        })
+      });
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.wallet) {
+        onWalletSynced?.(data.wallet);
+        notify(
+          autoEnabled
+            ? isAm
+              ? `✅ ሳምንታዊ የአርብ አውቶማቲክ ክፍያ ነቅቷል (≥ 1,000 OWC)።`
+              : `✅ Weekly Friday Auto-Payout enabled (≥ 1,000 OWC).`
+            : isAm
+            ? '⏸️ ሳምንታዊ አውቶማቲክ ክፍያ ቆሟል።'
+            : '⏸️ Weekly Auto-Payout paused.'
+        );
+      } else {
+        notify(`⚠️ ${data?.error || 'Could not save auto-payout setting'}`);
+      }
+    } catch {
+      notify(isAm ? '⚠️ ከሰርቨር ጋር መገናኘት አልተቻለም።' : '⚠️ Network error saving auto-payout.');
+    } finally {
+      setIsSavingAutoPayout(false);
+    }
+  };
+
   const handleWithdrawSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const coinsToWithdraw = Math.round(Number(withdrawCoinsInput) || 0);
@@ -371,6 +537,14 @@ export const BankingWallet: React.FC<BankingWalletProps> = ({
       );
       return;
     }
+    if (coHostEnabled && coHostAccount.trim().length < 3) {
+      notify(
+        isAm
+          ? '⚠️ የCo-Host ስልክ ቁጥር ወይም ኮድ ያስገቡ (ወይም Co-Host Split ያጥፉ)።'
+          : '⚠️ Please enter the Co-Host phone or referral code (or disable Co-Host split).'
+      );
+      return;
+    }
 
     setIsProcessingWithdraw(true);
     try {
@@ -379,6 +553,7 @@ export const BankingWallet: React.FC<BankingWalletProps> = ({
       if (token) headers.Authorization = `Bearer ${token}`;
 
       let syncedServer = false;
+      let serverMeta: any = null;
       try {
         const res = await fetch(getApiUrl('/api/wallet/creator-withdraw'), {
           method: 'POST',
@@ -388,12 +563,15 @@ export const BankingWallet: React.FC<BankingWalletProps> = ({
             coinsOWC: coinsToWithdraw,
             method: payoutMethod,
             accountDetail: payoutAccount.trim(),
-            currency: displayCurrency
+            currency: displayCurrency,
+            coHostAccount: coHostEnabled ? coHostAccount.trim() : undefined,
+            coHostPercent: coHostEnabled ? coHostPercent : 0
           })
         });
         const data = await res.json().catch(() => null);
         if (res.ok && data?.wallet) {
           onWalletSynced?.(data.wallet);
+          serverMeta = data?.meta;
           syncedServer = true;
         } else if (res.status === 400 || res.status === 409) {
           notify(`⚠️ ${data?.error || 'Withdrawal rejected'}`);
@@ -405,15 +583,26 @@ export const BankingWallet: React.FC<BankingWalletProps> = ({
       }
 
       if (!syncedServer) {
-        const ok = onCreatorWithdraw(coinsToWithdraw, payoutMethod, payoutAccount.trim(), displayCurrency);
+        const ok = onCreatorWithdraw(
+          coinsToWithdraw,
+          payoutMethod,
+          payoutAccount.trim(),
+          displayCurrency,
+          coHostEnabled ? coHostAccount.trim() : undefined,
+          coHostEnabled ? coHostPercent : 0
+        );
         if (!ok) {
           setIsProcessingWithdraw(false);
           return;
         }
       }
 
-      const creatorCoins70 = Math.round(coinsToWithdraw * 0.7);
-      const platformCoins30 = coinsToWithdraw - creatorCoins70;
+      const usedCreatorPct = serverMeta?.creatorPercent || effectiveTier.creatorPercent;
+      const usedCoHostPct = coHostEnabled ? Math.min(25, coHostPercent) : 0;
+      const hostPct = Math.max(10, usedCreatorPct - usedCoHostPct);
+      const hostCoins = Math.round(coinsToWithdraw * (hostPct / 100));
+      const coHostCoins = coHostEnabled ? Math.round(coinsToWithdraw * (usedCoHostPct / 100)) : 0;
+      const platformCoins = Math.max(0, coinsToWithdraw - hostCoins - coHostCoins);
       const methodLabel =
         payoutMethod === 'telebirr'
           ? 'Telebirr'
@@ -425,27 +614,30 @@ export const BankingWallet: React.FC<BankingWalletProps> = ({
         id: `PAY-${Date.now().toString().slice(-6)}`,
         date: isAm ? 'አሁን (Just now)' : 'Just now',
         type: 'WITHDRAW',
-        descriptionAm: `Creator Payout (${methodLabel}: ${payoutAccount.trim()}) — 70% Net: ${creatorCoins70.toLocaleString()} OWC / 30% Fee: ${platformCoins30.toLocaleString()} OWC`,
+        descriptionAm: `Creator Payout (${methodLabel}: ${payoutAccount.trim()}) — ${hostPct}% Host: ${hostCoins.toLocaleString()} OWC${coHostCoins > 0 ? ` + ${usedCoHostPct}% Co-Host: ${coHostCoins.toLocaleString()} OWC` : ''} / ${effectiveTier.platformPercent}% Fee: ${platformCoins.toLocaleString()} OWC`,
         amount: -coinsToWithdraw,
         currency: displayCurrency,
         status: 'የተጠናቀቀ (Completed)',
-        netAmount: creatorCoins70
+        netAmount: hostCoins
       };
       setTransactions((prev) => [newTx, ...prev]);
       setPayoutAccount('');
       confetti({ particleCount: 55, spread: 60, origin: { y: 0.6 } });
       notify(
         isAm
-          ? `✅ የ${creatorCoins70.toLocaleString()} OWC (70% ድርሻ = ${formatConverted(creatorCoins70)}) ክፍያ ወደ ${methodLabel} ተልኳል!`
-          : `✅ ${creatorCoins70.toLocaleString()} OWC (70% share = ${formatConverted(creatorCoins70)}) payout submitted to ${methodLabel}!`
+          ? `✅ የ${hostCoins.toLocaleString()} OWC (${hostPct}% ድርሻ = ${formatConverted(hostCoins)}) ወደ ${methodLabel}${coHostCoins > 0 ? ` እና +${coHostCoins.toLocaleString()} OWC ለCo-Host` : ''} ተልኳል!`
+          : `✅ ${hostCoins.toLocaleString()} OWC (${hostPct}% share = ${formatConverted(hostCoins)}) submitted to ${methodLabel}${coHostCoins > 0 ? ` + ${coHostCoins.toLocaleString()} OWC to Co-Host` : ''}!`
       );
     } finally {
       setIsProcessingWithdraw(false);
     }
   };
 
-  const creatorSharePreviewCoins = Math.round((withdrawCoinsInput || 0) * 0.7);
-  const platformFeePreviewCoins = Math.max(0, (withdrawCoinsInput || 0) - creatorSharePreviewCoins);
+  const activeCoHostPct = coHostEnabled ? Math.min(25, coHostPercent) : 0;
+  const activeHostPct = Math.max(10, effectiveTier.creatorPercent - activeCoHostPct);
+  const hostSharePreviewCoins = Math.round((withdrawCoinsInput || 0) * (activeHostPct / 100));
+  const coHostSharePreviewCoins = coHostEnabled ? Math.round((withdrawCoinsInput || 0) * (activeCoHostPct / 100)) : 0;
+  const platformFeePreviewCoins = Math.max(0, (withdrawCoinsInput || 0) - hostSharePreviewCoins - coHostSharePreviewCoins);
 
   return (
     <div className="max-w-7xl mx-auto px-4 lg:px-8 py-6 space-y-6">
@@ -799,6 +991,84 @@ export const BankingWallet: React.FC<BankingWalletProps> = ({
               );
             })}
           </div>
+
+          {/* 5% Referral Commission Card (90 Days from Platform 30% Share) */}
+          <div className="p-5 rounded-2xl bg-gradient-to-r from-[#101c28] via-[#101626] to-[#1b1610] border border-emerald-500/35 shadow-xl grid grid-cols-1 lg:grid-cols-12 gap-4 items-center">
+            <div className="lg:col-span-7 space-y-2">
+              <div className="flex items-center gap-2 text-emerald-400 text-xs font-black uppercase">
+                <Share2 className="w-4 h-4" />
+                <span>{isAm ? '5% የግብዣ ኮሚሽን (90 ቀናት · ከመድረኩ 30% ድርሻ)' : '5% Referral Commission (90 Days · From Platform 30% Share)'}</span>
+              </div>
+              <p className="text-xs text-slate-300 leading-relaxed">
+                {isAm
+                  ? 'ጓደኛዎን በግብዣ ኮድዎ ሲጋብዙ የሚገዙት OWC ሳንቲም ወይም VIP ላይ 5% በቀጥታ ወደ OWC ቦርሳዎ ይገባል። የፈጣሪዎችን 70% ድርሻ አይነካም!'
+                  : 'Invite creators & members with your code to earn 5% OWC on their coin & VIP purchases for 90 days, funded purely from the Platform 30% share.'}
+              </p>
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <span className="px-3 py-1.5 rounded-xl bg-slate-950 border border-amber-500/40 text-amber-300 font-mono text-xs font-black">
+                  {referralInfo?.referralCode || 'OW-MEMBER'}
+                </span>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const code = referralInfo?.referralCode || '';
+                    const url = typeof window !== 'undefined' ? `${window.location.origin}/?ref=${encodeURIComponent(code)}` : code;
+                    try {
+                      await navigator.clipboard.writeText(url);
+                      setCopiedRefCode(true);
+                      setTimeout(() => setCopiedRefCode(false), 2000);
+                      notify(isAm ? '📋 የግብዣ ሊንክ ተቀድቷል!' : '📋 Referral invite link copied!');
+                    } catch {}
+                  }}
+                  className="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black flex items-center gap-1.5 cursor-pointer"
+                >
+                  {copiedRefCode ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                  <span>{isAm ? 'የግብዣ ሊንክ ቅዳ' : 'Copy Invite Link'}</span>
+                </button>
+                <span className="text-[11px] text-emerald-300 font-bold">
+                  {isAm
+                    ? `የተጋበዙ፡ ${referralInfo?.referredUsersCount || 0} · የተገኘ ኮሚሽን፡ ${(referralInfo?.referralEarningsOWC || 0).toLocaleString()} OWC`
+                    : `Referred: ${referralInfo?.referredUsersCount || 0} · Earned: ${(referralInfo?.referralEarningsOWC || 0).toLocaleString()} OWC`}
+                </span>
+              </div>
+            </div>
+
+            <div className="lg:col-span-5">
+              {referralInfo?.referredBy ? (
+                <div className="p-3.5 rounded-xl bg-emerald-950/40 border border-emerald-500/40 text-xs space-y-1">
+                  <div className="font-black text-emerald-300 flex items-center gap-1.5">
+                    <CheckCircle2 className="w-4 h-4" />
+                    <span>{isAm ? 'የጋባዥ ኮድ ተያይዟል' : 'Referral Code Active'}</span>
+                  </div>
+                  <p className="text-[11px] text-slate-300">
+                    {isAm ? 'የሚገዙት ግብይት ለጋባዥዎ 5% ቦነስ ይሰጣል።' : 'Your purchases reward your referrer 5% from Platform fee for 90 days.'}
+                  </p>
+                </div>
+              ) : (
+                <form onSubmit={handleBindReferral} className="space-y-2">
+                  <label className="block text-[11px] font-bold text-slate-300">
+                    {isAm ? 'የጋበዘዎት ሰው ኮድ ካለዎት እዚህ ያስገቡ (Optional):' : 'Have a referrer code? Bind it here:'}
+                  </label>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={refCodeInput}
+                      onChange={(e) => setRefCodeInput(e.target.value)}
+                      placeholder="OW-XXXXXX"
+                      className="flex-1 bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs font-mono text-white placeholder-slate-500 focus:outline-none focus:border-emerald-400"
+                    />
+                    <button
+                      type="submit"
+                      disabled={isBindingRef || !refCodeInput.trim()}
+                      className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-45 text-slate-950 font-black text-xs cursor-pointer"
+                    >
+                      {isBindingRef ? '...' : isAm ? 'አስገባ' : 'Bind'}
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
+          </div>
         </section>
       )}
 
@@ -932,54 +1202,147 @@ export const BankingWallet: React.FC<BankingWalletProps> = ({
       {/* TAB 3: CREATOR PAYOUT & GIFT REVENUE SPLIT (WITHDRAW) */}
       {activeTab === 'withdraw' && (
         <section className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-          {/* Revenue Split Info Card */}
-          <div className="lg:col-span-5 bg-[#101626] border border-slate-800 rounded-2xl p-6 space-y-5 shadow-xl">
-            <div className="space-y-1">
-              <h3 className="text-base font-black text-white flex items-center gap-2">
-                <Award className="w-5 h-5 text-emerald-400" />
-                <span>{isAm ? 'የፈጣሪ ገቢ ማውጫ (Creator Payout)' : 'Creator Gift Payout & Revenue Split'}</span>
-              </h3>
-              <p className="text-xs text-slate-400">
-                {isAm
-                  ? 'ከተመልካቾች የተላኩልዎትን የስጦታ OWC ሳንቲሞች በግልፅ 70% / 30% ክፍፍል ወደ ገንዘብ ይቀይሩ።'
-                  : 'Convert gift coins earned from live streams into real payouts with a transparent split.'}
-              </p>
+          {/* Left Column: Performance Bonus Tier + Revenue Split + Weekly Auto-Payout */}
+          <div className="lg:col-span-5 space-y-4">
+            <div className="bg-[#101626] border border-slate-800 rounded-2xl p-5 space-y-4 shadow-xl">
+              <div className="space-y-1">
+                <h3 className="text-base font-black text-white flex items-center gap-2">
+                  <Award className="w-5 h-5 text-emerald-400" />
+                  <span>{isAm ? 'የፈጣሪ ገቢ ማውጫ (Creator Payout)' : 'Creator Gift Payout & Revenue Split'}</span>
+                </h3>
+                <p className="text-xs text-slate-400">
+                  {isAm
+                    ? `የአሁኑ የፈጣሪ ደረጃዎ፡ ${effectiveTier.creatorPercent}% ለእርስዎ / ${effectiveTier.platformPercent}% ለመድረክ`
+                    : `Your active tier: ${effectiveTier.creatorPercent}% Creator / ${effectiveTier.platformPercent}% Platform`}
+                </p>
+              </div>
+
+              <div className="p-4 rounded-2xl bg-slate-900/90 border border-emerald-500/35 space-y-2">
+                <div className="text-[11px] font-bold text-slate-400 uppercase">
+                  {isAm ? 'ለማውጣት ዝግጁ የሆኑ የስጦታ ሳንቲሞች' : 'Available Earned Gift Coins'}
+                </div>
+                <div className="text-3xl font-black text-emerald-400 tabular-nums">
+                  {earnedGiftOWC.toLocaleString()} <span className="text-sm text-amber-400">OWC</span>
+                </div>
+                <div className="text-xs text-slate-300 font-semibold">
+                  {isAm ? 'ጠቅላላ ዋጋ፡' : 'Gross Value:'} {formatConverted(earnedGiftOWC)}
+                </div>
+              </div>
+
+              {/* Performance Bonus Tiers Card (70% -> 75% -> 80%) */}
+              <div className="p-4 rounded-2xl bg-slate-950/90 border border-amber-500/35 space-y-2.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-black text-amber-300 flex items-center gap-1.5">
+                    <TrendingUp className="w-4 h-4" />
+                    <span>{isAm ? effectiveTier.labelAm : effectiveTier.labelEn}</span>
+                  </span>
+                  <span className="px-2 py-0.5 rounded-lg bg-emerald-950 text-emerald-300 border border-emerald-500/40 font-black">
+                    {effectiveTier.creatorPercent}% / {effectiveTier.platformPercent}%
+                  </span>
+                </div>
+
+                {effectiveTier.nextTierTargetOWC ? (
+                  <div className="space-y-1">
+                    <div className="flex justify-between text-[10px] text-slate-400 font-bold">
+                      <span>{isAm ? `ቀጣይ ደረጃ፡ ${effectiveTier.nextTierLabelAm}` : `Next: ${effectiveTier.nextTierLabelEn}`}</span>
+                      <span>
+                        {earnedGiftOWC.toLocaleString()} / {effectiveTier.nextTierTargetOWC.toLocaleString()} OWC
+                      </span>
+                    </div>
+                    <div className="w-full h-2 rounded-full bg-slate-800 overflow-hidden">
+                      <div
+                        className="h-full bg-gradient-to-r from-amber-400 to-emerald-400"
+                        style={{
+                          width: `${Math.min(100, Math.round((earnedGiftOWC / effectiveTier.nextTierTargetOWC) * 100))}%`
+                        }}
+                      />
+                    </div>
+                  </div>
+                ) : (
+                  <div className="text-[11px] font-bold text-amber-300">
+                    👑 {isAm ? 'ከፍተኛው VIP Gold 80/20 ደረጃ ላይ ነዎት!' : 'Maximum VIP Gold 80/20 Tier Unlocked!'}
+                  </div>
+                )}
+
+                {/* Dynamic 2-way or 3-way split bar */}
+                <div className="w-full h-3 rounded-full bg-slate-800 overflow-hidden flex pt-0.5">
+                  <div className="h-full bg-gradient-to-r from-emerald-500 to-teal-400" style={{ width: `${activeHostPct}%` }} />
+                  {coHostEnabled && activeCoHostPct > 0 && (
+                    <div className="h-full bg-sky-400" style={{ width: `${activeCoHostPct}%` }} />
+                  )}
+                  <div className="h-full bg-amber-500" style={{ width: `${effectiveTier.platformPercent}%` }} />
+                </div>
+                <div className="flex flex-wrap justify-between text-[10px] font-bold text-slate-400 gap-1">
+                  <span className="text-emerald-400">{activeHostPct}% Host</span>
+                  {coHostEnabled && activeCoHostPct > 0 && (
+                    <span className="text-sky-300">{activeCoHostPct}% Co-Host</span>
+                  )}
+                  <span className="text-amber-400">{effectiveTier.platformPercent}% Platform</span>
+                </div>
+              </div>
             </div>
 
-            <div className="p-4 rounded-2xl bg-slate-900/90 border border-emerald-500/35 space-y-2">
-              <div className="text-[11px] font-bold text-slate-400 uppercase">
-                {isAm ? 'ለማውጣት ዝግጁ የሆኑ የስጦታ ሳንቲሞች' : 'Available Earned Gift Coins'}
+            {/* Weekly Friday Auto-Payout Card */}
+            <form
+              onSubmit={handleSaveAutoPayout}
+              className="bg-[#101626] border border-slate-800 rounded-2xl p-5 space-y-3 shadow-xl"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-black text-white">
+                  <Calendar className="w-4 h-4 text-amber-400 shrink-0" />
+                  <span>{isAm ? 'ሳምንታዊ አውቶማቲክ ክፍያ (Auto-Payout)' : 'Weekly Friday Auto-Payout'}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setAutoEnabled((v) => !v)}
+                  className={`px-3 py-1 rounded-lg text-[11px] font-black cursor-pointer transition ${
+                    autoEnabled ? 'bg-emerald-500 text-slate-950' : 'bg-slate-800 text-slate-300 border border-slate-700'
+                  }`}
+                >
+                  {autoEnabled ? 'ON (Friday)' : 'OFF'}
+                </button>
               </div>
-              <div className="text-3xl font-black text-emerald-400 tabular-nums">
-                {earnedGiftOWC.toLocaleString()} <span className="text-sm text-amber-400">OWC</span>
-              </div>
-              <div className="text-xs text-slate-300 font-semibold">
-                {isAm ? 'ጠቅላላ ዋጋ፡' : 'Gross Value:'} {formatConverted(earnedGiftOWC)}
-              </div>
-            </div>
-
-            {/* Transparent 70% / 30% Revenue Split Visual */}
-            <div className="space-y-2.5 p-4 rounded-2xl bg-slate-950/80 border border-slate-800">
-              <div className="flex items-center justify-between text-xs font-black">
-                <span className="text-emerald-400">70% Creator Share</span>
-                <span className="text-amber-400">30% Platform Fee</span>
-              </div>
-              <div className="w-full h-3 rounded-full bg-slate-800 overflow-hidden flex">
-                <div className="h-full bg-gradient-to-r from-emerald-500 to-teal-400" style={{ width: '70%' }} />
-                <div className="h-full bg-amber-500" style={{ width: '30%' }} />
-              </div>
-              <p className="text-[11px] text-slate-400 leading-relaxed">
+              <p className="text-[11px] text-slate-400">
                 {isAm
-                  ? 'ዝቅተኛው የገቢ ማውጫ መጠን፦ 1,000 OWC ($10.00 USD / 1,200 ETB)።'
-                  : 'Minimum Withdrawal Threshold: 1,000 OWC ($10.00 USD / 1,200 ETB).'}
+                  ? `ከ1,000 OWC በላይ ሲደርስ በየሳምንቱ አርብ በራስ-ሰር ይላካል። ቀጣይ አርብ፡ ${autoPayoutConfig?.nextFridayISO || 'Friday'}`
+                  : `Auto-withdraw every Friday once balance reaches 1,000 OWC. Next run: ${autoPayoutConfig?.nextFridayISO || 'Friday'}`}
               </p>
-            </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <select
+                  value={autoMethod}
+                  onChange={(e) => setAutoMethod(e.target.value as CreatorPayoutMethod)}
+                  className="bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs font-bold text-white focus:outline-none focus:border-amber-400"
+                >
+                  <option value="telebirr">Telebirr (ቴሌብር)</option>
+                  <option value="ethiopian_bank">Ethiopian Bank</option>
+                  <option value="payoneer">Payoneer</option>
+                </select>
+                <input
+                  type="text"
+                  value={autoAccount}
+                  onChange={(e) => setAutoAccount(e.target.value)}
+                  placeholder={autoMethod === 'telebirr' ? '+2519...' : 'Account / Email'}
+                  className="bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs font-bold text-white placeholder-slate-500 focus:outline-none focus:border-amber-400"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={isSavingAutoPayout}
+                className="w-full py-2 rounded-xl bg-slate-800 hover:bg-amber-500 hover:text-slate-950 text-amber-300 border border-amber-500/30 font-black text-xs transition cursor-pointer"
+              >
+                {isSavingAutoPayout
+                  ? '...'
+                  : isAm
+                  ? 'ሳምንታዊ አውቶ-ክፍያ አስቀምጥ (Save Schedule)'
+                  : 'Save Auto-Payout Schedule'}
+              </button>
+            </form>
           </div>
 
-          {/* Payout Request Form */}
+          {/* Right Column: Payout Request Form with Co-Host Split */}
           <form
             onSubmit={handleWithdrawSubmit}
-            className="lg:col-span-7 bg-[#101626] border border-slate-800 rounded-2xl p-6 space-y-4 shadow-xl"
+            className="lg:col-span-7 bg-[#101626] border border-slate-800 rounded-2xl p-6 space-y-4 shadow-xl h-fit"
           >
             <h4 className="text-sm font-black text-white">
               {isAm ? 'የወጪ መቀበያ መንገድ ይምረጡ (Select Payout Method)' : 'Request Creator Withdrawal'}
@@ -1081,16 +1444,93 @@ export const BankingWallet: React.FC<BankingWalletProps> = ({
               </div>
             </div>
 
+            {/* Co-Host / Moderator Revenue Split Option */}
+            <div className="p-4 rounded-2xl bg-slate-950/70 border border-slate-800 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-black text-sky-300">
+                  <Users className="w-4 h-4 shrink-0" />
+                  <span>{isAm ? 'የረዳት አወያይ / ተርጓሚ ድርሻ ክፍፍል (Co-Host Split)' : 'Share with Co-Host / Translator (Optional)'}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setCoHostEnabled((v) => !v)}
+                  className={`px-3 py-1 rounded-lg text-[11px] font-black cursor-pointer transition ${
+                    coHostEnabled ? 'bg-sky-500 text-slate-950' : 'bg-slate-800 text-slate-300'
+                  }`}
+                >
+                  {coHostEnabled ? 'Enabled' : 'Add Co-Host'}
+                </button>
+              </div>
+
+              {coHostEnabled && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-400 mb-1">
+                      {isAm ? 'የCo-Host ስልክ ቁጥር ወይም Referral ኮድ' : 'Co-Host Phone or Referral Code'}
+                    </label>
+                    <input
+                      type="text"
+                      value={coHostAccount}
+                      onChange={(e) => setCoHostAccount(e.target.value)}
+                      placeholder="09... / OW-XXXXXX"
+                      className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs font-bold text-white focus:outline-none focus:border-sky-400"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-400 mb-1">
+                      {isAm ? 'የCo-Host ድርሻ (%)' : 'Co-Host Split Share (%)'}
+                    </label>
+                    <div className="flex gap-1.5">
+                      {[10, 15, 20, 25].map((pct) => (
+                        <button
+                          key={pct}
+                          type="button"
+                          onClick={() => setCoHostPercent(pct)}
+                          className={`flex-1 py-2 rounded-xl text-xs font-black cursor-pointer transition ${
+                            coHostPercent === pct
+                              ? 'bg-sky-400 text-slate-950'
+                              : 'bg-slate-900 text-slate-300 border border-slate-700'
+                          }`}
+                        >
+                          {pct}%
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+
             {/* Live Payout Split Calculation */}
             <div className="p-4 rounded-2xl bg-slate-950/90 border border-slate-800 space-y-2 text-xs">
               <div className="flex justify-between items-center text-emerald-400 font-black">
-                <span>{isAm ? 'የሚደርስዎት የተጣራ ድርሻ (70% Creator Share):' : 'Net Creator Payout (70%):'}</span>
+                <span>
+                  {isAm
+                    ? `የእርስዎ የተጣራ ድርሻ (${activeHostPct}% Host Share):`
+                    : `Net Host Payout (${activeHostPct}%):`}
+                </span>
                 <span className="tabular-nums">
-                  {creatorSharePreviewCoins.toLocaleString()} OWC ({formatConverted(creatorSharePreviewCoins)})
+                  {hostSharePreviewCoins.toLocaleString()} OWC ({formatConverted(hostSharePreviewCoins)})
                 </span>
               </div>
+              {coHostEnabled && activeCoHostPct > 0 && (
+                <div className="flex justify-between items-center text-sky-300 font-black">
+                  <span>
+                    {isAm
+                      ? `የረዳት አወያይ ድርሻ (${activeCoHostPct}% Co-Host Share):`
+                      : `Co-Host / Translator Share (${activeCoHostPct}%):`}
+                  </span>
+                  <span className="tabular-nums">
+                    {coHostSharePreviewCoins.toLocaleString()} OWC ({formatConverted(coHostSharePreviewCoins)})
+                  </span>
+                </div>
+              )}
               <div className="flex justify-between items-center text-slate-400 font-semibold">
-                <span>{isAm ? 'የመድረክ አገልግሎት ክፍያ (30% Platform Fee):' : 'Platform Fee (30%):'}</span>
+                <span>
+                  {isAm
+                    ? `የመድረክ አገልግሎት ክፍያ (${effectiveTier.platformPercent}% Platform Fee):`
+                    : `Platform Fee (${effectiveTier.platformPercent}%):`}
+                </span>
                 <span className="tabular-nums">
                   {platformFeePreviewCoins.toLocaleString()} OWC ({formatConverted(platformFeePreviewCoins)})
                 </span>
@@ -1389,6 +1829,69 @@ export const BankingWallet: React.FC<BankingWalletProps> = ({
                         {m.label}
                       </button>
                     ))}
+                  </div>
+                )}
+              </div>
+
+              {/* 4. 🤝 Direct Personal Transfer / No-Business-License Option */}
+              <div
+                onClick={() => setSelectedGateway('direct_p2p')}
+                className={`p-4 rounded-2xl border cursor-pointer transition space-y-2.5 ${
+                  selectedGateway === 'direct_p2p'
+                    ? 'bg-emerald-950/35 border-emerald-400 shadow-md'
+                    : 'bg-slate-900/70 border-slate-800 hover:border-slate-600'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5">
+                    <span className="text-lg">🤝</span>
+                    <div>
+                      <div className="text-xs font-black text-white">
+                        {isAm ? 'ቀጥታ የግል ዝውውር (ያለ ንግድ ፈቃድ)' : 'Direct P2P Transfer (No Trade License Needed)'}
+                      </div>
+                      <div className="text-[10px] text-slate-400">
+                        {isAm
+                          ? 'በግል ቴሌብር ወይም CBE (1000167413618) በቀጥታ ከፍለው Reference ቁጥር ያስገቡ'
+                          : 'Personal Telebirr or CBE transfer with receipt reference verification'}
+                      </div>
+                    </div>
+                  </div>
+                  <span className="text-[10px] font-mono text-emerald-300 bg-emerald-950/70 px-2 py-0.5 rounded">
+                    P2P
+                  </span>
+                </div>
+
+                {selectedGateway === 'direct_p2p' && (
+                  <div className="space-y-2 pt-1" onClick={(e) => e.stopPropagation()}>
+                    <div className="flex flex-wrap gap-1.5">
+                      {(
+                        [
+                          { id: 'telebirr_p2p', label: 'Personal Telebirr' },
+                          { id: 'cbe_p2p', label: 'CBE 1000167413618' },
+                          { id: 'bank_p2p', label: 'Abyssinia / Awash' }
+                        ] as const
+                      ).map((m) => (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => setDirectP2pChannel(m.id)}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                            directP2pChannel === m.id
+                              ? 'bg-emerald-400 text-slate-950'
+                              : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                          }`}
+                        >
+                          {m.label}
+                        </button>
+                      ))}
+                    </div>
+                    <input
+                      type="text"
+                      value={directReceiptRef}
+                      onChange={(e) => setDirectReceiptRef(e.target.value)}
+                      placeholder={isAm ? 'የዝውውር ማረጋገጫ ቁጥር (ምሳሌ፡ FT250... / SMS Ref)' : 'Transfer Reference ID (e.g. FT250...)'}
+                      className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs font-mono text-white placeholder-slate-500 focus:outline-none focus:border-emerald-400"
+                    />
                   </div>
                 )}
               </div>

@@ -186,7 +186,7 @@ export const BuilderVaultModal: React.FC<BuilderVaultModalProps> = ({
               </span>
             </div>
             <p className="text-xs text-slate-300 mt-0.5">
-              ለፈጣሪና ገንቢ ዘበነ አስፍዬ (Zebene Asfye) የተመደበ ቀጥታ የ10% ገቢና አለም አቀፍ የክፍያ ጌትዌይ
+              ለፈጣሪና ገንቢ ዘበነ አስፍዬ (Zebene Asfye) የተመደበ የ70/30 መድረክ ድርሻ (30% Platform & Architect) እና የክፍያ ጌትዌይ
             </p>
           </div>
         </div>
@@ -301,7 +301,7 @@ export const BuilderVaultModal: React.FC<BuilderVaultModalProps> = ({
                 {/* Total Accrued Commission */}
                 <div className="p-5 rounded-2xl bg-gradient-to-br from-amber-950/40 via-[#0f1422] to-slate-950 border border-amber-500/40 text-center space-y-1">
                   <span className="text-[11px] font-bold text-amber-400 uppercase tracking-widest">
-                    የተጠራቀመ የገንቢው 10% ቋሚ ገቢ
+                    የተጠራቀመ የመድረኩና የገንቢው ድርሻ (70/30 Model)
                   </span>
                   <div className="text-3xl font-black text-white">
                     {builderReserveETB.toLocaleString()}{' '}

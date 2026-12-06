@@ -328,7 +328,7 @@ export const LEGAL_TREATIES = [
     titleAm: 'የኢትዮጵያ ብሄራዊ ባንክ የዲጂታል ክፍያ መመሪያ (NBE Directives ONPS/02/2020)',
     titleEn: 'National Bank of Ethiopia Payment System Directive',
     status: 'ህጋዊ ፈቃድ የተሰጠው (Compliant)',
-    scope: 'የ10% መጠባበቂያ ሂሳብና የባንክ ትስስር ህጋዊ ጥበቃ'
+    scope: 'የ70/30 የክፍያ ስርአትና የባንክ ትስስር ህጋዊ ጥበቃ'
   },
   {
     titleAm: 'የአለም አቀፍ የቴሌኮሙዩኒኬሽን ህብረት (ITU) የዲጂታል እኩልነት መመሪያ',

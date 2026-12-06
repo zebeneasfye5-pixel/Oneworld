@@ -289,7 +289,7 @@ export const TalentShow: React.FC<TalentShowProps> = ({ onEarnRoyalty }) => {
           </div>
 
           <div className="p-3 bg-slate-900/80 border border-slate-800 rounded-xl text-[11px] text-slate-400">
-            * እያንዳንዱ ላይክ ለተወዳዳሪው 10 ብር ያስገኛል፤ 10% ለባንክ እና 5% ለገንቢው ተቆጣቢ ፈንድ ይቀመጣል።
+            * እያንዳንዱ ላይክ/ስጦታ ለተወዳዳሪው 70% ገቢ ያስገኛል፤ 30% ለመድረኩ፣ ለክፍያ ጌትዌይ እና ለአገልግሎት ይመደባል።
           </div>
         </div>
       </div>

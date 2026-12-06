@@ -499,7 +499,7 @@ export const MasterDrawer: React.FC<MasterDrawerProps> = ({
                   className="min-h-[46px] flex items-center gap-2 px-3.5 py-2.5 bg-slate-900 hover:bg-slate-800 border border-slate-800 rounded-2xl text-xs font-extrabold text-amber-300 cursor-pointer transition text-left"
                 >
                   <Scale className="w-4 h-4 text-amber-400 shrink-0" />
-                  <span className="leading-snug">የገቢ ቀመር (80/10/10)</span>
+                  <span className="leading-snug">{currentLang === 'am' ? 'የገቢ ቀመር (70/30)' : 'Revenue Formula (70/30)'}</span>
                 </button>
               )}
               <button

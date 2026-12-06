@@ -91,6 +91,116 @@
         },
         "timestamp": "09:31",
         "seatNumber": 1
+      },
+      {
+        "id": "voice-1796556469230-994",
+        "senderId": "USER-mwb3jg9v-WRXM",
+        "senderPeerId": "USER-mwb3jg9v-WRXM__odyrfa",
+        "speakerName": "ዘበነ አስፍዬ",
+        "speakerAvatar": "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=300&q=80",
+        "sourceLang": "am",
+        "originalText": "እንዴት ነህ?",
+        "translations": {
+          "am": "እንዴት ነህ?",
+          "en": "How are you?",
+          "om": "Akkam jirta?",
+          "ti": "ከመይ ኣለኻ?",
+          "ar": "كيف حالك؟",
+          "fr": "Comment vas-tu ?",
+          "es": "¿Cómo estás?",
+          "zh": "你好吗？",
+          "de": "Wie geht es dir?"
+        },
+        "timestamp": "14:27",
+        "seatNumber": 1
+      },
+      {
+        "id": "voice-1796556470258-895",
+        "senderId": "USER-mwb3jg9v-WRXM",
+        "senderPeerId": "USER-mwb3jg9v-WRXM__odyrfa",
+        "speakerName": "ዘበነ አስፍዬ",
+        "speakerAvatar": "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=300&q=80",
+        "sourceLang": "am",
+        "originalText": "ደህና ነህ?",
+        "translations": {
+          "am": "ደህና ነህ?",
+          "en": "Are you okay?",
+          "om": "Nagaa dha?",
+          "ti": "ጽቡቕ ዲኻ?",
+          "ar": "هل أنت بخير؟",
+          "fr": "Est-ce que tu vas bien ?",
+          "es": "¿Estás bien?",
+          "zh": "你还好吗？",
+          "de": "Geht es dir gut?"
+        },
+        "timestamp": "14:27",
+        "seatNumber": 1
+      },
+      {
+        "id": "voice-1796556473797-3",
+        "senderId": "USER-mwb3jg9v-WRXM",
+        "senderPeerId": "USER-mwb3jg9v-WRXM__odyrfa",
+        "speakerName": "ዘበነ አስፍዬ",
+        "speakerAvatar": "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=300&q=80",
+        "sourceLang": "am",
+        "originalText": "ዛሬ አየሩ ደስ ይላል",
+        "translations": {
+          "am": "ዛሬ አየሩ ደስ ይላል",
+          "en": "The weather is pleasant today.",
+          "om": "Qilleensi har'a baay'ee gaariidha.",
+          "ti": "ሎሚ መዓልቲ ኣየር ባህ ዘብል እዩ።",
+          "ar": "الطقس جميل اليوم.",
+          "fr": "Il fait beau aujourd'hui.",
+          "es": "El clima es agradable hoy.",
+          "zh": "今天的天气很好。",
+          "de": "Das Wetter ist heute angenehm."
+        },
+        "timestamp": "14:27",
+        "seatNumber": 1
+      },
+      {
+        "id": "voice-1796556793541-788",
+        "senderId": "USER-mwb3jg9v-WRXM",
+        "senderPeerId": "USER-mwb3jg9v-WRXM__odyrfa",
+        "speakerName": "ዘበነ አስፍዬ",
+        "speakerAvatar": "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=300&q=80",
+        "sourceLang": "am",
+        "originalText": "እንደምን አደራችሁ",
+        "translations": {
+          "am": "እንደምን አደራችሁ",
+          "en": "Good morning",
+          "om": "Akam bulte",
+          "ti": "ከመይ ሓዲርኩም",
+          "ar": "صباح الخير",
+          "fr": "Bonjour",
+          "es": "Buenos días",
+          "zh": "早上好",
+          "de": "Guten Morgen"
+        },
+        "timestamp": "14:33",
+        "seatNumber": 1
+      },
+      {
+        "id": "voice-1796556932218-501",
+        "senderId": "USER-mwb3jg9v-WRXM",
+        "senderPeerId": "USER-mwb3jg9v-WRXM__odyrfa",
+        "speakerName": "ዘበነ አስፍዬ",
+        "speakerAvatar": "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=300&q=80",
+        "sourceLang": "am",
+        "originalText": "አይዞህ",
+        "translations": {
+          "am": "አይዞህ",
+          "en": "Don't worry",
+          "om": "Hin yaadda'in",
+          "ti": "ኣይትሻቐል",
+          "ar": "لا تقلق",
+          "fr": "Ne t'en fais pas",
+          "es": "No te preocupes",
+          "zh": "别担心",
+          "de": "Mach dir keine Sorgen"
+        },
+        "timestamp": "14:35",
+        "seatNumber": 1
       }
     ]
   },
