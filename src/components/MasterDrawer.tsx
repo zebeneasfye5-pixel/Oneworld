@@ -46,15 +46,15 @@ export type HouseId =
   | 'h4'  // የሚስጥር ቤት
   | 'h5'  // የሰርግ ቤት
   | 'h6'  // የእምነት ቤት
-  | 'h7'  // የደህንነት አስጠባቂ ቤት
+  | 'h7'  // የህግ ግንዛቤና ምክክር ቤት
   | 'h8'  // የታለንት ሾው ቤት
   | 'h9'  // የማስታወቂያና የገበያ ቤት
   | 'h10' // የትምህርት ቤት
   | 'h11' // ተቋማዊ ስልጠና መስጫ አዳራሽ
   | 'h12' // የሳይኮሎጂ እና የጤና አገልግሎት ቤት
   | 'h13' // የድለላና ፈላጊ/ተፈላጊ ቤት
-  | 'h14' // የአቤቱታና የዳኝነት ቤት
-  | 'h15' // የአገልግሎት ክፍያ ቤት
+  | 'h14' // የማህበረሰብ ሽምግልናና እርቅ ቤት
+  | 'h15' // የአገልግሎት ክፍያ መረጃ ቤት
   | 'h16'; // የቱሪዝም እና የቅርስ ቤት (Global Tourism & Heritage Expo)
 
 interface MasterDrawerProps {
@@ -327,7 +327,7 @@ export const MasterDrawer: React.FC<MasterDrawerProps> = ({
                   className="min-h-[76px] p-2.5 rounded-2xl bg-slate-900 hover:bg-slate-800 border border-slate-800 hover:border-amber-500/40 flex flex-col items-center justify-center gap-1.5 text-center cursor-pointer transition"
                 >
                   <Coins className="w-5 h-5 text-amber-400 shrink-0" />
-                  <span className="text-xs font-black text-slate-100 leading-tight">እቁብና ሎተሪ</span>
+                  <span className="text-xs font-black text-slate-100 leading-tight">የማህበረሰብ ሽልማት</span>
                 </button>
                 <button
                   type="button"
@@ -339,7 +339,7 @@ export const MasterDrawer: React.FC<MasterDrawerProps> = ({
                 >
                   <Wallet className="w-5 h-5 text-amber-400 shrink-0" />
                   <span className="text-xs font-black text-slate-100 leading-tight">
-                    {currentLang === 'am' ? 'ቦርሳ እና ክፍያ' : 'Global Wallet'}
+                    {currentLang === 'am' ? 'ቦርሳ እና ክፍያ' : 'ቦርሳ እና ክፍያ (Wallet)'}
                   </span>
                 </button>
               </div>

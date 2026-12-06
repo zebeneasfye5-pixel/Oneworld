@@ -34,15 +34,15 @@ const HOUSE_NAMES = [
   'የሚስጥር ቤት',
   'የሰርግ ቤት',
   'የእምነት ቤት (4 ሉዓላዊ አዳራሾች)',
-  'የደህንነት አስጠባቂ ቤት',
+  'የህግ ግንዛቤና ምክክር ቤት',
   'የታለንት ሾው ቤት',
   'የማስታወቂያና የገበያ ቤት',
   'የትምህርት ቤት',
   'ተቋማዊ ስልጠና መስጫ አዳራሽ',
   'የሳይኮሎጂ እና የጤና አገልግሎት ቤት',
   'የድለላና ፈላጊ/ተፈላጊ ቤት',
-  'የአቤቱታና የዳኝነት ቤት',
-  'የአገልግሎት ክፍያ ቤት',
+  'የማህበረሰብ ሽምግልናና እርቅ ቤት',
+  'የአገልግሎት ክፍያ መረጃ ቤት',
   'የቱሪዝም እና የቅርስ ቤት'
 ];
 
@@ -227,15 +227,12 @@ export const AdminAuditDashboard: React.FC<{ isOpen: boolean; onClose: () => voi
                 <Activity className="w-4 h-4 text-emerald-400" />
                 <span>ህጋዊ የገቢ ክፍፍል ድንጋጌ፡</span>
               </div>
-              <div className="flex items-center gap-4 text-slate-300 font-mono">
+              <div className="flex flex-wrap items-center gap-3 text-slate-300 font-mono">
                 <span className="bg-emerald-950/80 px-3 py-1 rounded-lg border border-emerald-500/40 text-emerald-300 font-bold">
                   70% ለፈጣሪ/ለአባሉ (Creator Share)
                 </span>
-                <span className="bg-blue-950/80 px-3 py-1 rounded-lg border border-blue-500/40 text-blue-300 font-bold">
-                  15% ጌትዌይ/ባንክ መጠባበቂያ
-                </span>
                 <span className="bg-amber-950/80 px-3 py-1 rounded-lg border border-amber-500/40 text-amber-300 font-bold">
-                  15% መድረክና ገንቢ (30% Platform Fee)
+                  30% ለመድረክ (Platform, Gateways & Founder)
                 </span>
               </div>
             </div>
@@ -342,9 +339,9 @@ export const AdminAuditDashboard: React.FC<{ isOpen: boolean; onClose: () => voi
                             <th className="p-3">አገልግሎት</th>
                             <th className="p-3">መንገድ</th>
                             <th className="p-3 text-right">ጠቅላላ</th>
-                            <th className="p-3 text-right text-emerald-400">70%+ ፈጣሪ/አባል</th>
-                            <th className="p-3 text-right text-blue-400">15% ባንክ/ጌትዌይ</th>
-                            <th className="p-3 text-right text-amber-400">15% መድረክ/ዘበነ</th>
+                            <th className="p-3 text-right text-emerald-400">70% ፈጣሪ/አባል</th>
+                            <th className="p-3 text-right text-blue-400">15% ጌትዌይ/መጠባበቂያ (ከ30%)</th>
+                            <th className="p-3 text-right text-amber-400">15% መድረክ/ዘበነ (ከ30%)</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-800/80 font-mono">

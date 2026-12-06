@@ -92,7 +92,7 @@ export const GamesArena: React.FC<GamesArenaProps> = ({ onEarnPrize, currentLang
     { id: 'trivia', label: 'ገደብ የለሽ እውቀት (Q&A)', icon: '🧠', badge: 'ኦሊምፒያድ' },
     { id: 'qirsh', label: 'ባህላዊ ቅርሽ (Qirsh)', icon: '🪙', badge: 'ባህላዊ' },
     { id: 'coinflip', label: 'የዕድል ሳንቲም (Coin Flip)', icon: '🦁', badge: 'እድል' },
-    { id: 'lottery', label: 'የዕድል ቁጥር ሎተሪ (Lottery)', icon: '🎟️', badge: 'ጃክፖት' },
+    { id: 'lottery', label: 'የማህበረሰብ ቁጥር ሽልማት (Rewards)', icon: '🎟️', badge: 'ሽልማት' },
     { id: 'senterej', label: 'ሰንጠረዥና ቼስ (Senterej)', icon: '♟️', badge: 'ታክቲክ' },
     { id: 'gebeta', label: 'ባህላዊ ገበጣ (Gebeta)', icon: '🏺', badge: 'ባህላዊ' },
     { id: 'dama', label: 'የታክቲክ ዳማ (Dama)', icon: '🎯' },

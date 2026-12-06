@@ -14,22 +14,21 @@ export const OneWorldLogo: React.FC<OneWorldLogoProps> = ({
   className = ''
 }) => {
   const sizeMap = {
-    sm: { icon: 34, text: 'text-xl', sub: 'text-xs' },
-    md: { icon: 44, text: 'text-2xl', sub: 'text-xs' },
-    lg: { icon: 58, text: 'text-3xl', sub: 'text-sm' },
-    xl: { icon: 76, text: 'text-4xl', sub: 'text-base' }
+    sm: { box: 'w-8 h-8', text: 'text-base sm:text-xl', sub: 'text-xs' },
+    md: { box: 'w-8 h-8 sm:w-10 sm:h-10', text: 'text-base sm:text-xl md:text-2xl', sub: 'text-xs' },
+    lg: { box: 'w-12 h-12 sm:w-14 sm:h-14', text: 'text-2xl sm:text-3xl', sub: 'text-sm' },
+    xl: { box: 'w-16 h-16 sm:w-[76px] sm:h-[76px]', text: 'text-3xl sm:text-4xl', sub: 'text-base' }
   };
 
   const currentSize = sizeMap[size];
 
   return (
-    <div className={`flex items-center gap-2.5 ${className}`}>
+    <div className={`flex items-center gap-1.5 sm:gap-2.5 min-w-0 ${className}`}>
       {/* Radiant Global Unity Emblem Vector */}
       <div 
-        className="relative flex items-center justify-center rounded-2xl bg-gradient-to-br from-amber-400 via-emerald-500 to-indigo-600 p-[2px] shadow-lg shadow-emerald-500/20 group cursor-pointer transition-transform hover:scale-105"
-        style={{ width: currentSize.icon, height: currentSize.icon }}
+        className={`relative shrink-0 flex items-center justify-center rounded-xl sm:rounded-2xl bg-gradient-to-br from-amber-400 via-emerald-500 to-indigo-600 p-[2px] shadow-lg shadow-emerald-500/20 group cursor-pointer transition-transform hover:scale-105 ${currentSize.box}`}
       >
-        <div className="w-full h-full bg-[#0a0d14] rounded-[14px] flex items-center justify-center overflow-hidden relative">
+        <div className="w-full h-full bg-[#0a0d14] rounded-[10px] sm:rounded-[14px] flex items-center justify-center overflow-hidden relative">
           {/* Ambient Glow */}
           <div className="absolute inset-0 bg-gradient-to-tr from-amber-500/20 via-emerald-500/25 to-indigo-500/20 animate-pulse"></div>
 
@@ -95,14 +94,14 @@ export const OneWorldLogo: React.FC<OneWorldLogoProps> = ({
 
       {/* Brand Wordmark & Slogan */}
       {showText && (
-        <div className="flex flex-col text-left">
-          <div className="flex items-center gap-1.5 leading-none">
-            <span className={`font-black tracking-tight bg-gradient-to-r from-amber-300 via-emerald-300 to-indigo-300 bg-clip-text text-transparent ${currentSize.text}`}>
+        <div className="flex flex-col text-left min-w-0">
+          <div className="flex items-center gap-1.5 leading-none min-w-0">
+            <span className={`font-black tracking-tight bg-gradient-to-r from-amber-300 via-emerald-300 to-indigo-300 bg-clip-text text-transparent truncate ${currentSize.text}`}>
               Oneworld
             </span>
           </div>
           {showSubtitle && (
-            <span className={`text-slate-400 font-medium tracking-wide mt-0.5 ${currentSize.sub}`}>
+            <span className={`text-slate-400 font-medium tracking-wide mt-0.5 truncate ${currentSize.sub}`}>
               16ቱ ዋና ዋና ቤቶች ማህበራዊ አጎራ
             </span>
           )}

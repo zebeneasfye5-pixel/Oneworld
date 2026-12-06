@@ -31,21 +31,23 @@ export const EqubAndLottery: React.FC<EqubAndLotteryProps> = ({
   const [selectedPoolId, setSelectedPoolId] = useState<string>(INITIAL_EQUB_POOLS[0].id);
   const [lottery, setLottery] = useState<LotteryDraw>(INITIAL_LOTTERY);
   const [isDrawingEqub, setIsDrawingEqub] = useState(false);
+  const [equbStatusNotice, setEqubStatusNotice] = useState<string | null>(null);
   const [equbWinnerAlert, setEqubWinnerAlert] = useState<{ name: string; amount: number } | null>(null);
   const [lotteryAlert, setLotteryAlert] = useState<string | null>(null);
 
   const activePool = equbPools.find((p) => p.id === selectedPoolId) || equbPools[0];
 
-  // Join / Contribute to Equb
+  // Join / Contribute to Community Rewards Pool
   const handleContributeEqub = () => {
+    setEqubStatusNotice(null);
     if (userBalanceETB < activePool.amountPerMember) {
-      alert(`ይቅርታ፣ በቂ ሂሳብ የለዎትም። የሚያስፈልገው፡ ${activePool.amountPerMember} ብር ነው።`);
+      setEqubStatusNotice(`⚠️ ይቅርታ፣ በቂ ሂሳብ የለዎትም። የሚያስፈልገው፡ ${activePool.amountPerMember.toLocaleString()} ብር ነው።`);
       return;
     }
 
     const deducted = onDeductBalance(
       activePool.amountPerMember,
-      `የእቁብ መዋጮ ክፍያ (${activePool.titleAm})`
+      `የማህበረሰብ ሽልማት መዋጮ (${activePool.titleAm})`
     );
     if (!deducted) return;
 
@@ -61,7 +63,7 @@ export const EqubAndLottery: React.FC<EqubAndLotteryProps> = ({
               {
                 id: 'user-self',
                 name: 'እርስዎ (You)',
-                avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=120',
+                avatar: '',
                 country: 'ኢትዮጵያ',
                 joinedAt: 'ዛሬ',
                 hasWon: false
@@ -75,12 +77,17 @@ export const EqubAndLottery: React.FC<EqubAndLotteryProps> = ({
     }
 
     confetti({ particleCount: 50, spread: 60, origin: { y: 0.7 } });
-    alert(`የእቁብ መዋጮዎ ${activePool.amountPerMember} ብር በተሳካ ሁኔታ ገቢ ተደርጓል!`);
+    setEqubStatusNotice(`✅ የማህበረሰብ ሽልማት መዋጮዎ ${activePool.amountPerMember.toLocaleString()} ብር በተሳካ ሁኔታ ገቢ ተደርጓል!`);
   };
 
-  // Automated Equb Draw
+  // Automated Community Rewards Draw
   const handleDrawEqub = () => {
     if (isDrawingEqub) return;
+    if (activePool.members.length === 0) {
+      setEqubStatusNotice('⚠️ ዙር ለመምረጥ ቢያንስ 1 ተሳታፊ አባል መመዝገብ አለበት።');
+      return;
+    }
+    setEqubStatusNotice(null);
     setIsDrawingEqub(true);
     setEqubWinnerAlert(null);
 
@@ -105,7 +112,7 @@ export const EqubAndLottery: React.FC<EqubAndLotteryProps> = ({
 
       // If user won
       if (chosenWinner.id === 'user-self') {
-        onCreditBalance(winnerNet, `የእቁብ እጣ አሸናፊ ሽልማት (${activePool.titleAm})`);
+        onCreditBalance(winnerNet, `የማህበረሰብ ሽልማት አሸናፊ (${activePool.titleAm})`);
       }
 
       // Update pool record
@@ -135,17 +142,17 @@ export const EqubAndLottery: React.FC<EqubAndLotteryProps> = ({
     }, 2500);
   };
 
-  // Buy Lottery Ticket
+  // Join Community Charity Reward Entry
   const handleBuyLotteryTicket = () => {
     if (userBalanceETB < lottery.ticketPrice) {
-      alert(`ይቅርታ፣ በቂ ሂሳብ የለዎትም። የቲኬት ዋጋ፡ ${lottery.ticketPrice} ብር`);
+      setLotteryAlert(`⚠️ ይቅርታ፣ በቂ ሂሳብ የለዎትም። የመሳተፊያ ዋጋ፡ ${lottery.ticketPrice} ብር`);
       return;
     }
 
-    const deducted = onDeductBalance(lottery.ticketPrice, 'የታላቁ የበጎ አድራጎት ሎተሪ ቲኬት ግዢ');
+    const deducted = onDeductBalance(lottery.ticketPrice, 'የማህበረሰብ በጎ አድራጎት ሽልማት ተሳትፎ');
     if (!deducted) return;
 
-    const newTicketCode = `ALEM-${Math.floor(100000 + Math.random() * 900000)}`;
+    const newTicketCode = `OWR-${Math.floor(100000 + Math.random() * 900000)}`;
     setLottery((prev) => ({
       ...prev,
       participantsCount: prev.participantsCount + 1,
@@ -154,7 +161,7 @@ export const EqubAndLottery: React.FC<EqubAndLotteryProps> = ({
     }));
 
     confetti({ particleCount: 40, spread: 50, origin: { y: 0.7 } });
-    setLotteryAlert(`ቲኬት ቁጥር ${newTicketCode} በተሳካ ሁኔታ ተገዝቷል! መልካም እድል!`);
+    setLotteryAlert(`የማህበረሰብ ሽልማት መለያ ቁጥር ${newTicketCode} በተሳካ ሁኔታ ተመዝግቧል! መልካም እድል!`);
   };
 
   return (
@@ -165,11 +172,11 @@ export const EqubAndLottery: React.FC<EqubAndLotteryProps> = ({
           <div className="flex items-center gap-2">
             <Coins className="w-5 h-5 text-amber-400" />
             <h2 className="text-lg font-black text-white">
-              አለም አቀፍ የዲጂታል እቁብ እና ዘመናዊ ሎተሪ ማዕከል
+              የማህበረሰብ ሽልማት እና የትብብር ማዕከል (Community Rewards)
             </h2>
           </div>
           <p className="text-xs text-slate-400 mt-1 max-w-2xl">
-            የኢትዮጵያን ባህላዊ የቁጠባ እሴት (እቁብ) በዲጂታል ቴክኖሎጂ በማዘመን ሉዓላዊ የፋይናንስ አንድነትን መገንባት
+            የማህበረሰብ አባላት የጋራ የትብብር ሽልማት፣ የበጎ አድራጎት ድጋፍ እና ግልጽ የ70/30 የገቢ ክፍፍል ስርአት
           </p>
         </div>
 
@@ -177,10 +184,10 @@ export const EqubAndLottery: React.FC<EqubAndLotteryProps> = ({
         <div className="p-2.5 bg-amber-950/30 border border-amber-600/40 rounded-xl text-[11px] text-amber-200">
           <div className="flex items-center gap-1 font-bold text-amber-400 mb-0.5">
             <Percent className="w-3.5 h-3.5" />
-            የገቢና የዋስትና ቀመር (70% / 30%)
+            70% ለፈጣሪ / ለአባሉ · 30% ለመድረክ (70/30 Split)
           </div>
           <p className="text-[10px] text-slate-400">
-            70% ለአሸናፊው/ለአባሉ · 30% ለባንክ ዋስትና፣ ጌትዌይ እና መድረክ አገልግሎት
+            70% ለአሸናፊው/ለአባሉ · 30% ለመድረኩ አገልግሎት፣ ጌትዌይ እና AI ሰርቨሮች
           </p>
         </div>
       </div>
@@ -225,17 +232,23 @@ export const EqubAndLottery: React.FC<EqubAndLotteryProps> = ({
                   onClick={handleContributeEqub}
                   className="px-4 py-2 bg-gradient-to-r from-emerald-600 to-teal-700 hover:from-emerald-500 hover:to-teal-600 text-white rounded-xl text-xs font-bold transition-all shadow-md shadow-emerald-950 cursor-pointer"
                 >
-                  እቁብ ጣል ({activePool.amountPerMember.toLocaleString()} ብር)
+                  ተሳተፍ ({activePool.amountPerMember.toLocaleString()} ብር)
                 </button>
                 <button
                   disabled={isDrawingEqub}
                   onClick={handleDrawEqub}
                   className="px-4 py-2 bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-slate-950 rounded-xl text-xs font-black transition-all shadow-md shadow-amber-950 cursor-pointer"
                 >
-                  {isDrawingEqub ? 'እጣ እየወጣ ነው...' : 'እጣ አውጣ (Draw Winner)'}
+                  {isDrawingEqub ? 'አሸናፊ እየተመረጠ ነው...' : 'አሸናፊ ምረጥ (Draw Reward)'}
                 </button>
               </div>
             </div>
+
+            {equbStatusNotice && (
+              <div className="p-3 bg-slate-900 border border-amber-500/40 rounded-xl text-amber-200 text-xs font-bold">
+                {equbStatusNotice}
+              </div>
+            )}
 
             {/* Winner Announcement Notification */}
             {equbWinnerAlert && (
@@ -253,30 +266,22 @@ export const EqubAndLottery: React.FC<EqubAndLotteryProps> = ({
               </div>
             )}
 
-            {/* Financial Split Breakdown Visual (70/30) */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div className="p-3.5 bg-slate-900/80 border border-emerald-500/30 rounded-xl">
-                <span className="text-[10px] text-emerald-400 font-bold">ለአሸናፊው/ለአባሉ (70%)</span>
-                <div className="text-base font-black text-white mt-1">
+            {/* Financial Split Breakdown Visual (70/30 Standardized) */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="p-4 bg-slate-900/80 border border-emerald-500/40 rounded-xl">
+                <span className="text-xs text-emerald-400 font-black">70% ለፈጣሪ / ለአባሉ (Creator & Member Share)</span>
+                <div className="text-lg font-black text-white mt-1">
                   {Math.round(activePool.amountPerMember * activePool.maxMembers * 0.70).toLocaleString()} {activePool.currency}
                 </div>
-                <p className="text-[10px] text-slate-400">የአባሉ ቀጥታ ድርሻ (70% Creator/Member)</p>
+                <p className="text-[11px] text-slate-300 mt-0.5">ቀጥታ ወደ አሸናፊው / ፈጣሪው ዋሌት የሚገባ 70% ድርሻ</p>
               </div>
 
-              <div className="p-3.5 bg-slate-900/80 border border-slate-800 rounded-xl">
-                <span className="text-[10px] text-amber-400 font-bold">ለባንክና ጌትዌይ ዋስትና (15%)</span>
-                <div className="text-base font-black text-white mt-1">
-                  {Math.round(activePool.amountPerMember * activePool.maxMembers * 0.15).toLocaleString()} {activePool.currency}
+              <div className="p-4 bg-slate-900/80 border border-amber-500/40 rounded-xl">
+                <span className="text-xs text-amber-400 font-black">30% ለመድረክ (Platform Fee & Gateways)</span>
+                <div className="text-lg font-black text-white mt-1">
+                  {Math.round(activePool.amountPerMember * activePool.maxMembers * 0.30).toLocaleString()} {activePool.currency}
                 </div>
-                <p className="text-[10px] text-slate-400">የክፍያ መሰረተ ልማት ዋስትና</p>
-              </div>
-
-              <div className="p-3.5 bg-slate-900/80 border border-slate-800 rounded-xl">
-                <span className="text-[10px] text-indigo-400 font-bold">ለመድረኩና ገንቢው (15%)</span>
-                <div className="text-base font-black text-white mt-1">
-                  {Math.round(activePool.amountPerMember * activePool.maxMembers * 0.15).toLocaleString()} {activePool.currency}
-                </div>
-                <p className="text-[10px] text-slate-400">30% Platform Fee ድምር አካል</p>
+                <p className="text-[11px] text-slate-300 mt-0.5">የChapa / Lemon Squeezy ጌትዌይ፣ HD ቪዲዮ እና AI ሰርቨር ወጪ</p>
               </div>
             </div>
 
@@ -285,7 +290,7 @@ export const EqubAndLottery: React.FC<EqubAndLotteryProps> = ({
               <div className="flex items-center justify-between mb-2 text-xs">
                 <span className="font-bold text-white flex items-center gap-1.5">
                   <Users className="w-4 h-4 text-slate-400" />
-                  የእቁብ አባላት ({activePool.members.length} / {activePool.maxMembers})
+                  የማህበረሰብ ሽልማት አባላት ({activePool.members.length} / {activePool.maxMembers})
                 </span>
                 <span className="text-[11px] text-slate-400">
                   ዙር፡ <strong>{activePool.currentRound}</strong> / {activePool.totalRounds}
@@ -299,11 +304,17 @@ export const EqubAndLottery: React.FC<EqubAndLotteryProps> = ({
                     className="p-2.5 rounded-xl bg-slate-950/60 border border-slate-800 flex items-center justify-between text-xs"
                   >
                     <div className="flex items-center gap-2">
-                      <img
-                        src={member.avatar}
-                        alt={member.name}
-                        className="w-7 h-7 rounded-full object-cover"
-                      />
+                      {member.avatar ? (
+                        <img
+                          src={member.avatar}
+                          alt={member.name}
+                          className="w-7 h-7 rounded-full object-cover"
+                        />
+                      ) : (
+                        <div className="w-7 h-7 rounded-full bg-amber-500/20 border border-amber-500/50 flex items-center justify-center text-amber-300 font-black text-[11px]">
+                          {member.name.slice(0, 1)}
+                        </div>
+                      )}
                       <div>
                         <div className="font-bold text-white text-[11px] truncate max-w-[90px]">
                           {member.name}
@@ -355,7 +366,7 @@ export const EqubAndLottery: React.FC<EqubAndLotteryProps> = ({
               <Ticket className="w-5 h-5 text-amber-400" />
               <div>
                 <h3 className="text-sm font-extrabold text-white">
-                  የአለም አንድ የበጎ አድራጎት ሎተሪ
+                  የአለም አንድ የማህበረሰብ በጎ አድራጎት ሽልማት (Community Rewards)
                 </h3>
                 <p className="text-[11px] text-slate-400">
                   {lottery.drawDate}
@@ -363,10 +374,10 @@ export const EqubAndLottery: React.FC<EqubAndLotteryProps> = ({
               </div>
             </div>
 
-            {/* Jackpot Banner */}
+            {/* Reward Pool Banner */}
             <div className="my-4 p-4 rounded-xl bg-gradient-to-br from-amber-950/60 via-slate-900 to-amber-950/30 border border-amber-500/40 text-center space-y-1">
               <span className="text-[10px] font-bold text-amber-400 uppercase tracking-widest">
-                የታላቁ ጃክፖት ሽልማት (Grand Jackpot)
+                የታላቁ የማህበረሰብ ሽልማት ድምር (Reward Pool)
               </span>
               <div className="text-2xl font-black text-amber-300">
                 {lottery.jackpotAmount.toLocaleString()} {lottery.currency}
@@ -383,10 +394,10 @@ export const EqubAndLottery: React.FC<EqubAndLotteryProps> = ({
               </div>
             )}
 
-            {/* Buy Ticket Button */}
+            {/* Join Reward Button */}
             <div className="space-y-3">
               <div className="flex items-center justify-between text-xs">
-                <span className="text-slate-400">የ1 ቲኬት ዋጋ፡</span>
+                <span className="text-slate-400">የ1 የሽልማት ተሳትፎ መዋጮ፡</span>
                 <span className="font-bold text-white">{lottery.ticketPrice} ብር</span>
               </div>
 
@@ -394,14 +405,14 @@ export const EqubAndLottery: React.FC<EqubAndLotteryProps> = ({
                 onClick={handleBuyLotteryTicket}
                 className="w-full py-2.5 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 font-black rounded-xl text-xs transition-all shadow-lg shadow-amber-950 cursor-pointer"
               >
-                የእድል ቲኬት ቁረጥ (Buy Ticket)
+                የማህበረሰብ ሽልማት ተሳትፎ ይመዝገቡ (Join Reward)
               </button>
             </div>
 
             {/* My Active Tickets */}
             <div className="mt-5 pt-4 border-t border-slate-800 space-y-2">
               <span className="text-xs font-bold text-slate-300 block">
-                የእርስዎ የገዟቸው ቲኬቶች ({lottery.userTickets.length})
+                የእርስዎ የሽልማት መለያ ቁጥሮች ({lottery.userTickets.length})
               </span>
               <div className="space-y-1 max-h-36 overflow-y-auto no-scrollbar">
                 {lottery.userTickets.map((t, idx) => (
@@ -410,7 +421,7 @@ export const EqubAndLottery: React.FC<EqubAndLotteryProps> = ({
                     className="p-2 bg-slate-900 border border-slate-800 rounded-lg flex items-center justify-between text-xs"
                   >
                     <span className="font-mono text-amber-300 font-bold">{t}</span>
-                    <span className="text-[10px] text-slate-400">በእጣ ውስጥ</span>
+                    <span className="text-[10px] text-slate-400">ንቁ ተሳታፊ</span>
                   </div>
                 ))}
               </div>

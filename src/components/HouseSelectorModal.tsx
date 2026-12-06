@@ -42,21 +42,21 @@ export const HouseSelectorModal: React.FC<HouseSelectorModalProps> = ({
   const t = TRANSLATIONS[currentLang] || TRANSLATIONS.am;
 
   const houseList: { id: HouseId; num: number; icon: any; title: string; desc: string; tag: string }[] = [
-    { id: 'h1', num: 1, icon: Home, title: t.houses.h1.title, desc: t.houses.h1.desc, tag: 'ክፉት አዳራሽ' },
+    { id: 'h1', num: 1, icon: Home, title: t.houses.h1.title, desc: t.houses.h1.desc, tag: 'ክፍት አዳራሽ' },
     { id: 'h2', num: 2, icon: Users, title: t.houses.h2.title, desc: t.houses.h2.desc, tag: 'የስጋ ዘመድ' },
     { id: 'h3', num: 3, icon: ShieldAlert, title: t.houses.h3.title, desc: t.houses.h3.desc, tag: 'ባለስልጣን' },
     { id: 'h4', num: 4, icon: HeartHandshake, title: t.houses.h4.title, desc: t.houses.h4.desc, tag: 'የሚስጥር ቤት (2)' },
     { id: 'h5', num: 5, icon: Sparkles, title: t.houses.h5.title, desc: t.houses.h5.desc, tag: 'የሰርግ ቤት' },
     { id: 'h6', num: 6, icon: BookOpen, title: t.houses.h6.title, desc: t.houses.h6.desc, tag: 'የእምነት ቤት' },
-    { id: 'h7', num: 7, icon: ShieldCheck, title: t.houses.h7.title, desc: t.houses.h7.desc, tag: 'የደህንነት ቤት' },
+    { id: 'h7', num: 7, icon: ShieldCheck, title: t.houses.h7.title, desc: t.houses.h7.desc, tag: 'የህግ ግንዛቤ' },
     { id: 'h8', num: 8, icon: Flame, title: t.houses.h8.title, desc: t.houses.h8.desc, tag: 'ታለንት ሾው' },
     { id: 'h9', num: 9, icon: Store, title: t.houses.h9.title, desc: t.houses.h9.desc, tag: 'ማስታወቂያና ገበያ' },
     { id: 'h10', num: 10, icon: GraduationCap, title: t.houses.h10.title, desc: t.houses.h10.desc, tag: 'ትምህርት ቤት' },
     { id: 'h11', num: 11, icon: Briefcase, title: t.houses.h11.title, desc: t.houses.h11.desc, tag: 'ተቋማዊ ስልጠና' },
     { id: 'h12', num: 12, icon: Brain, title: t.houses.h12.title, desc: t.houses.h12.desc, tag: 'ሳይኮሎጂና ጤና' },
     { id: 'h13', num: 13, icon: Compass, title: t.houses.h13.title, desc: t.houses.h13.desc, tag: 'ድለላና ፈላጊ' },
-    { id: 'h14', num: 14, icon: Scale, title: t.houses.h14.title, desc: t.houses.h14.desc, tag: 'አቤቱታና ዳኝነት' },
-    { id: 'h15', num: 15, icon: Receipt, title: t.houses.h15.title, desc: t.houses.h15.desc, tag: 'የአገልግሎት ክፍያ' },
+    { id: 'h14', num: 14, icon: Scale, title: t.houses.h14.title, desc: t.houses.h14.desc, tag: 'ሽምግልናና እርቅ' },
+    { id: 'h15', num: 15, icon: Receipt, title: t.houses.h15.title, desc: t.houses.h15.desc, tag: 'የክፍያ መመሪያ' },
     { id: 'h16', num: 16, icon: Globe2, title: t.houses.h16.title, desc: t.houses.h16.desc, tag: 'ቱሪዝም እና ቅርስ' },
   ];
 

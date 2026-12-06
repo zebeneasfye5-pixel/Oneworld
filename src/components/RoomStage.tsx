@@ -31,7 +31,11 @@ import {
   Armchair,
   Sun,
   Moon,
-  UserPlus
+  UserPlus,
+  Flag,
+  Ban,
+  ShieldAlert,
+  X
 } from 'lucide-react';
 import { UserProfile } from './AuthModal';
 import { translateBatchWithGemini } from '../services/geminiService';
@@ -77,6 +81,17 @@ interface RoomStageProps {
   autoDubEnabled?: boolean;
   onToggleAutoDub?: () => void;
   onRetryTranslation?: (msg: LiveSpeechMessage) => void;
+  blockedUsers?: { id: string; name: string }[];
+  blockedUserIds?: string[];
+  onBlockUser?: (userId: string, userName: string) => void;
+  onUnblockUser?: (userId: string) => void;
+  onReportUser?: (payload: {
+    targetUserId: string;
+    targetName: string;
+    reason: string;
+    details?: string;
+    roomId: string;
+  }) => void;
 }
 
 export const RoomStage: React.FC<RoomStageProps> = ({
@@ -112,28 +127,62 @@ export const RoomStage: React.FC<RoomStageProps> = ({
   onAddRoyalty,
   autoDubEnabled = true,
   onToggleAutoDub,
-  onRetryTranslation
+  onRetryTranslation,
+  blockedUsers = [],
+  blockedUserIds = [],
+  onBlockUser,
+  onUnblockUser,
+  onReportUser
 }) => {
   const t = TRANSLATIONS[userLang as AppLanguage] || TRANSLATIONS.am;
   const isMicOn = !isMicMuted;
   const isVideoOn = !isVideoOff;
   const cameraActive = !!(localStream && localStream.getVideoTracks().some((tr) => tr.readyState === 'live'));
+  const blockedSet = React.useMemo(() => new Set(blockedUserIds), [blockedUserIds]);
   const remotePeersList = React.useMemo(() => {
     if (!remotePeers) return [];
     const seen = new Set<string>();
     const list: RemotePeerData[] = [];
     for (const p of remotePeers.values()) {
-      if ((selfPeerId && p.id === selfPeerId) || seen.has(p.id)) continue;
+      if ((selfPeerId && p.id === selfPeerId) || blockedSet.has(p.id) || seen.has(p.id)) continue;
       seen.add(p.id);
       list.push(p);
     }
     return list;
-  }, [remotePeers, selfPeerId]);
+  }, [remotePeers, selfPeerId, blockedSet]);
+
+  const visibleMessages = React.useMemo(
+    () =>
+      messages.filter(
+        (m) =>
+          !(m.senderId && blockedSet.has(m.senderId)) &&
+          !(m.senderPeerId && blockedSet.has(m.senderPeerId))
+      ),
+    [messages, blockedSet]
+  );
 
   const [inputText, setInputText] = useState('');
   const [selectedRecipient, setSelectedRecipient] = useState<RoomOccupant | null>(null);
   const [isGiftModalOpen, setIsGiftModalOpen] = useState(false);
   const [handRaised, setHandRaised] = useState(false);
+  const [selectedPeerProfile, setSelectedPeerProfile] = useState<RoomOccupant | null>(null);
+  const [reportTarget, setReportTarget] = useState<{ id: string; name: string } | null>(null);
+  const [reportReason, setReportReason] = useState<string>('Harassment / ማዋከብ');
+  const [reportDetails, setReportDetails] = useState<string>('');
+
+  const handleSubmitReport = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!reportTarget) return;
+    onReportUser?.({
+      targetUserId: reportTarget.id,
+      targetName: reportTarget.name,
+      reason: reportReason,
+      details: reportDetails.trim() || undefined,
+      roomId: currentRoom?.id || 'h1'
+    });
+    setReportTarget(null);
+    setReportDetails('');
+  };
 
   const [zoomScale, setZoomScale] = useState<number>(1);
   const [isFullBodyMode, setIsFullBodyMode] = useState(false);
@@ -323,7 +372,7 @@ export const RoomStage: React.FC<RoomStageProps> = ({
         id === 'user-self' || (!!myExactId && id === myExactId);
 
       const remoteOccupant = occupants.find((o) => {
-        if (o.seatNumber !== seatNum || isSelfId(o.id)) return false;
+        if (o.seatNumber !== seatNum || isSelfId(o.id) || blockedSet.has(o.id)) return false;
         return !seenPeerIds.has(o.id);
       });
       if (remoteOccupant) {
@@ -1071,18 +1120,32 @@ export const RoomStage: React.FC<RoomStageProps> = ({
                         {seatNum}
                       </span>
                       {isOccupiedByOther && occupant && (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setSelectedRecipient(occupant);
-                            setIsGiftModalOpen(true);
-                          }}
-                          title={t.roomStage.sendGift}
-                          className="p-0.5 rounded text-amber-400 hover:text-amber-300 cursor-pointer"
-                        >
-                          <Gift className="w-3.5 h-3.5" />
-                        </button>
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSelectedRecipient(occupant);
+                              setIsGiftModalOpen(true);
+                            }}
+                            title={t.roomStage.sendGift}
+                            className="p-0.5 rounded text-amber-400 hover:text-amber-300 cursor-pointer"
+                          >
+                            <Gift className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSelectedPeerProfile(occupant);
+                            }}
+                            title="ሪፖርት / አግድ (Report or Block)"
+                            aria-label="ሪፖርት ወይም አግድ"
+                            className="p-0.5 rounded text-slate-300 hover:text-rose-300 cursor-pointer"
+                          >
+                            <ShieldAlert className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       )}
                     </div>
 
@@ -1191,30 +1254,57 @@ export const RoomStage: React.FC<RoomStageProps> = ({
 
           {/* Messages list */}
           <div ref={messagesContainerRef} className="flex-1 p-4 overflow-y-auto space-y-3.5">
-            {messages.map((msg) => {
+            {visibleMessages.map((msg) => {
               const hasTranslation = msg.sourceLang === userLang || Boolean(msg.translations?.[userLang]);
               const translatedDisplay =
                 msg.sourceLang === userLang
                   ? msg.originalText
                   : (msg.translations?.[userLang] || '');
+              const isSelfMsg = Boolean(
+                (selfPeerId && msg.senderPeerId === selfPeerId) ||
+                (currentUser?.idNumber && msg.senderId === currentUser.idNumber)
+              );
+              const targetIdForSafety = msg.senderPeerId || msg.senderId || msg.speakerName;
 
               return (
                 <div
                   key={msg.id}
                   className="p-3.5 rounded-2xl bg-slate-900/95 border border-slate-800 space-y-2 transition-all hover:border-amber-500/40"
                 >
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
                       <img
                         src={msg.speakerAvatar}
                         alt={msg.speakerName}
-                        className="w-7 h-7 rounded-full object-cover border border-amber-500/40"
+                        className="w-7 h-7 rounded-full object-cover border border-amber-500/40 shrink-0"
                       />
-                      <span className="font-black text-white text-xs sm:text-sm">{msg.speakerName}</span>
-                      <span className="text-xs font-black text-amber-400 font-mono">{msg.seatNumber}</span>
+                      <span className="font-black text-white text-xs sm:text-sm truncate">{msg.speakerName}</span>
+                      <span className="text-xs font-black text-amber-400 font-mono shrink-0">{msg.seatNumber}</span>
                     </div>
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs font-bold text-slate-400">{msg.timestamp}</span>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <span className="text-xs font-bold text-slate-400 mr-1">{msg.timestamp}</span>
+                      {!isSelfMsg && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => setReportTarget({ id: targetIdForSafety, name: msg.speakerName })}
+                            className="p-1.5 text-slate-400 hover:text-amber-400 hover:bg-slate-800 rounded-lg cursor-pointer"
+                            title="ሪፖርት አድርግ (Report)"
+                            aria-label="ሪፖርት አድርግ"
+                          >
+                            <Flag className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onBlockUser?.(targetIdForSafety, msg.speakerName)}
+                            className="p-1.5 text-slate-400 hover:text-rose-400 hover:bg-slate-800 rounded-lg cursor-pointer"
+                            title="አግድ (Block)"
+                            aria-label="አግድ"
+                          >
+                            <Ban className="w-3.5 h-3.5" />
+                          </button>
+                        </>
+                      )}
                       <button
                         onClick={() => speakText(hasTranslation ? translatedDisplay : msg.originalText, hasTranslation ? userLang : msg.sourceLang)}
                         className="p-1.5 text-slate-300 hover:text-amber-400 hover:bg-slate-800 rounded-lg cursor-pointer"
@@ -1259,6 +1349,26 @@ export const RoomStage: React.FC<RoomStageProps> = ({
             })}
           </div>
 
+          {blockedUsers.length > 0 && (
+            <div className="px-4 py-2 border-t border-slate-800/80 bg-slate-950/60 flex flex-wrap items-center gap-1.5 text-[11px]">
+              <span className="text-slate-400 font-bold flex items-center gap-1">
+                <Ban className="w-3 h-3 text-rose-400" />
+                የታገዱ ({blockedUsers.length}):
+              </span>
+              {blockedUsers.map((bu) => (
+                <button
+                  key={bu.id}
+                  type="button"
+                  onClick={() => onUnblockUser?.(bu.id)}
+                  className="px-2 py-0.5 rounded-lg bg-slate-900 border border-slate-700 hover:border-emerald-400 text-slate-300 hover:text-emerald-300 cursor-pointer transition"
+                  title="እገዳ አንሳ (Unblock)"
+                >
+                  {bu.name} × (እገዳ አንሳ)
+                </button>
+              ))}
+            </div>
+          )}
+
           {/* Input & Instant Translation Dispatch */}
           <div className="p-3.5 border-t border-slate-800 bg-[#0a0d14] rounded-b-3xl">
             <form onSubmit={handleSendTextMessage} className="space-y-2.5">
@@ -1295,6 +1405,137 @@ export const RoomStage: React.FC<RoomStageProps> = ({
           setIsGiftModalOpen(false);
         }}
       />
+
+      {/* Peer Profile & Safety Modal */}
+      {selectedPeerProfile && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm">
+          <div className="bg-[#101626] border border-slate-700 rounded-2xl w-full max-w-sm p-5 shadow-2xl space-y-4 relative">
+            <button
+              type="button"
+              onClick={() => setSelectedPeerProfile(null)}
+              className="absolute top-3.5 right-3.5 p-1.5 rounded-lg bg-slate-800 text-slate-400 hover:text-white cursor-pointer"
+              aria-label="Close"
+            >
+              <X className="w-4 h-4" />
+            </button>
+            <div className="flex items-center gap-3">
+              <img
+                src={selectedPeerProfile.avatar}
+                alt={selectedPeerProfile.name}
+                className="w-12 h-12 rounded-full object-cover border-2 border-emerald-400"
+              />
+              <div>
+                <h4 className="text-sm font-black text-white">{selectedPeerProfile.name}</h4>
+                <p className="text-[11px] text-slate-400">
+                  ወንበር {selectedPeerProfile.seatNumber} · {selectedPeerProfile.countryFlag} {selectedPeerProfile.country}
+                </p>
+              </div>
+            </div>
+            <div className="space-y-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedRecipient(selectedPeerProfile);
+                  setSelectedPeerProfile(null);
+                  setIsGiftModalOpen(true);
+                }}
+                className="w-full px-3 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <Gift className="w-3.5 h-3.5" />
+                <span>{t.roomStage.sendGift}</span>
+              </button>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setReportTarget({ id: selectedPeerProfile.id, name: selectedPeerProfile.name });
+                    setSelectedPeerProfile(null);
+                  }}
+                  className="px-3 py-2.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/50 text-amber-300 text-xs font-black flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Flag className="w-3.5 h-3.5" />
+                  <span>ሪፖርት (Report)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onBlockUser?.(selectedPeerProfile.id, selectedPeerProfile.name);
+                    setSelectedPeerProfile(null);
+                  }}
+                  className="px-3 py-2.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/50 text-rose-300 text-xs font-black flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Ban className="w-3.5 h-3.5" />
+                  <span>አግድ (Block)</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Report Reason Modal */}
+      {reportTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
+          <form
+            onSubmit={handleSubmitReport}
+            className="bg-[#101626] border border-amber-500/40 rounded-2xl w-full max-w-md p-5 shadow-2xl space-y-4 relative"
+          >
+            <button
+              type="button"
+              onClick={() => setReportTarget(null)}
+              className="absolute top-3.5 right-3.5 p-1.5 rounded-lg bg-slate-800 text-slate-400 hover:text-white cursor-pointer"
+              aria-label="Close"
+            >
+              <X className="w-4 h-4" />
+            </button>
+            <div className="flex items-center gap-2 text-amber-400">
+              <ShieldAlert className="w-5 h-5" />
+              <h4 className="text-sm font-black text-white">
+                ተጠቃሚን ሪፖርት አድርግ ({reportTarget.name})
+              </h4>
+            </div>
+            <div className="space-y-2">
+              <label className="block text-xs font-bold text-slate-300">የሪፖርት ምክንያት (Reason) *</label>
+              <select
+                value={reportReason}
+                onChange={(e) => setReportReason(e.target.value)}
+                className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-xs text-white focus:outline-none focus:border-amber-400"
+              >
+                <option value="Harassment / ማዋከብ">ማዋከብ ወይም ስድብ (Harassment)</option>
+                <option value="Hate Speech / የጥላቻ ንግግር">የጥላቻ ንግግር (Hate Speech)</option>
+                <option value="Scam / Fraud / ማጭበርበር">ማጭበርበር ወይም የገንዘብ ጥያቄ (Scam / Fraud)</option>
+                <option value="Spam / Impersonation / አላስፈላጊ መልእክት">ስፓም ወይም የሌላ ሰው ስም መጠቀም (Spam)</option>
+                <option value="Inappropriate Content / ተገቢ ያልሆነ ይዘት">ተገቢ ያልሆነ ምስል ወይም ድምፅ (Inappropriate Content)</option>
+              </select>
+            </div>
+            <div className="space-y-1.5">
+              <label className="block text-xs font-bold text-slate-300">ተጨማሪ ማብራሪያ (አማራጭ)</label>
+              <textarea
+                rows={2}
+                value={reportDetails}
+                onChange={(e) => setReportDetails(e.target.value)}
+                placeholder="ጉዳዩን በአጭሩ ይግለጹ..."
+                className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-400"
+              />
+            </div>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setReportTarget(null)}
+                className="px-4 py-2 rounded-xl text-xs font-bold text-slate-400 hover:text-white cursor-pointer"
+              >
+                ተመለስ
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black cursor-pointer"
+              >
+                ሪፖርት ላክ (Submit Report)
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 };

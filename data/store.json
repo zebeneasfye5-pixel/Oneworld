@@ -208,5 +208,6 @@
   "auditTransactions": [],
   "builderReserveETB": 0,
   "pendingPaymentRefs": {},
-  "supportTickets": []
+  "supportTickets": [],
+  "safetyReports": []
 }

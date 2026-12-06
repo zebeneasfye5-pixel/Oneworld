@@ -348,6 +348,18 @@ interface StoredSupportTicket {
   createdAt: string;
 }
 
+interface StoredSafetyReport {
+  id: string;
+  targetId: string;
+  targetName: string;
+  reason: string;
+  details?: string;
+  context?: string;
+  roomId?: string;
+  reporterId?: string;
+  createdAt: string;
+}
+
 interface PersistentStore {
   users: Record<string, StoredUser>;
   sessions: Record<string, StoredSession>;
@@ -358,6 +370,7 @@ interface PersistentStore {
   builderReserveETB: number;
   pendingPaymentRefs: Record<string, string>;
   supportTickets: StoredSupportTicket[];
+  safetyReports: StoredSafetyReport[];
 }
 
 function loadStore(): PersistentStore {
@@ -370,7 +383,8 @@ function loadStore(): PersistentStore {
     auditTransactions: [],
     builderReserveETB: 0,
     pendingPaymentRefs: {},
-    supportTickets: []
+    supportTickets: [],
+    safetyReports: []
   };
   try {
     if (!fs.existsSync(DATA_DIR)) {
@@ -388,7 +402,8 @@ function loadStore(): PersistentStore {
         auditTransactions: Array.isArray(parsed.auditTransactions) ? parsed.auditTransactions : [],
         builderReserveETB: Number(parsed.builderReserveETB) || 0,
         pendingPaymentRefs: parsed.pendingPaymentRefs || {},
-        supportTickets: Array.isArray(parsed.supportTickets) ? parsed.supportTickets : []
+        supportTickets: Array.isArray(parsed.supportTickets) ? parsed.supportTickets : [],
+        safetyReports: Array.isArray(parsed.safetyReports) ? parsed.safetyReports : []
       };
     }
   } catch (err) {
@@ -530,6 +545,19 @@ async function initDatabase(): Promise<void> {
         contact TEXT NOT NULL,
         user_name TEXT,
         message TEXT NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+    `);
+    await dbPool.query(`
+      CREATE TABLE IF NOT EXISTS safety_reports (
+        id TEXT PRIMARY KEY,
+        target_id TEXT NOT NULL,
+        target_name TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        details TEXT,
+        context TEXT,
+        room_id TEXT,
+        reporter_id TEXT,
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
     `);
@@ -3867,6 +3895,78 @@ app.post('/api/support', authLimiter, async (req: Request, res: Response) => {
   } catch (err: any) {
     console.error('[Support Ticket Error]', err?.message || err);
     return res.status(500).json({ error: 'Unable to submit support inquiry right now.' });
+  }
+});
+
+app.post('/api/safety/report', authLimiter, async (req: Request, res: Response) => {
+  try {
+    const { targetId, targetUserId, targetName, reason, details, context, roomId, reporterId } = req.body || {};
+    const cleanTargetId = String(targetId || targetUserId || '').trim().slice(0, 120);
+    const cleanTargetName = String(targetName || '').trim().slice(0, 120);
+    const allowedReasons = new Set(['harassment', 'hate_speech', 'scam_fraud', 'spam_impersonation', 'inappropriate_content', 'other']);
+    const rawReason = String(reason || '').trim().toLowerCase();
+    const cleanReason = allowedReasons.has(rawReason)
+      ? rawReason
+      : rawReason.includes('harassment')
+      ? 'harassment'
+      : rawReason.includes('hate')
+      ? 'hate_speech'
+      : rawReason.includes('scam') || rawReason.includes('fraud')
+      ? 'scam_fraud'
+      : rawReason.includes('spam') || rawReason.includes('impersonation')
+      ? 'spam_impersonation'
+      : rawReason.includes('inappropriate')
+      ? 'inappropriate_content'
+      : 'other';
+    const cleanDetails = typeof details === 'string' ? details.trim().slice(0, 1500) : '';
+    const cleanContext = typeof context === 'string' ? context.trim().slice(0, 500) : '';
+    const cleanRoomId = typeof roomId === 'string' ? roomId.trim().slice(0, 120) : '';
+    const cleanReporterId = typeof reporterId === 'string' ? reporterId.trim().slice(0, 120) : '';
+
+    if (!cleanTargetId || !cleanTargetName) {
+      return res.status(400).json({ error: 'Valid target user information is required.' });
+    }
+
+    const report: StoredSafetyReport = {
+      id: `RPT-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`,
+      targetId: cleanTargetId,
+      targetName: cleanTargetName,
+      reason: cleanReason,
+      ...(cleanDetails ? { details: cleanDetails } : {}),
+      ...(cleanContext ? { context: cleanContext } : {}),
+      ...(cleanRoomId ? { roomId: cleanRoomId } : {}),
+      ...(cleanReporterId ? { reporterId: cleanReporterId } : {}),
+      createdAt: new Date().toISOString()
+    };
+
+    if (dbReady && dbPool) {
+      await dbPool.query(
+        `INSERT INTO safety_reports (id, target_id, target_name, reason, details, context, room_id, reporter_id, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+        [
+          report.id,
+          report.targetId,
+          report.targetName,
+          report.reason,
+          cleanDetails || null,
+          cleanContext || null,
+          cleanRoomId || null,
+          cleanReporterId || null,
+          report.createdAt
+        ]
+      );
+    } else {
+      store.safetyReports.unshift(report);
+      if (store.safetyReports.length > 500) {
+        store.safetyReports = store.safetyReports.slice(0, 500);
+      }
+      schedulePersist();
+    }
+
+    return res.status(201).json({ status: 'ok', reportId: report.id });
+  } catch (err: any) {
+    console.error('[Safety Report Error]', err?.message || err);
+    return res.status(500).json({ error: 'Unable to submit safety report right now.' });
   }
 });
 

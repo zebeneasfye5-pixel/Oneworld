@@ -67,7 +67,7 @@ export const LuckyNumberLotteryGame: React.FC<LuckyNumberLotteryGameProps> = ({ 
       setLastWinMessage(msg);
       if (prize > 0) {
         setTotalWon((prev) => prev + prize);
-        onEarnPrize(prize, `የዕድል ቁጥር ሎተሪ (${prize} ብር)`);
+        onEarnPrize(prize, `የማህበረሰብ ቁጥር ሽልማት (${prize} ብር)`);
       }
     }, 1100);
   };
@@ -81,10 +81,10 @@ export const LuckyNumberLotteryGame: React.FC<LuckyNumberLotteryGameProps> = ({ 
           </div>
           <div>
             <h3 className="text-lg md:text-xl font-black text-amber-400">
-              የዕድል 3 ቁጥር ሎተሪ (Lucky 3-Digit Draw)
+              የማህበረሰብ የ3 ቁጥር ሽልማት (Community 3-Digit Rewards)
             </h3>
             <p className="text-xs text-white">
-              3 ቁጥሮችን ይምረጡ፤ 3ቱም ሲገጣጠሙ የ1,500 ብር ጃክፖት ያሸንፋሉ!
+              3 ቁጥሮችን ይምረጡ፤ 3ቱም ሲገጣጠሙ የ1,500 ብር የማህበረሰብ ሽልማት ያግኙ!
             </p>
           </div>
         </div>

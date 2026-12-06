@@ -1,356 +1,297 @@
 import React, { useState } from 'react';
-import { 
-  ShieldAlert, 
-  ShieldCheck, 
-  Radio, 
-  Search, 
-  FileCheck2, 
-  Globe2, 
-  Lock, 
-  AlertTriangle, 
-  Fingerprint, 
-  Cpu, 
-  Stamp, 
-  Send, 
-  FileText, 
-  CheckCircle2, 
-  Eye, 
-  Download, 
-  Sparkles,
-  UserX,
-  Flag,
-  Share2,
+import {
+  ShieldCheck,
+  BookOpen,
+  Lock,
+  AlertTriangle,
+  CheckCircle2,
+  Send,
+  FileText,
   X,
-  Scale
+  HelpCircle
 } from 'lucide-react';
 
-interface GlobalCrimeNotice {
+interface AwarenessGuide {
   id: string;
-  noticeType: 'RED_NOTICE' | 'CYBER_TERROR' | 'TRAFFICKING' | 'HERITAGE_THEFT';
-  noticeColor: string;
-  wantedName: string;
-  alias: string;
-  issuingNation: string;
-  issuingFlag: string;
-  jurisdiction: string;
-  crimeSummary: string;
-  estimatedDamageUSD: number;
-  lastKnownLocation: string;
-  biometricMatchPct: number;
-  extraditionStatus: 'ጥያቄ ተልኳል (Dispatched)' | 'በማጣራት ላይ (Under Review)' | 'ክትትል ላይ (Active Radar)';
-  extraditionTreatyArticle: string;
-  evidenceItems: string[];
+  category: 'SCAM_PREVENTION' | 'CYBER_PRIVACY' | 'DIGITAL_RIGHTS' | 'COMMUNITY_SAFETY';
+  titleAm: string;
+  titleEn: string;
+  audience: string;
+  summary: string;
+  keyTakeaways: string[];
+  recommendedAction: string;
 }
 
 export const HouseSecurityChamber: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<'radar' | 'forensics' | 'extradition' | 'whistleblower'>('radar');
+  const [activeTab, setActiveTab] = useState<'guides' | 'checklist' | 'qa'>('guides');
   const [filterType, setFilterType] = useState<string>('ALL');
-  const [selectedNotice, setSelectedNotice] = useState<GlobalCrimeNotice | null>(null);
+  const [selectedGuide, setSelectedGuide] = useState<AwarenessGuide | null>(null);
 
-  // Forensics simulation state
-  const [isScanningForensics, setIsScanningForensics] = useState(false);
-  const [forensicResult, setForensicResult] = useState<string | null>(null);
+  // Interactive Digital Safety Checklist
+  const [checkedItems, setCheckedItems] = useState<Record<string, boolean>>({
+    otp: false,
+    password: false,
+    verify: false,
+    privacy: false
+  });
+  const [checklistNote, setChecklistNote] = useState<string | null>(null);
 
-  // Whistleblower state
-  const [whistleCategory, setWhistleCategory] = useState('የፋይናንስና የባንክ ማጭበርበር');
-  const [whistleTarget, setWhistleTarget] = useState('');
-  const [whistleDetails, setWhistleDetails] = useState('');
-  const [whistleEvidenceToken, setWhistleEvidenceToken] = useState<string | null>(null);
+  // Community Q&A Discussion Topic Submission
+  const [topicCategory, setTopicCategory] = useState('የዲጂታል ማጭበርበር መከላከያ');
+  const [topicTitle, setTopicTitle] = useState('');
+  const [topicDetails, setTopicDetails] = useState('');
+  const [submittedRef, setSubmittedRef] = useState<string | null>(null);
 
-  // Red Notice Records Database
-  const crimeNotices: GlobalCrimeNotice[] = [
+  const guides: AwarenessGuide[] = [
     {
-      id: 'INT-RED-2026-8819',
-      noticeType: 'RED_NOTICE',
-      noticeColor: 'bg-red-600 text-white',
-      wantedName: 'ካርተር ቪክቶር (Carter Victor)',
-      alias: '«ዘ ኔቡላ (The Nebula)»',
-      issuingNation: 'ኢንተርፖል / ኢትዮጵያ እና የተባበሩት አረብ ኤምሬትስ',
-      issuingFlag: '🇪🇹🇦🇪',
-      jurisdiction: 'አለም አቀፍ የድንበር ዘለል ፋይናንስ ወንጀል መምሪያ',
-      crimeSummary: 'በሀሰተኛ የባንክ ስዊፍትና ክሪፕቶ ከ20 በላይ ሀገራት 42 ሚሊዮን ዶላር የህዝብና የንግድ ተቋማት ገንዘብ ማጭበርበር እና ገንዘብ ማሸሽ።',
-      estimatedDamageUSD: 42000000,
-      lastKnownLocation: 'ዱባይ / ናይሮቢ የመተላለፊያ ቀጠና',
-      biometricMatchPct: 99.4,
-      extraditionStatus: 'ጥያቄ ተልኳል (Dispatched)',
-      extraditionTreatyArticle: 'የተባበሩት መንግስታት የድንበር ዘለል የተደራጀ ወንጀል ስምምነት አንቀጽ 16 (UNODC Art. 16)',
-      evidenceItems: ['የተጠለፉ የባንክ አይፒ አድራሻዎች', 'የፊት ባዮሜትሪክስ ካሜራ ምስል', 'የሀሰተኛ ፓስፖርት ዲጂታል አሻራ']
+      id: 'GUIDE-01',
+      category: 'SCAM_PREVENTION',
+      titleAm: 'የፋይናንስና የኦንላይን ማጭበርበርን (Phishing & OTP Scam) አስቀድሞ መለየት',
+      titleEn: 'Recognizing Financial & OTP Phishing Scams',
+      audience: 'ሁሉም የማህበረሰብ አባላት',
+      summary:
+        'ማንኛውም ሰው ወይም ድርጅት የባንክ ሚስጥር ቁጥርዎን፣ OTP ኮድዎን ወይም የፓስወርድ መረጃዎን በስልክ ወይም በመልዕክት ሲጠይቅ የማጭበርበር ምልክት ነው። ትክክለኛ የፋይናንስ ተቋማት በፍጹም OTP አይጠይቁም።',
+      keyTakeaways: [
+        'የአንድ ጊዜ የማረጋገጫ ኮድ (OTP) ለማንም ሰው አያጋሩ።',
+        'ከማያውቁት ቁጥር የሚላኩ አጠራጣሪ ሊንኮችን አይክፈቱ።',
+        'ማንኛውንም የግብይት ጥያቄ ከዋናው ኦፊሴላዊ መተግበሪያ ወይም ድህረ-ገጽ ያረጋግጡ።'
+      ],
+      recommendedAction: 'አጠራጣሪ ተጠቃሚ ካጋጠመዎት በOneworld ውስጥ ያለውን «ሪፖርት አድርግ (Report)» እና «አግድ (Block)» ቁልፍ ይጠቀሙ።'
     },
     {
-      id: 'INT-CYB-2026-4402',
-      noticeType: 'CYBER_TERROR',
-      noticeColor: 'bg-purple-600 text-white',
-      wantedName: 'አሌክሲ ኢቫኖቭ (Alexei Ivanov)',
-      alias: '«Ghost_Root»',
-      issuingNation: 'የአውሮፓ ህብረት ሳይበር ደህንነት እና አፍሪካ ፖል',
-      issuingFlag: '🇪🇺🌍',
-      jurisdiction: 'የአለም አቀፍ የዲጂታል መሰረተ-ልማት ጥበቃ ቢሮ',
-      crimeSummary: 'የሆስፒታሎችንና የመብራት ሃይል ማከፋፈያዎችን ሲስተም በRansomware መዝጋትና የክፍያ ጥያቄ ማቅረብ።',
-      estimatedDamageUSD: 18500000,
-      lastKnownLocation: 'ምስራቅ አውሮፓ / እስያ የኔትወርክ ሰርቨሮች',
-      biometricMatchPct: 98.7,
-      extraditionStatus: 'በማጣራት ላይ (Under Review)',
-      extraditionTreatyArticle: 'የቡዳፔስት የአለም አቀፍ የሳይበር ወንጀል ስምምነት (Budapest Convention Art. 24)',
-      evidenceItems: ['የRansomware ኮድ ፊርማ', 'የክሪፕቶ ቦርሳ የገንዘብ ፍሰት ካርታ', 'የሰርቨር ሎግ ፋይሎች']
+      id: 'GUIDE-02',
+      category: 'CYBER_PRIVACY',
+      titleAm: 'የግል መረጃ፣ ፎቶና ማንነት ደህንነት በማህበራዊ መድረኮች',
+      titleEn: 'Protecting Personal Data & Identity Online',
+      audience: 'ተማሪዎች፣ ቤተሰቦች እና ፈጣሪዎች',
+      summary:
+        'በኢንተርኔት ላይ መታወቂያ ካርድ፣ ፓስፖርት፣ የባንክ አካውንት ዝርዝር ወይም የቤት አድራሻ በይፋ መለጠፍ ለማንነት ስርቆት ሊያጋልጥ ይችላል። የግል መረጃዎን ምስጢራዊነት ይጠብቁ።',
+      keyTakeaways: [
+        'ለእያንዳንዱ መተግበሪያ ጠንካራ እና የተለየ የይለፍ ቃል (Password) ይጠቀሙ።',
+        'በይፋዊ ውይይቶች ውስጥ የግል ስልክ ቁጥር እና የመታወቂያ ፎቶ አያጋሩ።',
+        'በስልክዎ ላይ የስክሪን መቆለፊያ (PIN / Biometric) ያብሩ።'
+      ],
+      recommendedAction: 'በየጊዜው የይለፍ ቃልዎን ያድሱ እና አስፈላጊ የግላዊነት ቅንብሮችን ይፈትሹ።'
     },
     {
-      id: 'INT-TRAF-2026-9931',
-      noticeType: 'TRAFFICKING',
-      noticeColor: 'bg-amber-600 text-white',
-      wantedName: 'ተክሌ ገብረመድህን (Tekle G.)',
-      alias: '«አቡ ሳሊም»',
-      issuingNation: 'ኢትዮጵያ / ኬንያ / ጅቡቲ የጋራ ደህንነት ግብረ-ኃይል',
-      issuingFlag: '🇪🇹🇰🇪🇩🇯',
-      jurisdiction: 'የቀይ ባህርና ምስራቅ አፍሪካ የህገ-ወጥ የሰዎች ዝውውር መቆጣጠሪያ',
-      crimeSummary: 'በህገወጥ ደላላነት ወጣቶችንና ሴቶችን በበረሃና በባህር አስገድዶ ማሰደድ፣ ማሰቃየትና ቤተሰቦችን በስልክ አስፈራርቶ ገንዘብ መዝረፍ።',
-      estimatedDamageUSD: 9200000,
-      lastKnownLocation: 'የቦሳሶ እና የመን የባህር ዳርቻዎች',
-      biometricMatchPct: 99.8,
-      extraditionStatus: 'ክትትል ላይ (Active Radar)',
-      extraditionTreatyArticle: 'የፓሌርሞ ፕሮቶኮል የሰዎች ዝውውር መከላከያ ድንጋጌ (Palermo Protocol Art. 8)',
-      evidenceItems: ['የድምፅ ቅጂዎችና የዛቻ ስልኮች', 'የገንዘብ ተቀባዮች የባንክ አካውንቶች', 'የተጎጂዎች ህጋዊ ቃለ-መሃላ']
+      id: 'GUIDE-03',
+      category: 'DIGITAL_RIGHTS',
+      titleAm: 'በዲጂታል ንግድና ስምምነቶች ላይ የሸማቾችና ፈጣሪዎች ግንዛቤ',
+      titleEn: 'Consumer & Creator Digital Rights Literacy',
+      audience: 'ነጋዴዎች፣ ገዢዎች እና የይዘት ፈጣሪዎች',
+      summary:
+        'ኦንላይን ግብይት ከመፈጸምዎ በፊት የሻጩን ማንነት፣ የመመለሻ ፖሊሲን እና የክፍያ ደረሰኝን በግልጽ መጠየቅና በጽሁፍ መያዝ አላስፈላጊ አለመግባባትን ይከላከላል።',
+      keyTakeaways: [
+        'ግብይት ከመፈጸምዎ በፊት ውሎችን እና የአገልግሎት ደንቦችን ያንብቡ።',
+        'የክፍያ ማረጋገጫ ደረሰኞችን በአግባቡ ያስቀምጡ።',
+        'ለኦፊሴላዊ የህግ ምክር ሁልጊዜ ፈቃድ ያለውን የህግ ባለሙያ ወይም የመንግስት ተቋም ያማክሩ።'
+      ],
+      recommendedAction: 'ውስብስብ የህግ ወይም የውል ጉዳዮች ሲያጋጥሙ ከህግ ባለሙያ ጋር በአካል ይመካከሩ።'
     },
     {
-      id: 'INT-HER-2026-1104',
-      noticeType: 'HERITAGE_THEFT',
-      noticeColor: 'bg-emerald-600 text-white',
-      wantedName: 'ሄንሪች ክላይን (Heinrich Klein)',
-      alias: '«Art_Collector_X»',
-      issuingNation: 'ኢትዮጵያ ቅርስ ባለስልጣን / ዩኔስኮ (UNESCO)',
-      issuingFlag: '🇪🇹🇺🇳',
-      jurisdiction: 'የአለም አቀፍ ቅርሶችና የታሪክ ሀብቶች አስመላሽ ፍርድ ቤት',
-      crimeSummary: 'የጥንታዊ ብራና መጻሕፍትን፣ የወርቅ መስቀሎችንና የድንጋይ ላይ ጽሁፎችን ከገዳማትና ሙዚየሞች ሰርቆ ወደ ውጭ ሀገር ጨረታ ማዘዋወር።',
-      estimatedDamageUSD: 31000000,
-      lastKnownLocation: 'ጄኔቫ እና ለንደን የግል ጨረታ ማዕከላት',
-      biometricMatchPct: 99.1,
-      extraditionStatus: 'ጥያቄ ተልኳል (Dispatched)',
-      extraditionTreatyArticle: 'የዩኔስኮ 1970 የባህል ቅርሶች ህገ-ወጥ ዝውውር መከላከያ አለም አቀፍ ውል',
-      evidenceItems: ['የብራናው የራዲዮካርበን ምርመራ ውጤት', 'የጉምሩክ ሀሰተኛ ፈቃድ', 'የገዥና ሻጭ ሚስጥራዊ የውል ደብዳቤ']
+      id: 'GUIDE-04',
+      category: 'COMMUNITY_SAFETY',
+      titleAm: 'በ16ቱ ቤቶች ውስጥ ሰላማዊና አክባሪ ማህበረሰብ መገንባት',
+      titleEn: 'Respectful Conduct & Harassment Prevention',
+      audience: 'ሁሉም የመድረኩ አባላት',
+      summary:
+        'Oneworld የመከባበርና የዕውቀት መድረክ ነው። የጥላቻ ንግግር፣ ስድብ፣ ማስፈራራት እና ማጭበርበር በማህበረሰቡ ህግ የተከለከሉ ናቸው።',
+      keyTakeaways: [
+        'በውይይቶች ወቅት የሌሎችን ሀሳብ፣ ባህልና እምነት ያክብሩ።',
+        'የማይመች ወይም የሚያውክ ተጠቃሚ ሲያጋጥም ወዲያውኑ «አግድ (Block)» ያድርጉ።',
+        'አጠራጣሪ ባህሪን ለመድረኩ የደህንነት ቡድን (Report) ያሳውቁ።'
+      ],
+      recommendedAction: 'የማህበረሰቡን ሰላም ለመጠበቅ የራስዎን የደህንነት መቆጣጠሪያዎች ይጠቀሙ።'
     }
   ];
 
-  const filteredNotices = filterType === 'ALL'
-    ? crimeNotices
-    : crimeNotices.filter(n => n.noticeType === filterType);
+  const filteredGuides =
+    filterType === 'ALL' ? guides : guides.filter((g) => g.category === filterType);
 
-  const handleRunForensicScan = () => {
-    setIsScanningForensics(true);
-    setForensicResult(null);
+  const completedCount = Object.values(checkedItems).filter(Boolean).length;
 
-    setTimeout(() => {
-      setIsScanningForensics(false);
-      setForensicResult(
-        '✓ የፎረንሲክስ ምርመራ ተጠናቋል፡ 99.6% ባዮሜትሪክስና ሳተላይት ማረጋገጫ ተገኝቷል። የተጠርጣሪው አይፒና አካላዊ መገኛ በኢንተርፖልና በሀገሪቱ የፍትህ ሚኒስቴር የሰነድ ቋት ውስጥ በማህተም ተመዝግቧል!'
+  const handleEvaluateChecklist = () => {
+    if (completedCount === 4) {
+      setChecklistNote('✅ በጣም ጥሩ! ሁሉንም 4 የዲጂታል ደህንነት እርምጃዎች አረጋግጠዋል።');
+    } else {
+      setChecklistNote(
+        `ℹ️ እስካሁን ${completedCount}/4 የደህንነት ነጥቦችን አረጋግጠዋል — የቀሩትን ነጥቦች በመተግበር ራስዎን ይጠብቁ።`
       );
-    }, 2000);
+    }
   };
 
-  const handleWhistleblowerSubmit = (e: React.FormEvent) => {
+  const handleTopicSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!whistleDetails.trim()) return;
-
-    const token = `WHISTLE-ZERO-KNOWLEDGE-${Math.floor(100000 + Math.random() * 900000)}`;
-    setWhistleEvidenceToken(token);
-    setWhistleDetails('');
-    setWhistleTarget('');
+    if (!topicDetails.trim()) return;
+    const token = `LAW-EDU-${Math.floor(100000 + Math.random() * 900000)}`;
+    setSubmittedRef(token);
+    setTopicDetails('');
+    setTopicTitle('');
   };
 
   return (
-    <div className="max-w-7xl mx-auto px-4 lg:px-8 py-6 space-y-6 animate-fadeIn">
-      {/* Sovereign Master Banner: Global Crime Investigation & Extradition Chamber */}
-      <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4 bg-gradient-to-r from-red-950/60 via-slate-900 to-amber-950/40 border-2 border-red-500/40 p-6 rounded-3xl shadow-2xl">
+    <div className="max-w-7xl mx-auto px-4 lg:px-8 py-6 space-y-5 animate-fadeIn">
+      {/* Prominent Policy-Safe Advisory Disclaimer */}
+      <div className="p-4 sm:p-5 rounded-2xl bg-amber-950/50 border-2 border-amber-500/60 flex items-start gap-3 shadow-lg">
+        <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
+        <div className="space-y-1 text-xs leading-relaxed">
+          <div className="font-black text-amber-300 text-sm">
+            ጠቃሚ ማሳሰቢያ / Important Legal Disclaimer
+          </div>
+          <p className="text-slate-100 font-semibold">
+            ይህ «የህግ ግንዛቤና ምክክር ቤት» ለአጠቃላይ የህግ ግንዛቤ፣ ለዲጂታል ደህንነት ትምህርት እና ለማህበረሰብ ውይይት ብቻ የተዘጋጀ ነው። መደበኛ የመንግስት፣ የፍርድ ቤት ወይም የህግ አስከባሪ (ፖሊስ) አገልግሎት አይደለም።
+          </p>
+          <p className="text-slate-300">
+            For general community discussion, digital safety literacy, and legal awareness only — NOT an official government authority, court, or law enforcement service.
+          </p>
+        </div>
+      </div>
+
+      {/* Header Banner */}
+      <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4 bg-gradient-to-r from-sky-950/60 via-slate-900 to-amber-950/40 border border-sky-500/40 p-6 rounded-3xl shadow-2xl">
         <div className="flex items-center gap-4">
-          <div className="w-14 h-14 rounded-2xl bg-gradient-to-tr from-red-600 via-rose-600 to-amber-500 flex items-center justify-center text-white font-black text-2xl shadow-xl">
+          <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-gradient-to-tr from-sky-600 via-indigo-600 to-amber-500 flex items-center justify-center text-white font-black text-2xl shadow-xl shrink-0">
             7
           </div>
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-lg sm:text-xl font-black text-white">
-                የደህንነት አስጠባቂ ቤት (Global Security & Crime Investigation Hub)
+                የህግ ግንዛቤና ምክክር ቤት (Legal Awareness & Discussion)
               </h2>
-              <span className="bg-red-600 text-white text-[10px] font-black px-2.5 py-0.5 rounded-full flex items-center gap-1 animate-pulse">
-                <Radio className="w-3 h-3" />
-                ኢንተርፖል ደረጃ (INTERPOL-GRADE)
+              <span className="bg-sky-600/30 border border-sky-400/50 text-sky-200 text-[10px] font-black px-2.5 py-0.5 rounded-full flex items-center gap-1">
+                <BookOpen className="w-3 h-3" />
+                የግንዛቤ መድረክ (Awareness Only)
               </span>
             </div>
             <p className="text-xs text-slate-300 mt-1 max-w-3xl leading-relaxed">
-              በአለማችን በማንኛውም ሀገር የሚፈፀሙ የትኛውም አይነት ድንበር ዘለል ወንጀሎች፣ የሳይበር ጥቃቶች፣ የፋይናንስ ማጭበርበሮችና የቅርሶች ዝርፊያ በዘመናዊ ፎረንሲክስ የሚመረመሩበት፣ የተጠርጣሪዎች ሰነድ የሚለዋወጥበት እና ለህግ ተጠያቂ የሚደረጉበት ሉዓላዊ አዳራሽ።
+              ስለ መሰረታዊ የህግ መብቶች፣ የኦንላይን ማጭበርበር መከላከያ፣ የግል መረጃ ጥበቃ እና የማህበረሰብ ስነ-ምግባር በጋራ የምንማማርበት ክፍት የውይይት አዳራሽ።
             </p>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="bg-slate-900/90 border border-red-500/50 px-4 py-2 rounded-2xl text-xs text-red-300 font-bold flex items-center gap-2 shadow-lg">
-            <ShieldAlert className="w-4 h-4 text-red-400" />
-            <span>24/7 የአለም አቀፍ ወንጀል ክትትል ራዳር</span>
-          </div>
+        <div className="bg-slate-900/90 border border-sky-500/40 px-4 py-2 rounded-2xl text-xs text-sky-300 font-bold flex items-center gap-2 shrink-0">
+          <ShieldCheck className="w-4 h-4 text-sky-400 shrink-0" />
+          <span>የማህበረሰብ ትምህርትና ግንዛቤ</span>
         </div>
       </div>
 
       {/* Navigation Sub-Tabs */}
       <div className="flex flex-wrap items-center gap-2 bg-[#0d111d] p-1.5 rounded-2xl border border-slate-800">
         <button
-          onClick={() => setActiveTab('radar')}
+          onClick={() => setActiveTab('guides')}
           className={`px-4 py-2.5 rounded-xl text-xs font-black transition-all cursor-pointer flex items-center gap-2 ${
-            activeTab === 'radar'
-              ? 'bg-red-600 text-white shadow-lg shadow-red-600/30'
+            activeTab === 'guides'
+              ? 'bg-amber-500 text-slate-950 shadow-lg'
               : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
           }`}
         >
-          <Globe2 className="w-4 h-4" />
-          <span>የአለም አቀፍ ወንጀል ራዳርና ተፈላጊዎች (Wanted Radar)</span>
+          <BookOpen className="w-4 h-4" />
+          <span>የህግና የዲጂታል ደህንነት ትምህርቶች (Guides)</span>
         </button>
 
         <button
-          onClick={() => setActiveTab('forensics')}
+          onClick={() => setActiveTab('checklist')}
           className={`px-4 py-2.5 rounded-xl text-xs font-black transition-all cursor-pointer flex items-center gap-2 ${
-            activeTab === 'forensics'
-              ? 'bg-red-600 text-white shadow-lg shadow-red-600/30'
+            activeTab === 'checklist'
+              ? 'bg-amber-500 text-slate-950 shadow-lg'
               : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
           }`}
         >
-          <Fingerprint className="w-4 h-4" />
-          <span>የዲጂታል ፎረንሲክስና ባዮሜትሪክስ ላብራቶሪ (AI Forensics)</span>
+          <ShieldCheck className="w-4 h-4" />
+          <span>የራስን ደህንነት መፈተሻ (Safety Checklist)</span>
         </button>
 
         <button
-          onClick={() => setActiveTab('extradition')}
+          onClick={() => setActiveTab('qa')}
           className={`px-4 py-2.5 rounded-xl text-xs font-black transition-all cursor-pointer flex items-center gap-2 ${
-            activeTab === 'extradition'
-              ? 'bg-red-600 text-white shadow-lg shadow-red-600/30'
+            activeTab === 'qa'
+              ? 'bg-amber-500 text-slate-950 shadow-lg'
               : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
           }`}
         >
-          <Scale className="w-4 h-4" />
-          <span>የሀገራት ሰነድ ልውውጥና አሳልፎ የመስጠት ውል (Extradition MLAT)</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab('whistleblower')}
-          className={`px-4 py-2.5 rounded-xl text-xs font-black transition-all cursor-pointer flex items-center gap-2 ${
-            activeTab === 'whistleblower'
-              ? 'bg-red-600 text-white shadow-lg shadow-red-600/30'
-              : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
-          }`}
-        >
-          <Lock className="w-4 h-4" />
-          <span>100% ሚስጥራዊ የህዝብ ጥቆማ ጓዳ (Whistleblower Vault)</span>
+          <HelpCircle className="w-4 h-4" />
+          <span>የውይይት ጥያቄ አቅርብ (Community Q&A)</span>
         </button>
       </div>
 
-      {/* TAB 1: Global Crime Radar & Wanted Bulletins */}
-      {activeTab === 'radar' && (
+      {/* TAB 1: Awareness Guides */}
+      {activeTab === 'guides' && (
         <div className="space-y-4">
-          {/* Filter Bar */}
           <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-900/80 p-3.5 rounded-2xl border border-slate-800">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs text-slate-400 font-bold">የወንጀል አይነት ማጣሪያ፡</span>
+              <span className="text-xs text-slate-400 font-bold">ርዕስ ይምረጡ፡</span>
               <button
                 onClick={() => setFilterType('ALL')}
-                className={`px-3 py-1 rounded-lg text-xs font-bold cursor-pointer ${
-                  filterType === 'ALL' ? 'bg-red-600 text-white' : 'bg-slate-950 text-slate-300'
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
+                  filterType === 'ALL' ? 'bg-amber-500 text-slate-950' : 'bg-slate-950 text-slate-300'
                 }`}
               >
                 ሁሉም (All)
               </button>
               <button
-                onClick={() => setFilterType('RED_NOTICE')}
-                className={`px-3 py-1 rounded-lg text-xs font-bold cursor-pointer ${
-                  filterType === 'RED_NOTICE' ? 'bg-red-600 text-white' : 'bg-slate-950 text-slate-300'
+                onClick={() => setFilterType('SCAM_PREVENTION')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
+                  filterType === 'SCAM_PREVENTION' ? 'bg-amber-500 text-slate-950' : 'bg-slate-950 text-slate-300'
                 }`}
               >
-                🚨 ቀይ ማስታወቂያ (Red Notice)
+                ማጭበርበር መከላከያ
               </button>
               <button
-                onClick={() => setFilterType('CYBER_TERROR')}
-                className={`px-3 py-1 rounded-lg text-xs font-bold cursor-pointer ${
-                  filterType === 'CYBER_TERROR' ? 'bg-purple-600 text-white' : 'bg-slate-950 text-slate-300'
+                onClick={() => setFilterType('CYBER_PRIVACY')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
+                  filterType === 'CYBER_PRIVACY' ? 'bg-amber-500 text-slate-950' : 'bg-slate-950 text-slate-300'
                 }`}
               >
-                💻 የሳይበር ሽብርና ማጭበርበር
+                የግል መረጃ ጥበቃ
               </button>
               <button
-                onClick={() => setFilterType('TRAFFICKING')}
-                className={`px-3 py-1 rounded-lg text-xs font-bold cursor-pointer ${
-                  filterType === 'TRAFFICKING' ? 'bg-amber-600 text-white' : 'bg-slate-950 text-slate-300'
+                onClick={() => setFilterType('DIGITAL_RIGHTS')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
+                  filterType === 'DIGITAL_RIGHTS' ? 'bg-amber-500 text-slate-950' : 'bg-slate-950 text-slate-300'
                 }`}
               >
-                🌐 የሰዎች ዝውውር
-              </button>
-              <button
-                onClick={() => setFilterType('HERITAGE_THEFT')}
-                className={`px-3 py-1 rounded-lg text-xs font-bold cursor-pointer ${
-                  filterType === 'HERITAGE_THEFT' ? 'bg-emerald-600 text-white' : 'bg-slate-950 text-slate-300'
-                }`}
-              >
-                🏛️ የቅርስና የታሪክ ዝርፊያ
+                የሸማቾች ግንዛቤ
               </button>
             </div>
-
             <div className="text-xs text-slate-400 font-mono">
-              የተመዘገቡ ንቁ አለም አቀፍ ፋይሎች፡ <strong className="text-white">{filteredNotices.length}</strong>
+              ትምህርታዊ መመሪያዎች፡ <strong className="text-white">{filteredGuides.length}</strong>
             </div>
           </div>
 
-          {/* Cards Grid */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {filteredNotices.map((notice) => (
+            {filteredGuides.map((guide) => (
               <div
-                key={notice.id}
-                className="bg-[#101524] border border-slate-800 hover:border-red-500/50 rounded-3xl p-5 shadow-xl space-y-4 flex flex-col justify-between transition-all"
+                key={guide.id}
+                className="bg-[#101524] border border-slate-800 hover:border-amber-500/40 rounded-3xl p-5 shadow-xl space-y-4 flex flex-col justify-between transition-all"
               >
                 <div className="space-y-3">
                   <div className="flex items-center justify-between gap-2 border-b border-slate-800 pb-2.5">
-                    <span className="text-xs font-mono font-bold text-red-400 bg-red-950/80 px-2.5 py-1 rounded-lg border border-red-500/30">
-                      {notice.id}
+                    <span className="text-xs font-mono font-bold text-amber-400 bg-amber-950/60 px-2.5 py-1 rounded-lg border border-amber-500/30">
+                      {guide.id}
                     </span>
-                    <span className="text-xs text-slate-300 font-bold flex items-center gap-1.5">
-                      <span>{notice.issuingFlag}</span>
-                      <span>{notice.issuingNation}</span>
-                    </span>
+                    <span className="text-xs text-slate-300 font-bold">{guide.audience}</span>
                   </div>
 
-                  <div className="flex items-start justify-between gap-3">
-                    <div>
-                      <h3 className="text-base font-black text-white flex items-center gap-2">
-                        <span>{notice.wantedName}</span>
-                        <span className="text-xs text-amber-400 font-medium font-mono">({notice.alias})</span>
-                      </h3>
-                      <p className="text-xs text-slate-400 mt-0.5">{notice.jurisdiction}</p>
-                    </div>
-                    <span className="text-xs font-mono font-bold text-emerald-400 bg-emerald-950/60 px-2 py-1 rounded-lg border border-emerald-500/30">
-                      {notice.biometricMatchPct}% ማረጋገጫ
-                    </span>
+                  <div>
+                    <h3 className="text-base font-black text-white">{guide.titleAm}</h3>
+                    <p className="text-xs text-sky-300 font-semibold mt-0.5">{guide.titleEn}</p>
                   </div>
 
                   <p className="text-xs text-slate-200 leading-relaxed bg-slate-950/70 p-3 rounded-xl border border-slate-800">
-                    {notice.crimeSummary}
+                    {guide.summary}
                   </p>
-
-                  <div className="grid grid-cols-2 gap-2 text-[11px] text-slate-300">
-                    <div className="p-2 bg-slate-900 rounded-lg">
-                      <span className="text-slate-500 block">የጉዳት መጠን፡</span>
-                      <strong className="text-amber-400 font-mono">${notice.estimatedDamageUSD.toLocaleString()} USD</strong>
-                    </div>
-                    <div className="p-2 bg-slate-900 rounded-lg">
-                      <span className="text-slate-500 block">የመጨረሻ መገኛ፡</span>
-                      <strong className="text-slate-200">{notice.lastKnownLocation}</strong>
-                    </div>
-                  </div>
                 </div>
 
                 <div className="pt-2 border-t border-slate-800 flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 text-[11px]">
-                    <span className="w-2 h-2 rounded-full bg-amber-400 animate-ping" />
-                    <span className="text-amber-300 font-bold">{notice.extraditionStatus}</span>
-                  </div>
-
+                  <span className="text-[11px] text-emerald-400 font-bold">
+                    {guide.keyTakeaways.length} ቁልፍ ነጥቦች
+                  </span>
                   <button
-                    onClick={() => setSelectedNotice(notice)}
-                    className="px-3 py-1.5 bg-red-600/90 hover:bg-red-500 text-white font-bold rounded-xl text-xs flex items-center gap-1.5 cursor-pointer transition-colors"
+                    onClick={() => setSelectedGuide(guide)}
+                    className="px-3.5 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black rounded-xl text-xs flex items-center gap-1.5 cursor-pointer transition-colors"
                   >
                     <FileText className="w-3.5 h-3.5" />
-                    <span>የተሟላ የወንጀል ሰነድ መርምር</span>
+                    <span>ሙሉ መመሪያ አንብብ</span>
                   </button>
                 </div>
               </div>
@@ -359,260 +300,202 @@ export const HouseSecurityChamber: React.FC = () => {
         </div>
       )}
 
-      {/* TAB 2: AI Forensics & Biometric Lab */}
-      {activeTab === 'forensics' && (
-        <div className="bg-[#101524] border border-slate-800 rounded-3xl p-6 shadow-2xl space-y-6">
+      {/* TAB 2: Interactive Safety Checklist */}
+      {activeTab === 'checklist' && (
+        <div className="bg-[#101524] border border-slate-800 rounded-3xl p-6 shadow-2xl space-y-5">
           <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 border-b border-slate-800 pb-4">
             <div>
               <h3 className="text-lg font-black text-white flex items-center gap-2">
-                <Fingerprint className="w-5 h-5 text-red-400" />
-                የአለም አቀፍ የዲጂታል ፎረንሲክስ፣ ሳተላይትና ባዮሜትሪክስ ላብራቶሪ
+                <ShieldCheck className="w-5 h-5 text-emerald-400" />
+                የግል ዲጂታል ደህንነት መፈተሻ (Self-Check Checklist)
               </h3>
               <p className="text-xs text-slate-400 mt-1">
-                የተጠርጣሪዎችን ዲጂታል ዱካ፣ የባንክ ፍሰት፣ የፊት ባዮሜትሪክስና አይፒ አድራሻ በቅጽበት የማጣራት ስርዓት
+                መለያዎንና ገንዘብዎን ከማጭበርበር ለመጠበቅ እነዚህን 4 መሰረታዊ እርምጃዎች ያረጋግጡ
               </p>
             </div>
 
             <button
-              onClick={handleRunForensicScan}
-              disabled={isScanningForensics}
-              className="px-5 py-2.5 bg-gradient-to-r from-red-600 to-rose-600 hover:from-red-500 text-white font-black rounded-xl text-xs flex items-center gap-2 shadow-lg cursor-pointer disabled:opacity-60 transition-transform hover:scale-105"
+              onClick={handleEvaluateChecklist}
+              className="px-5 py-2.5 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black rounded-xl text-xs flex items-center gap-2 shadow-lg cursor-pointer"
             >
-              <Cpu className={`w-4 h-4 ${isScanningForensics ? 'animate-spin' : ''}`} />
-              <span>{isScanningForensics ? 'ምርመራ በሂደት ላይ ነው...' : 'የፎረንሲክስ ምርመራ አስጀምር (Run Scan)'}</span>
+              <CheckCircle2 className="w-4 h-4" />
+              <span>ውጤቴን አረጋግጥ ({completedCount}/4)</span>
             </button>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <div className="p-4 bg-slate-900/90 border border-slate-800 rounded-2xl space-y-2">
-              <span className="text-[11px] text-amber-400 font-bold uppercase tracking-wider block">
-                ፩. የፊት ባዮሜትሪክስና አሻራ
-              </span>
-              <p className="text-xs text-slate-300">
-                በአየር ማረፊያዎችና በድንበር ኬላዎች ከሚገኙ የCCTV ካሜራዎች ጋር በማገናኘት የ99.4% የፊት መመሳሰልን በቅጽበት ያጣራል
-              </p>
-              <div className="pt-2 text-xs font-mono text-emerald-400 font-bold">✓ 3D Facial Vectoring ንቁ ነው</div>
-            </div>
-
-            <div className="p-4 bg-slate-900/90 border border-slate-800 rounded-2xl space-y-2">
-              <span className="text-[11px] text-amber-400 font-bold uppercase tracking-wider block">
-                ፪. የሳተላይትና አይፒ መገኛ
-              </span>
-              <p className="text-xs text-slate-300">
-                የተጠርጣሪዎች መሳሪያዎች የሚልኳቸውን የሲግናል ሞገዶች በመመርመር የት ሀገርና የት ከተማ እንዳሉ በካርታ ያሳያል
-              </p>
-              <div className="pt-2 text-xs font-mono text-emerald-400 font-bold">✓ Satellite Geofencing ንቁ ነው</div>
-            </div>
-
-            <div className="p-4 bg-slate-900/90 border border-slate-800 rounded-2xl space-y-2">
-              <span className="text-[11px] text-amber-400 font-bold uppercase tracking-wider block">
-                ፫. የባንክና የክሪፕቶ ፍሰት ክትትል
-              </span>
-              <p className="text-xs text-slate-300">
-                የተዘረፉ ወይም በህገ-ወጥ መንገድ የተላለፉ ገንዘቦች በየትኞቹ አለም አቀፍ ባንኮች በኩል እንደዞሩ 100% ዱካቸውን ያገኛል
-              </p>
-              <div className="pt-2 text-xs font-mono text-emerald-400 font-bold">✓ Blockchain Ledger Watcher ንቁ ነው</div>
-            </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {[
+              {
+                key: 'otp',
+                title: 'የባንክ ወይም የOTP ኮድ ለማንም አለመስጠት',
+                desc: 'ማንኛውም ሰው «የሽልማት» ወይም «የባንክ ማስተካከያ» ብሎ ኮድ ቢጠይቅ አልሰጥም።'
+              },
+              {
+                key: 'password',
+                title: 'ጠንካራ የይለፍ ቃል (Strong Password)',
+                desc: 'ከሌሎች መተግበሪያዎች የተለየና ለመገመት አስቸጋሪ የሆነ የይለፍ ቃል እጠቀማለሁ።'
+              },
+              {
+                key: 'verify',
+                title: 'ሊንኮችን ከመክፈት በፊት ማረጋገጥ',
+                desc: 'ከማያውቁት ሰው የተላከ የክፍያ ወይም የመግቢያ ሊንክ ከመንካቴ በፊት ኦፊሴላዊነቱን አረጋግጣለሁ።'
+              },
+              {
+                key: 'privacy',
+                title: 'የBlock እና Report መሳሪያዎችን መጠቀም',
+                desc: 'የሚያውክ ወይም አጠራጣሪ ተጠቃሚ ሲያጋጥመኝ ወዲያውኑ አግዳለሁ (Block) እና ሪፖርት አደርጋለሁ።'
+              }
+            ].map((item) => {
+              const checked = !!checkedItems[item.key];
+              return (
+                <button
+                  type="button"
+                  key={item.key}
+                  onClick={() =>
+                    setCheckedItems((prev) => ({ ...prev, [item.key]: !prev[item.key] }))
+                  }
+                  className={`p-4 rounded-2xl border text-left transition-all cursor-pointer flex items-start gap-3 ${
+                    checked
+                      ? 'bg-emerald-950/35 border-emerald-500/60'
+                      : 'bg-slate-900/80 border-slate-800 hover:border-slate-700'
+                  }`}
+                >
+                  <div
+                    className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 mt-0.5 ${
+                      checked
+                        ? 'bg-emerald-500 border-emerald-400 text-slate-950'
+                        : 'border-slate-600 bg-slate-950'
+                    }`}
+                  >
+                    {checked && <CheckCircle2 className="w-3.5 h-3.5" />}
+                  </div>
+                  <div>
+                    <div className="text-xs font-black text-white">{item.title}</div>
+                    <p className="text-[11px] text-slate-300 mt-1">{item.desc}</p>
+                  </div>
+                </button>
+              );
+            })}
           </div>
 
-          {/* Forensic Output Notification */}
-          {forensicResult && (
-            <div className="p-4 rounded-2xl bg-emerald-950/80 border border-emerald-500/50 text-xs text-emerald-200 font-bold flex items-center gap-3 animate-fadeIn">
-              <CheckCircle2 className="w-5 h-5 text-emerald-400 flex-shrink-0" />
-              <span>{forensicResult}</span>
+          {checklistNote && (
+            <div className="p-4 rounded-2xl bg-emerald-950/60 border border-emerald-500/40 text-xs text-emerald-200 font-bold">
+              {checklistNote}
             </div>
           )}
         </div>
       )}
 
-      {/* TAB 3: Extradition & Mutual Legal Assistance (MLAT) */}
-      {activeTab === 'extradition' && (
-        <div className="bg-[#101524] border border-slate-800 rounded-3xl p-6 shadow-2xl space-y-6">
+      {/* TAB 3: Community Discussion Topic */}
+      {activeTab === 'qa' && (
+        <div className="bg-[#101524] border border-slate-800 rounded-3xl p-6 shadow-2xl space-y-5">
           <div className="border-b border-slate-800 pb-4">
             <h3 className="text-lg font-black text-white flex items-center gap-2">
-              <Scale className="w-5 h-5 text-amber-400" />
-              የሀገራት የሰነድ ልውውጥና አሳልፎ የመስጠት ህጋዊ ውል (Sovereign Extradition Protocol)
+              <Lock className="w-5 h-5 text-amber-400" />
+              የህግ ግንዛቤና የደህንነት ውይይት ጥያቄ ማቅረቢያ
             </h3>
             <p className="text-xs text-slate-400 mt-1">
-              በአለም አቀፍ የፍትህ ስምምነቶች መሰረት ተጠርጣሪዎችን ወንጀል ወደ ፈጸሙበት ሀገር አሳልፎ ለመስጠት የሚደረግ ዲፕሎማሲያዊና ህጋዊ የሰነድ ልውውጥ ማዕከል
+              በማህበረሰቡ ውይይት ላይ እንዲዳሰሱ የሚፈልጉትን አጠቃላይ የህግ ግንዛቤ ወይም የሳይበር ደህንነት ጥያቄ እዚህ ያጋሩ። (ለአስቸኳይ ወንጀል ወይም አደጋ ሁልጊዜ የሀገርዎን ኦፊሴላዊ ፖሊስ ወይም ፍርድ ቤት ያነጋግሩ።)
             </p>
           </div>
 
-          <div className="p-5 bg-slate-950/80 border border-amber-500/30 rounded-2xl space-y-4">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-amber-400 flex items-center gap-2">
-                <Stamp className="w-4 h-4 text-amber-400" />
-                የአለም አቀፍ አሳልፎ የመስጠት ይፋዊ ማህተም ያለው የሰነድ ቅጽ
-              </span>
-              <span className="text-xs font-mono text-slate-400">
-                ማረጋገጫ፡ SHA-256 DIGITAL DIPLOMATIC SEAL
-              </span>
-            </div>
-
-            <div className="p-4 bg-slate-900 border border-slate-800 rounded-xl space-y-2 text-xs text-slate-200 font-mono">
-              <p>«በዚህ ድህረገጽ የደህንነት ቤት (House 7) የተረጋገጡ የወንጀል ማስረጃዎች፣ የባዮሜትሪክስ አሻራዎች እና የባንክ ዝርፊያ ሰነዶች በአለም አቀፍ የኢንተርፖል ድንጋጌ መሰረት ለሚመለከተው ሀገር የፍትህ ሚኒስቴር በቀጥታ እንዲደርሱና ተጠርጣሪው በአስቸኳይ በቁጥጥር ስር ውሎ አሳልፎ እንዲሰጥ ህጋዊ ትዕዛዝ ተሰጥቷል።»</p>
-              <div className="pt-2 text-[11px] text-amber-400 font-bold">
-                ህጋዊ ተጠያቂነት፡ የተባበሩት መንግስታት የፍትህ ካውንስል እና የአባል ሀገራት የፖሊስ ዋና መምሪያዎች
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-3 pt-2">
-              <button
-                onClick={() => {
-                  const blob = new Blob([
-                    "ONEWORLD SOVEREIGN DIPLOMATIC EXTRADITION DOSSIER\n" +
-                    "Issued by: Oneworld House 7 (Global Security & Justice Hub)\n" +
-                    "Founder: Zebene Asfye\n" +
-                    "Cryptographic Seal: SHA256-ETH-INTERPOL-2026-SOVEREIGN\n" +
-                    "Mandate: Cross-Border Criminal Apprehension & Document Authentication\n"
-                  ], { type: 'text/plain' });
-                  const url = URL.createObjectURL(blob);
-                  const a = document.createElement('a');
-                  a.href = url;
-                  a.download = 'Oneworld_Extradition_Dossier_Official.txt';
-                  a.click();
-                  URL.revokeObjectURL(url);
-                }}
-                className="px-4 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black rounded-xl text-xs flex items-center gap-2 cursor-pointer shadow-md"
-              >
-                <Download className="w-4 h-4" />
-                <span>ህጋዊ የአሳልፎ መስጠት ሰነድ አውርድ (Export Legal Dossier)</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* TAB 4: Whistleblower Safe-Vault */}
-      {activeTab === 'whistleblower' && (
-        <div className="bg-[#101524] border border-slate-800 rounded-3xl p-6 shadow-2xl space-y-6">
-          <div className="border-b border-slate-800 pb-4">
-            <h3 className="text-lg font-black text-white flex items-center gap-2">
-              <Lock className="w-5 h-5 text-red-400" />
-              100% ሚስጥራዊ የህዝብ ጥቆማና የምስክሮች ጥበቃ ጓዳ (Whistleblower Vault)
-            </h3>
-            <p className="text-xs text-slate-400 mt-1">
-              ማንኛውም ዜጋ በየትኛውም የአለማችን ክፍል የሚፈፀሙ ወንጀሎችን፣ ሙስናን ወይም የሀገር ሀብት ዝርፊያን ያለ ስጋት ማንነቱ ሳይታወቅ በምስጢር የሚጠቁምበት ስርዓት
-            </p>
-          </div>
-
-          <form onSubmit={handleWhistleblowerSubmit} className="space-y-4 max-w-2xl">
+          <form onSubmit={handleTopicSubmit} className="space-y-4 max-w-2xl">
             <div className="space-y-1">
-              <label className="text-xs font-bold text-slate-300">የወንጀሉ ዘርፍ፡</label>
+              <label className="text-xs font-bold text-slate-300">የርዕስ ዘርፍ፡</label>
               <select
-                value={whistleCategory}
-                onChange={(e) => setWhistleCategory(e.target.value)}
-                className="w-full bg-slate-950 border border-slate-700 rounded-xl p-3 text-xs text-white focus:outline-none focus:border-red-500"
+                value={topicCategory}
+                onChange={(e) => setTopicCategory(e.target.value)}
+                className="w-full bg-slate-950 border border-slate-700 rounded-xl p-3 text-xs text-white focus:outline-none focus:border-amber-500"
               >
-                <option value="የፋይናንስና የባንክ ማጭበርበር">የፋይናንስና የባንክ ማጭበርበር</option>
-                <option value="የሳይበር ጥቃትና የኮምፒውተር ጠለፋ">የሳይበር ጥቃትና የኮምፒውተር ጠለፋ</option>
-                <option value="የህገ-ወጥ የሰዎች ዝውውር">የህገ-ወጥ የሰዎች ዝውውር</option>
-                <option value="የቅርሶችና ታሪካዊ ሀብቶች ዝርፊያ">የቅርሶችና ታሪካዊ ሀብቶች ዝርፊያ</option>
-                <option value="ከፍተኛ የሙስናና የኮንትሮባንድ ንግድ">ከፍተኛ የሙስናና የኮንትሮባንድ ንግድ</option>
+                <option value="የዲጂታል ማጭበርበር መከላከያ">የዲጂታል ማጭበርበር መከላከያ</option>
+                <option value="የግል መረጃና የስም ጥበቃ">የግል መረጃና የስም ጥበቃ</option>
+                <option value="የኦንላይን ግብይትና የውል ግንዛቤ">የኦንላይን ግብይትና የውል ግንዛቤ</option>
+                <option value="የማህበረሰብ መብትና ግዴታ">የማህበረሰብ መብትና ግዴታ</option>
               </select>
             </div>
 
             <div className="space-y-1">
-              <label className="text-xs font-bold text-slate-300">የተጠርጣሪው ግለሰብ ወይም ተቋም ስም (ከተቻለ)፡</label>
+              <label className="text-xs font-bold text-slate-300">የውይይት ርዕስ፡</label>
               <input
                 type="text"
-                value={whistleTarget}
-                onChange={(e) => setWhistleTarget(e.target.value)}
-                placeholder="ለምሳሌ፡ ድርጅት፣ አየር ማረፊያ፣ የቴሌግራም ግሩፕ፣ የባንክ አካውንት..."
-                className="w-full bg-slate-950 border border-slate-700 rounded-xl p-3 text-xs text-white focus:outline-none focus:border-red-500"
+                value={topicTitle}
+                onChange={(e) => setTopicTitle(e.target.value)}
+                placeholder="ለምሳሌ፡ የኦንላይን ስምምነት ሲደረግ ምን መጠንቀቅ አለብን?"
+                className="w-full bg-slate-950 border border-slate-700 rounded-xl p-3 text-xs text-white focus:outline-none focus:border-amber-500"
               />
             </div>
 
             <div className="space-y-1">
-              <label className="text-xs font-bold text-slate-300">የጥቆማው ዝርዝር ማስረጃና መረጃ፡</label>
+              <label className="text-xs font-bold text-slate-300">የጥያቄው ዝርዝር (የግል ስልክ ወይም የባንክ መረጃ አይጻፉ)፡</label>
               <textarea
                 rows={4}
-                value={whistleDetails}
-                onChange={(e) => setWhistleDetails(e.target.value)}
-                placeholder="ስለ ወንጀሉ የሚያውቁትን ማንኛውንም ማስረጃ፣ ሰዓት፣ ቦታ ወይም የገንዘብ መጠን እዚህ ይፃፉ... (ስልክዎ ወይም ማንነትዎ በፍጹም አይመዘገብም)"
-                className="w-full bg-slate-950 border border-slate-700 rounded-xl p-3 text-xs text-white focus:outline-none focus:border-red-500"
+                value={topicDetails}
+                onChange={(e) => setTopicDetails(e.target.value)}
+                placeholder="አጠቃላይ ትምህርታዊ ጥያቄዎን ወይም የውይይት ሀሳብዎን እዚህ ይጻፉ..."
+                className="w-full bg-slate-950 border border-slate-700 rounded-xl p-3 text-xs text-white focus:outline-none focus:border-amber-500"
               />
             </div>
 
             <button
               type="submit"
-              className="px-6 py-3 bg-red-600 hover:bg-red-500 text-white font-black rounded-xl text-xs flex items-center gap-2 cursor-pointer shadow-lg transition-transform hover:scale-105"
+              className="px-6 py-3 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black rounded-xl text-xs flex items-center gap-2 cursor-pointer shadow-lg"
             >
               <Send className="w-4 h-4" />
-              <span>ሚስጥራዊ ጥቆማውን በደህንነት ኔትወርኩ ላክ</span>
+              <span>የውይይት ርዕሱን አስገባ (Submit Topic)</span>
             </button>
           </form>
 
-          {whistleEvidenceToken && (
-            <div className="p-4 rounded-2xl bg-slate-900 border-2 border-emerald-500/50 space-y-2 animate-fadeIn">
+          {submittedRef && (
+            <div className="p-4 rounded-2xl bg-slate-900 border border-emerald-500/50 space-y-1 animate-fadeIn">
               <div className="flex items-center gap-2 text-emerald-400 font-bold text-xs">
                 <CheckCircle2 className="w-4 h-4" />
-                <span>ጥቆማዎ በዜሮ-እውቀት (Zero-Knowledge Encryption) ሚስጥራዊነት ተመዝግቧል!</span>
+                <span>የውይይት ርዕስዎ ለማህበረሰብ ምክክር ተመዝግቧል!</span>
               </div>
               <p className="text-xs text-slate-300 font-mono">
-                የክትትል ምስጢራዊ መለያ ኮድዎ፡ <strong className="text-amber-400">{whistleEvidenceToken}</strong>
-              </p>
-              <p className="text-[11px] text-slate-400">
-                ይህንን ኮድ በመያዝ ጉዳዩ ተጣርቶ እርምጃ ሲወሰድ የሚሰጠውን የማበረታቻ ሽልማት በኢትዮጵያ ንግድ ባንክ ወይም በቴሌብር መቀበል ይችላሉ።
+                የርዕስ መለያ፡ <strong className="text-amber-400">{submittedRef}</strong>
               </p>
             </div>
           )}
         </div>
       )}
 
-      {/* Detail Modal for Selected Crime Notice */}
-      {selectedNotice && (
+      {/* Guide Detail Modal */}
+      {selectedGuide && (
         <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4">
-          <div className="bg-[#0e121e] border-2 border-red-500/60 rounded-3xl p-6 max-w-2xl w-full shadow-2xl space-y-4 animate-scaleUp">
+          <div className="bg-[#0e121e] border-2 border-amber-500/50 rounded-3xl p-6 max-w-2xl w-full shadow-2xl space-y-4">
             <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-              <div className="flex items-center gap-3">
-                <span className="p-2 rounded-xl bg-red-600/20 text-red-400 font-mono font-bold text-xs">
-                  {selectedNotice.id}
-                </span>
-                <div>
-                  <h3 className="text-base font-black text-white">{selectedNotice.wantedName}</h3>
-                  <span className="text-xs text-amber-400 font-mono">ቅጽል ስም፡ {selectedNotice.alias}</span>
-                </div>
+              <div>
+                <span className="text-xs font-mono font-bold text-amber-400">{selectedGuide.id}</span>
+                <h3 className="text-base font-black text-white mt-0.5">{selectedGuide.titleAm}</h3>
               </div>
-
               <button
-                onClick={() => setSelectedNotice(null)}
-                className="p-1.5 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800"
+                onClick={() => setSelectedGuide(null)}
+                className="p-1.5 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
             <div className="space-y-3 text-xs">
-              <div className="p-3 bg-slate-900 rounded-xl space-y-1">
-                <span className="text-slate-400 block font-bold">የተከሰሰበት አለም አቀፍ ወንጀል፡</span>
-                <p className="text-slate-200">{selectedNotice.crimeSummary}</p>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2">
-                <div className="p-2.5 bg-slate-900 rounded-xl">
-                  <span className="text-slate-400 text-[11px] block">ጠያቂው ሀገር/ህብረት፡</span>
-                  <strong className="text-white">{selectedNotice.issuingNation}</strong>
-                </div>
-                <div className="p-2.5 bg-slate-900 rounded-xl">
-                  <span className="text-slate-400 text-[11px] block">የህግ ማዕቀፍ (Treaty Article)፡</span>
-                  <strong className="text-amber-400">{selectedNotice.extraditionTreatyArticle}</strong>
-                </div>
-              </div>
-
+              <p className="p-3 bg-slate-900 rounded-xl text-slate-200 leading-relaxed">
+                {selectedGuide.summary}
+              </p>
               <div className="p-3 bg-slate-900 rounded-xl space-y-1.5">
-                <span className="text-slate-400 block font-bold">የተያዙ ዲጂታልና አካላዊ ማስረጃዎች፡</span>
-                <ul className="list-disc list-inside space-y-0.5 text-slate-300">
-                  {selectedNotice.evidenceItems.map((item, idx) => (
+                <span className="text-amber-400 block font-bold">ቁልፍ ትምህርታዊ ነጥቦች፡</span>
+                <ul className="list-disc list-inside space-y-1 text-slate-200">
+                  {selectedGuide.keyTakeaways.map((item, idx) => (
                     <li key={idx}>{item}</li>
                   ))}
                 </ul>
               </div>
+              <div className="p-3 bg-emerald-950/30 border border-emerald-500/40 rounded-xl text-emerald-200 font-semibold">
+                {selectedGuide.recommendedAction}
+              </div>
             </div>
 
-            <div className="pt-2 flex items-center justify-end gap-2 border-t border-slate-800">
+            <div className="pt-2 flex justify-end border-t border-slate-800">
               <button
-                onClick={() => setSelectedNotice(null)}
+                onClick={() => setSelectedGuide(null)}
                 className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-white rounded-xl text-xs font-bold cursor-pointer"
               >
                 ዝጋ (Close)

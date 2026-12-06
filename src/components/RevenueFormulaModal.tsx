@@ -35,12 +35,12 @@ export const RevenueFormulaModal: React.FC<RevenueFormulaModalProps> = ({
           </div>
           <div>
             <h3 className="text-lg sm:text-xl font-black text-amber-400">
-              {isAm ? 'የOneworld የተሻሻለው 70/30 የገቢ ክፍፍል ቀመር' : 'Oneworld Enhanced 70/30 Revenue & Creator Economy'}
+              {isAm ? 'የOneworld 70/30 የገቢ ክፍፍል ቀመር' : 'Oneworld 70/30 Revenue & Creator Split'}
             </h3>
             <p className="text-xs sm:text-sm text-white font-bold mt-1">
               {isAm
-                ? '70%–80% ለፈጣሪውና ለአባሉ · 20%–30% ለመድረኩ፣ ለጌትዌይ እና ለAI ሰርቨሮች'
-                : '70%–80% Creator Share · 20%–30% Platform, Gateways, AI & Operations'}
+                ? '70% ለፈጣሪ / ለአባሉ · 30% ለመድረክ፣ ለጌትዌይ እና ለAI ሰርቨሮች (VIP እስከ 80% ያድጋል)'
+                : '70% Creator Share · 30% Platform, Gateways, AI & Operations (Scales to 80% for VIP)'}
             </p>
           </div>
         </div>
@@ -49,10 +49,10 @@ export const RevenueFormulaModal: React.FC<RevenueFormulaModalProps> = ({
         <div className="p-4 rounded-2xl bg-slate-950 border border-slate-800 space-y-2">
           <div className="flex items-center justify-between text-xs font-black">
             <span className="text-emerald-400">
-              {isAm ? '70% ፈጣሪ / አባል (እስከ 80% ያድጋል)' : '70% Creator Share (Scales to 80%)'}
+              {isAm ? '70% ለፈጣሪ / ለአባሉ (Creator Share)' : '70% Creator Share'}
             </span>
             <span className="text-amber-400">
-              {isAm ? '30% መድረክ (Platform Fee)' : '30% Platform Fee'}
+              {isAm ? '30% ለመድረክ (Platform Fee)' : '30% Platform Fee'}
             </span>
           </div>
           <div className="w-full h-3.5 rounded-full bg-slate-800 overflow-hidden flex">

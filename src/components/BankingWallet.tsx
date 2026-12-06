@@ -177,6 +177,22 @@ interface BankingWalletProps {
   onShowToast?: (msg: string) => void;
 }
 
+const detectDefaultRegion = (): 'ET' | 'INTL' => {
+  try {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
+    if (tz === 'Africa/Addis_Ababa') return 'ET';
+    const langs = typeof navigator !== 'undefined' ? [navigator.language, ...(navigator.languages || [])] : [];
+    for (const l of langs) {
+      if (!l) continue;
+      const lower = l.toLowerCase();
+      if (lower.startsWith('am') || lower.startsWith('om') || lower.startsWith('ti') || lower.endsWith('-et')) {
+        return 'ET';
+      }
+    }
+  } catch {}
+  return 'INTL';
+};
+
 type WalletTab = 'topup' | 'vip' | 'withdraw' | 'history';
 
 export const BankingWallet: React.FC<BankingWalletProps> = ({
@@ -231,8 +247,11 @@ export const BankingWallet: React.FC<BankingWalletProps> = ({
         }
   );
 
-  // Currency Display Toggle: 🇪🇹 ETB (ብር) vs 🌍 USD ($)
-  const [displayCurrency, setDisplayCurrency] = useState<WalletCurrency>('ETB');
+  // Geo-Location Region (ET vs INTL) & Currency Display Toggle
+  const [userRegion, setUserRegion] = useState<'ET' | 'INTL'>(() => detectDefaultRegion());
+  const [displayCurrency, setDisplayCurrency] = useState<WalletCurrency>(() =>
+    detectDefaultRegion() === 'ET' ? 'ETB' : 'USD'
+  );
   const [activeTab, setActiveTab] = useState<WalletTab>('topup');
   const [transactions, setTransactions] = useState<TransactionRecord[]>(INITIAL_TRANSACTIONS);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
@@ -243,7 +262,9 @@ export const BankingWallet: React.FC<BankingWalletProps> = ({
     | { kind: 'vip'; plan: VipMembershipPlan }
     | null
   >(null);
-  const [selectedGateway, setSelectedGateway] = useState<PaymentRegionGateway>('chapa');
+  const [selectedGateway, setSelectedGateway] = useState<PaymentRegionGateway>(() =>
+    detectDefaultRegion() === 'ET' ? 'chapa' : 'lemonsqueezy'
+  );
   const [chapaChannel, setChapaChannel] = useState<'telebirr' | 'cbe_birr' | 'awash' | 'abyssinia' | 'amole'>('telebirr');
   const [intlChannel, setIntlChannel] = useState<'visa' | 'mastercard' | 'apple_pay' | 'google_pay' | 'paypal'>('visa');
   const [cryptoChannel, setCryptoChannel] = useState<'usdt_trc20' | 'btc'>('usdt_trc20');
@@ -251,6 +272,14 @@ export const BankingWallet: React.FC<BankingWalletProps> = ({
   const [directReceiptRef, setDirectReceiptRef] = useState<string>('');
   const [isTestMode, setIsTestMode] = useState<boolean>(true);
   const [isProcessingCheckout, setIsProcessingCheckout] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (userRegion === 'ET') {
+      setSelectedGateway('chapa');
+    } else if (selectedGateway === 'chapa' || selectedGateway === 'direct_p2p') {
+      setSelectedGateway('lemonsqueezy');
+    }
+  }, [userRegion, checkoutItem]);
 
   // Referral Binding State
   const [refCodeInput, setRefCodeInput] = useState<string>('');
@@ -678,11 +707,41 @@ export const BankingWallet: React.FC<BankingWalletProps> = ({
           </p>
         </div>
 
-        {/* Currency Display Toggle: 🇪🇹 ETB (ብር) vs 🌍 USD ($) */}
-        <div className="flex flex-col sm:flex-row items-start sm:items-center gap-2.5 shrink-0">
-          <span className="text-[11px] font-bold text-slate-400">
-            {isAm ? 'የምንዛሪ እይታ (Currency):' : 'Display Currency:'}
-          </span>
+        {/* Region & Currency Display Switcher */}
+        <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3 shrink-0 flex-wrap">
+          <div className="inline-flex p-1 rounded-xl bg-slate-950 border border-slate-700/80 shadow-inner">
+            <button
+              type="button"
+              onClick={() => {
+                setUserRegion('ET');
+                setDisplayCurrency('ETB');
+              }}
+              className={`px-3 py-2 rounded-lg text-xs font-black transition-all cursor-pointer flex items-center gap-1.5 ${
+                userRegion === 'ET'
+                  ? 'bg-emerald-500 text-slate-950 shadow'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              <span>🇪🇹</span>
+              <span>{isAm ? 'ኢትዮጵያ (ET)' : 'Ethiopia (ET)'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setUserRegion('INTL');
+                setDisplayCurrency('USD');
+              }}
+              className={`px-3 py-2 rounded-lg text-xs font-black transition-all cursor-pointer flex items-center gap-1.5 ${
+                userRegion === 'INTL'
+                  ? 'bg-sky-400 text-slate-950 shadow'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              <span>🌍</span>
+              <span>{isAm ? 'ውጭ ሀገር (INTL)' : 'International'}</span>
+            </button>
+          </div>
+
           <div className="inline-flex p-1 rounded-xl bg-slate-950 border border-slate-700/80 shadow-inner">
             <button
               type="button"
@@ -1648,102 +1707,74 @@ export const BankingWallet: React.FC<BankingWalletProps> = ({
               </p>
             </div>
 
-            {/* 3 Region-Based Payment Gateway Options */}
+            {/* Region Switcher & Geo-Filtered Payment Gateways */}
             <div className="space-y-3">
-              <div className="text-xs font-black text-slate-300">
-                {isAm ? 'የክፍያ አማራጭ ይምረጡ (Choose Payment Gateway):' : 'Select Payment Gateway by Region:'}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-xs font-black text-slate-300">
+                  {isAm ? 'በአካባቢዎ የተፈቀዱ የክፍያ አማራጮች (Region Payment):' : 'Available Payment Gateways for Your Region:'}
+                </div>
+                <div className="inline-flex p-1 rounded-xl bg-slate-950 border border-slate-700/80">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setUserRegion('ET');
+                      setDisplayCurrency('ETB');
+                    }}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-black cursor-pointer transition ${
+                      userRegion === 'ET'
+                        ? 'bg-emerald-500 text-slate-950'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    🇪🇹 Ethiopia (ETB)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setUserRegion('INTL');
+                      setDisplayCurrency('USD');
+                    }}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-black cursor-pointer transition ${
+                      userRegion === 'INTL'
+                        ? 'bg-sky-400 text-slate-950'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    🌍 Outside Ethiopia (USD)
+                  </button>
+                </div>
               </div>
 
-              {/* 1. 🇪🇹 Ethiopia (Chapa Gateway) */}
-              <div
-                onClick={() => setSelectedGateway('chapa')}
-                className={`p-4 rounded-2xl border cursor-pointer transition space-y-2.5 ${
-                  selectedGateway === 'chapa'
-                    ? 'bg-emerald-950/35 border-emerald-400 shadow-md'
-                    : 'bg-slate-900/70 border-slate-800 hover:border-slate-600'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2.5">
-                    <span className="text-lg">🇪🇹</span>
-                    <div>
-                      <div className="text-xs font-black text-white">Ethiopia (Chapa Gateway)</div>
-                      <div className="text-[10px] text-slate-400">
-                        Telebirr, CBE Birr, Awash Bank, Bank of Abyssinia & Amole
+              {userRegion === 'ET' ? (
+                <>
+                  {/* Ethiopia Region: Show Chapa (ETB) ONLY (Crypto & International gateways strictly hidden) */}
+                  <div
+                    onClick={() => setSelectedGateway('chapa')}
+                    className="p-4 rounded-2xl border cursor-pointer transition space-y-2.5 bg-emerald-950/35 border-emerald-400 shadow-md"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2.5">
+                        <span className="text-lg">🇪🇹</span>
+                        <div>
+                          <div className="text-xs font-black text-white">Ethiopia (Chapa Gateway)</div>
+                          <div className="text-[10px] text-slate-400">
+                            Telebirr, CBE Birr, Awash Bank, Bank of Abyssinia & Amole
+                          </div>
+                        </div>
                       </div>
+                      <span className="text-[10px] font-mono text-emerald-400 bg-emerald-950/70 px-2 py-0.5 rounded">
+                        ETB Only
+                      </span>
                     </div>
-                  </div>
-                  <span className="text-[10px] font-mono text-emerald-400 bg-emerald-950/70 px-2 py-0.5 rounded">
-                    ETB
-                  </span>
-                </div>
 
-                {selectedGateway === 'chapa' && (
-                  <div className="flex flex-wrap gap-1.5 pt-1">
-                    {(
-                      [
-                        { id: 'telebirr', label: 'Telebirr' },
-                        { id: 'cbe_birr', label: 'CBE Birr' },
-                        { id: 'awash', label: 'Awash Bank' },
-                        { id: 'abyssinia', label: 'Bank of Abyssinia' },
-                        { id: 'amole', label: 'Amole' }
-                      ] as const
-                    ).map((m) => (
-                      <button
-                        key={m.id}
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setChapaChannel(m.id);
-                        }}
-                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
-                          chapaChannel === m.id
-                            ? 'bg-emerald-500 text-slate-950'
-                            : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-                        }`}
-                      >
-                        {m.label}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {/* 2. 🌍 International (Lemon Squeezy / Stripe) */}
-              <div
-                onClick={() => setSelectedGateway('lemonsqueezy')}
-                className={`p-4 rounded-2xl border cursor-pointer transition space-y-2.5 ${
-                  selectedGateway === 'lemonsqueezy'
-                    ? 'bg-sky-950/35 border-sky-400 shadow-md'
-                    : 'bg-slate-900/70 border-slate-800 hover:border-slate-600'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2.5">
-                    <span className="text-lg">🌍</span>
-                    <div>
-                      <div className="text-xs font-black text-white flex items-center gap-1.5">
-                        <CreditCard className="w-3.5 h-3.5 text-sky-400" />
-                        <span>International (Lemon Squeezy / Stripe)</span>
-                      </div>
-                      <div className="text-[10px] text-slate-400">
-                        Visa, Mastercard, Apple Pay, Google Pay & PayPal
-                      </div>
-                    </div>
-                  </div>
-                  <span className="text-[10px] font-mono text-sky-300 bg-sky-950/70 px-2 py-0.5 rounded">USD</span>
-                </div>
-
-                {selectedGateway === 'lemonsqueezy' && (
-                  <div className="space-y-2 pt-1">
-                    <div className="flex flex-wrap gap-1.5">
+                    <div className="flex flex-wrap gap-1.5 pt-1">
                       {(
                         [
-                          { id: 'visa', label: 'Visa' },
-                          { id: 'mastercard', label: 'Mastercard' },
-                          { id: 'apple_pay', label: 'Apple Pay' },
-                          { id: 'google_pay', label: 'Google Pay' },
-                          { id: 'paypal', label: 'PayPal' }
+                          { id: 'telebirr', label: 'Telebirr' },
+                          { id: 'cbe_birr', label: 'CBE Birr' },
+                          { id: 'awash', label: 'Awash Bank' },
+                          { id: 'abyssinia', label: 'Bank of Abyssinia' },
+                          { id: 'amole', label: 'Amole' }
                         ] as const
                       ).map((m) => (
                         <button
@@ -1751,11 +1782,11 @@ export const BankingWallet: React.FC<BankingWalletProps> = ({
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
-                            setIntlChannel(m.id);
+                            setChapaChannel(m.id);
                           }}
                           className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
-                            intlChannel === m.id
-                              ? 'bg-sky-400 text-slate-950'
+                            chapaChannel === m.id
+                              ? 'bg-emerald-500 text-slate-950'
                               : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
                           }`}
                         >
@@ -1763,138 +1794,140 @@ export const BankingWallet: React.FC<BankingWalletProps> = ({
                         </button>
                       ))}
                     </div>
+                  </div>
+                  <p className="text-[11px] text-slate-400 bg-slate-900/70 border border-slate-800 rounded-xl px-3 py-2">
+                    {isAm
+                      ? 'ℹ️ በኢትዮጵያ ውስጥ ለህጋዊ አሰራር የተፈቀዱ የብር (ETB) ክፍያዎች በChapa (ቴሌብር/ባንክ) ብቻ ይታያሉ።'
+                      : 'ℹ️ Ethiopia region displays licensed ETB local payment channels via Chapa only.'}
+                  </p>
+                </>
+              ) : (
+                <>
+                  {/* International Region: Show Lemon Squeezy / Stripe (USD) + Global Crypto (NOWPayments) */}
+                  <div
+                    onClick={() => setSelectedGateway('lemonsqueezy')}
+                    className={`p-4 rounded-2xl border cursor-pointer transition space-y-2.5 ${
+                      selectedGateway === 'lemonsqueezy'
+                        ? 'bg-sky-950/35 border-sky-400 shadow-md'
+                        : 'bg-slate-900/70 border-slate-800 hover:border-slate-600'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2.5">
+                        <span className="text-lg">🌍</span>
+                        <div>
+                          <div className="text-xs font-black text-white flex items-center gap-1.5">
+                            <CreditCard className="w-3.5 h-3.5 text-sky-400" />
+                            <span>International (Lemon Squeezy / Stripe)</span>
+                          </div>
+                          <div className="text-[10px] text-slate-400">
+                            Visa, Mastercard, Apple Pay, Google Pay & PayPal
+                          </div>
+                        </div>
+                      </div>
+                      <span className="text-[10px] font-mono text-sky-300 bg-sky-950/70 px-2 py-0.5 rounded">USD</span>
+                    </div>
 
-                    {hasValidLemonSqueezyUrl && (
-                      <a
-                        href={ENV_CONFIG.LEMONSQUEEZY_STORE_URL}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        onClick={(e) => e.stopPropagation()}
-                        className="inline-flex items-center gap-1 text-[11px] font-bold text-sky-300 hover:text-sky-200 underline"
-                      >
-                        <ExternalLink className="w-3 h-3" />
-                        <span>Open Live Lemon Squeezy Store</span>
-                      </a>
+                    {selectedGateway === 'lemonsqueezy' && (
+                      <div className="space-y-2 pt-1">
+                        <div className="flex flex-wrap gap-1.5">
+                          {(
+                            [
+                              { id: 'visa', label: 'Visa' },
+                              { id: 'mastercard', label: 'Mastercard' },
+                              { id: 'apple_pay', label: 'Apple Pay' },
+                              { id: 'google_pay', label: 'Google Pay' },
+                              { id: 'paypal', label: 'PayPal' }
+                            ] as const
+                          ).map((m) => (
+                            <button
+                              key={m.id}
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setIntlChannel(m.id);
+                              }}
+                              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                                intlChannel === m.id
+                                  ? 'bg-sky-400 text-slate-950'
+                                  : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                              }`}
+                            >
+                              {m.label}
+                            </button>
+                          ))}
+                        </div>
+
+                        {hasValidLemonSqueezyUrl && (
+                          <a
+                            href={ENV_CONFIG.LEMONSQUEEZY_STORE_URL}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={(e) => e.stopPropagation()}
+                            className="inline-flex items-center gap-1 text-[11px] font-bold text-sky-300 hover:text-sky-200 underline"
+                          >
+                            <ExternalLink className="w-3 h-3" />
+                            <span>Open Live Lemon Squeezy Store</span>
+                          </a>
+                        )}
+                      </div>
                     )}
                   </div>
-                )}
-              </div>
 
-              {/* 3. 🪙 Global Crypto (NOWPayments) */}
-              <div
-                onClick={() => setSelectedGateway('nowpayments')}
-                className={`p-4 rounded-2xl border cursor-pointer transition space-y-2.5 ${
-                  selectedGateway === 'nowpayments'
-                    ? 'bg-amber-950/35 border-amber-400 shadow-md'
-                    : 'bg-slate-900/70 border-slate-800 hover:border-slate-600'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2.5">
-                    <span className="text-lg">🪙</span>
-                    <div>
-                      <div className="text-xs font-black text-white flex items-center gap-1.5">
-                        <Bitcoin className="w-3.5 h-3.5 text-amber-400" />
-                        <span>Global Crypto (NOWPayments)</span>
+                  {/* Global Crypto (NOWPayments) — International Region Only */}
+                  <div
+                    onClick={() => setSelectedGateway('nowpayments')}
+                    className={`p-4 rounded-2xl border cursor-pointer transition space-y-2.5 ${
+                      selectedGateway === 'nowpayments'
+                        ? 'bg-amber-950/35 border-amber-400 shadow-md'
+                        : 'bg-slate-900/70 border-slate-800 hover:border-slate-600'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2.5">
+                        <span className="text-lg">🪙</span>
+                        <div>
+                          <div className="text-xs font-black text-white flex items-center gap-1.5">
+                            <Bitcoin className="w-3.5 h-3.5 text-amber-400" />
+                            <span>Global Crypto (NOWPayments)</span>
+                          </div>
+                          <div className="text-[10px] text-slate-400">Supports USDT (TRC20) and Bitcoin (BTC)</div>
+                        </div>
                       </div>
-                      <div className="text-[10px] text-slate-400">Supports USDT (TRC20) and Bitcoin (BTC)</div>
+                      <span className="text-[10px] font-mono text-amber-300 bg-amber-950/70 px-2 py-0.5 rounded">
+                        USDT / BTC
+                      </span>
                     </div>
-                  </div>
-                  <span className="text-[10px] font-mono text-amber-300 bg-amber-950/70 px-2 py-0.5 rounded">
-                    USDT / BTC
-                  </span>
-                </div>
 
-                {selectedGateway === 'nowpayments' && (
-                  <div className="flex flex-wrap gap-1.5 pt-1">
-                    {(
-                      [
-                        { id: 'usdt_trc20', label: 'USDT (TRC20)' },
-                        { id: 'btc', label: 'Bitcoin (BTC)' }
-                      ] as const
-                    ).map((m) => (
-                      <button
-                        key={m.id}
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setCryptoChannel(m.id);
-                        }}
-                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
-                          cryptoChannel === m.id
-                            ? 'bg-amber-400 text-slate-950'
-                            : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-                        }`}
-                      >
-                        {m.label}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {/* 4. 🤝 Direct Personal Transfer / No-Business-License Option */}
-              <div
-                onClick={() => setSelectedGateway('direct_p2p')}
-                className={`p-4 rounded-2xl border cursor-pointer transition space-y-2.5 ${
-                  selectedGateway === 'direct_p2p'
-                    ? 'bg-emerald-950/35 border-emerald-400 shadow-md'
-                    : 'bg-slate-900/70 border-slate-800 hover:border-slate-600'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2.5">
-                    <span className="text-lg">🤝</span>
-                    <div>
-                      <div className="text-xs font-black text-white">
-                        {isAm ? 'ቀጥታ የግል ዝውውር (ያለ ንግድ ፈቃድ)' : 'Direct P2P Transfer (No Trade License Needed)'}
+                    {selectedGateway === 'nowpayments' && (
+                      <div className="flex flex-wrap gap-1.5 pt-1">
+                        {(
+                          [
+                            { id: 'usdt_trc20', label: 'USDT (TRC20)' },
+                            { id: 'btc', label: 'Bitcoin (BTC)' }
+                          ] as const
+                        ).map((m) => (
+                          <button
+                            key={m.id}
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setCryptoChannel(m.id);
+                            }}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                              cryptoChannel === m.id
+                                ? 'bg-amber-400 text-slate-950'
+                                : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                            }`}
+                          >
+                            {m.label}
+                          </button>
+                        ))}
                       </div>
-                      <div className="text-[10px] text-slate-400">
-                        {isAm
-                          ? 'በግል ቴሌብር ወይም CBE (1000167413618) በቀጥታ ከፍለው Reference ቁጥር ያስገቡ'
-                          : 'Personal Telebirr or CBE transfer with receipt reference verification'}
-                      </div>
-                    </div>
+                    )}
                   </div>
-                  <span className="text-[10px] font-mono text-emerald-300 bg-emerald-950/70 px-2 py-0.5 rounded">
-                    P2P
-                  </span>
-                </div>
-
-                {selectedGateway === 'direct_p2p' && (
-                  <div className="space-y-2 pt-1" onClick={(e) => e.stopPropagation()}>
-                    <div className="flex flex-wrap gap-1.5">
-                      {(
-                        [
-                          { id: 'telebirr_p2p', label: 'Personal Telebirr' },
-                          { id: 'cbe_p2p', label: 'CBE 1000167413618' },
-                          { id: 'bank_p2p', label: 'Abyssinia / Awash' }
-                        ] as const
-                      ).map((m) => (
-                        <button
-                          key={m.id}
-                          type="button"
-                          onClick={() => setDirectP2pChannel(m.id)}
-                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
-                            directP2pChannel === m.id
-                              ? 'bg-emerald-400 text-slate-950'
-                              : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-                          }`}
-                        >
-                          {m.label}
-                        </button>
-                      ))}
-                    </div>
-                    <input
-                      type="text"
-                      value={directReceiptRef}
-                      onChange={(e) => setDirectReceiptRef(e.target.value)}
-                      placeholder={isAm ? 'የዝውውር ማረጋገጫ ቁጥር (ምሳሌ፡ FT250... / SMS Ref)' : 'Transfer Reference ID (e.g. FT250...)'}
-                      className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs font-mono text-white placeholder-slate-500 focus:outline-none focus:border-emerald-400"
-                    />
-                  </div>
-                )}
-              </div>
+                </>
+              )}
             </div>
 
             {/* Simulated Test-Checkout Mode Toggle */}

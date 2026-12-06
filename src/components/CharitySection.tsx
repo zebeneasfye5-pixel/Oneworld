@@ -91,7 +91,7 @@ export const CharitySection: React.FC<CharitySectionProps> = ({
             </h2>
           </div>
           <p className="text-xs text-slate-400 mt-1 max-w-2xl">
-            የድሀድሀ ማህበረሰብን፣ ወላጅ አልባ ህፃናትን፣ አዛውንቶችንና የገጠር መሰረተ ልማትን በቀጥታ የመደገፊያ ክፍት መድረክ
+            የአቅመ ደካማ ማህበረሰብን፣ ወላጅ አልባ ህፃናትን፣ አዛውንቶችንና የገጠር መሰረተ ልማትን በቀጥታ የመደገፊያ ክፍት መድረክ
           </p>
         </div>
 

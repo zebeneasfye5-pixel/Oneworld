@@ -95,7 +95,7 @@ export const Navigation: React.FC<NavigationProps> = ({
             <span>ውድድሮች</span>
           </button>
 
-          {/* Digital Equb & Lottery */}
+          {/* Community Rewards */}
           <button
             onClick={() => onSelectTarget('equb')}
             className={`flex items-center gap-1.5 px-3 py-2 rounded-2xl text-xs font-black transition-all cursor-pointer ${
@@ -105,7 +105,7 @@ export const Navigation: React.FC<NavigationProps> = ({
             }`}
           >
             <Coins className={`w-4 h-4 flex-shrink-0 ${activeTarget === 'equb' ? 'text-slate-950' : 'text-amber-400'}`} />
-            <span>እቁብና ሎተሪ</span>
+            <span>የማህበረሰብ ሽልማት</span>
           </button>
 
           {/* Oneworld Global Wallet & Coin System */}

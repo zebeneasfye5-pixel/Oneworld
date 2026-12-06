@@ -77,7 +77,7 @@ export const INITIAL_ROOMS: Room[] = [
     titleEn: 'Global Humanitarian Solidarity & Charity Action',
     category: 'charity',
     categoryLabelAm: 'በጎ አድራጎት ስራ',
-    descriptionAm: 'ለድሀድሀ ማህበረሰብ፣ ወላጅ አልባ ህፃናት እና ጧሪ ላጡ አዛውንቶች አስቸኳይ የመፍትሄ ተግባር።',
+    descriptionAm: 'ለአቅመ ደካማ ማህበረሰብ፣ ወላጅ አልባ ህፃናት እና ጧሪ ላጡ አዛውንቶች አስቸኳይ የመፍትሄ ተግባር።',
     descriptionEn: 'Direct mutual aid and philanthropic capital deployment for orphans, elderly, and rural villages.',
     hostName: 'Oneworld Charity Hall',
     hostAvatar: 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=160&q=80',
@@ -128,8 +128,8 @@ export const INITIAL_SPEECH_MESSAGES: LiveSpeechMessage[] = [];
 export const INITIAL_EQUB_POOLS: EqubPool[] = [
   {
     id: 'equb-daily-1',
-    titleAm: 'የአለም አቀፍ የዲጂታል እቁብ - ዕለታዊ ዙር',
-    titleEn: 'Global Digital Equb - Daily Velocity Pool',
+    titleAm: 'የአለም አቀፍ የማህበረሰብ ሽልማት ዙር - ዕለታዊ (Community Rewards)',
+    titleEn: 'Global Community Rewards - Daily Pool',
     cycleType: 'ዕለታዊ (Daily)',
     amountPerMember: 1000,
     currency: 'ETB',
@@ -145,8 +145,8 @@ export const INITIAL_EQUB_POOLS: EqubPool[] = [
   },
   {
     id: 'equb-weekly-1',
-    titleAm: 'የአለም አቀፍ ትብብር ሳምንታዊ የልማት እቁብ',
-    titleEn: 'International Weekly Solidarity & Enterprise Equb',
+    titleAm: 'የአለም አቀፍ ትብብር ሳምንታዊ የማህበረሰብ ሽልማት',
+    titleEn: 'International Weekly Community Solidarity Rewards',
     cycleType: 'ሳምንታዊ (Weekly)',
     amountPerMember: 10000,
     currency: 'ETB',
@@ -164,7 +164,7 @@ export const INITIAL_EQUB_POOLS: EqubPool[] = [
 
 export const INITIAL_LOTTERY: LotteryDraw = {
   id: 'lottery-global-1',
-  titleAm: 'የአለም አንድ ታላቅ የበጎ አድራጎት ሎተሪ (Grand Fortune)',
+  titleAm: 'የአለም አንድ ታላቅ የማህበረሰብ በጎ አድራጎት ሽልማት (Community Rewards)',
   ticketPrice: 50,
   currency: 'ETB',
   jackpotAmount: 500000,
@@ -177,10 +177,10 @@ export const INITIAL_LOTTERY: LotteryDraw = {
 export const INITIAL_CHARITY_PROJECTS: CharityProject[] = [
   {
     id: 'charity-1',
-    titleAm: 'የአለማችን እጅግ አቅመ-ደካሞችና የድሀድሀ ማህበረሰብ ድጋፍ',
+    titleAm: 'የአለማችን እጅግ አቅመ-ደካሞችና ተረጂ ቤተሰቦች ድጋፍ',
     titleEn: 'Extreme Poverty & Needy Families Direct Support',
     category: 'extreme_poverty',
-    categoryLabelAm: 'የድሀድሀ ማህበረሰብ ድጋፍ',
+    categoryLabelAm: 'የአቅመ ደካማ ማህበረሰብ ድጋፍ',
     descriptionAm: 'ለዕለታዊ ምግባቸውና ለመጠለያ ለተቸገሩ ቤተሰቦች የህይወት አድን ድጋፍ እና ዘላቂ የገቢ ማስገኛ ጥቃቅን ኢንተርፕራይዞችን ማቋቋም።',
     targetAmount: 500000,
     raisedAmount: 0,

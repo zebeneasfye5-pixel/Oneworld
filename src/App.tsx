@@ -171,6 +171,26 @@ export default function App() {
     }).catch(() => {});
   };
 
+  // User Safety State: Persistent Block List
+  const [blockedUsers, setBlockedUsers] = useState<{ id: string; name: string }[]>(() => {
+    try {
+      const saved = localStorage.getItem('oneworld_blocked_users');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {}
+    return [];
+  });
+  const blockedUserIds = React.useMemo(() => blockedUsers.map((u) => u.id), [blockedUsers]);
+  const blockedUserIdsRef = React.useRef<Set<string>>(new Set(blockedUserIds));
+  useEffect(() => {
+    blockedUserIdsRef.current = new Set(blockedUserIds);
+    try {
+      localStorage.setItem('oneworld_blocked_users', JSON.stringify(blockedUsers));
+    } catch {}
+  }, [blockedUsers, blockedUserIds]);
+
   // Wake up Render backend & pre-warm API / WS edge immediately on launch
   useEffect(() => {
     void warmBackend();
@@ -605,6 +625,12 @@ export default function App() {
       (!msg.senderPeerId && msg.senderId && selfId && msg.senderId === selfId && msg.sourceLang === listenerLang)
     );
     if (isSelfSender) return;
+    if (
+      (msg.senderPeerId && blockedUserIdsRef.current.has(msg.senderPeerId)) ||
+      (msg.senderId && blockedUserIdsRef.current.has(msg.senderId))
+    ) {
+      return;
+    }
     if (msg.sourceLang === listenerLang) return;
 
     const spokenKey = `${msg.id}:${listenerLang}`;
@@ -754,9 +780,9 @@ export default function App() {
     }
   }, [realtime, showToast]);
 
-  // Silence raw server-relayed PCM voice from speakers using another language when auto-dubbing is ON
+  // Silence raw server-relayed PCM voice from foreign-language speakers (when auto-dubbing is ON) and blocked users
   useEffect(() => {
-    const suppressed = new Set<string>();
+    const suppressed = new Set<string>(blockedUserIds);
     if (autoDubEnabled) {
       for (const peer of realtime.remotePeers.values()) {
         if (peer.preferredLang && peer.preferredLang !== currentLang) {
@@ -765,7 +791,42 @@ export default function App() {
       }
     }
     setRelaySuppressedPeers(suppressed);
-  }, [autoDubEnabled, currentLang, realtime.remotePeers]);
+  }, [autoDubEnabled, currentLang, realtime.remotePeers, blockedUserIds]);
+
+  const handleBlockUser = React.useCallback((userId: string, userName: string) => {
+    if (!userId) return;
+    setBlockedUsers((prev) => (prev.some((u) => u.id === userId) ? prev : [...prev, { id: userId, name: userName || userId }]));
+    showToast(`🚫 ${userName || 'ተጠቃሚ'} ታግዷል (Blocked)`);
+  }, []);
+
+  const handleUnblockUser = React.useCallback((userId: string) => {
+    setBlockedUsers((prev) => prev.filter((u) => u.id !== userId));
+    showToast('✅ እገዳው ተነስቷል (Unblocked)');
+  }, []);
+
+  const handleReportUser = React.useCallback(
+    async (payload: { targetUserId: string; targetName: string; reason: string; details?: string; roomId: string }) => {
+      try {
+        const token = getStoredSessionToken();
+        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+        if (token) headers.Authorization = `Bearer ${token}`;
+        await fetch(getApiUrl('/api/safety/report'), {
+          method: 'POST',
+          credentials: 'include',
+          headers,
+          body: JSON.stringify({
+            ...payload,
+            reporterId: currentUserRef.current?.idNumber || selfPeerIdRef.current || 'guest',
+            reporterName: currentUserRef.current?.fullName || 'Guest'
+          })
+        });
+      } catch {
+        // Offline resilience
+      }
+      showToast('✅ ሪፖርትዎ ተልኳል — የደህንነት ቡድናችን ይመረምረዋል።');
+    },
+    []
+  );
 
   // Synchronized Language Change (Switches UI text, WebRTC mesh preference & Voice Audio)
   const handleLanguageChange = (lang: AppLanguage) => {
@@ -1453,6 +1514,11 @@ export default function App() {
               });
             }}
             onRetryTranslation={handleRetryTranslation}
+            blockedUsers={blockedUsers}
+            blockedUserIds={blockedUserIds}
+            onBlockUser={handleBlockUser}
+            onUnblockUser={handleUnblockUser}
+            onReportUser={handleReportUser}
           />
         )}
 
@@ -1501,6 +1567,11 @@ export default function App() {
               onSendMessage={handleSendMessage}
               onTranslationComplete={handleTranslationComplete}
               onRetryTranslation={handleRetryTranslation}
+              blockedUsers={blockedUsers}
+              blockedUserIds={blockedUserIds}
+              onBlockUser={handleBlockUser}
+              onUnblockUser={handleUnblockUser}
+              onReportUser={handleReportUser}
             />
             {houseMemberships[activeTarget] && (
               <>
@@ -1525,9 +1596,7 @@ export default function App() {
                 {activeTarget === 'h12' && <HousePsychologyCounseling />}
                 {activeTarget === 'h13' && <HouseBrokerageMatching />}
                 {activeTarget === 'h14' && <HouseJudicialTribunal />}
-                {activeTarget === 'h15' && (
-                  <HouseUtilityPayments userBalanceETB={balanceETB} onPayBill={handleDeductBalance} />
-                )}
+                {activeTarget === 'h15' && <HouseUtilityPayments />}
                 {activeTarget === 'h16' && <HouseTourismHeritage currentLang={currentLang} />}
               </>
             )}

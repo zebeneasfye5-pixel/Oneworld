@@ -1,276 +1,240 @@
 import React, { useState } from 'react';
-import { Receipt, Zap, Droplets, Bus, Smartphone, Building2, CheckCircle2, ShieldCheck, ArrowRight } from 'lucide-react';
-import confetti from 'canvas-confetti';
+import {
+  Zap,
+  Droplets,
+  Smartphone,
+  Building2,
+  ExternalLink,
+  Info,
+  CheckCircle2,
+  BookOpen,
+  ShieldCheck
+} from 'lucide-react';
 
-interface UtilityService {
+interface UtilityProviderGuide {
   id: string;
-  name: string;
-  category: 'መብራት' | 'ውሃ' | 'ትራንስፖርት' | 'ቴሌኮም' | 'ታክስ';
-  icon: any;
+  nameAm: string;
+  nameEn: string;
   provider: string;
-  sampleCustomerNumber: string;
-  standardAmountETB: number;
+  icon: any;
+  ussdCode: string;
+  officialUrl: string;
+  officialUrlLabel: string;
+  stepsAm: string[];
+  accentClass: string;
 }
 
 interface HouseUtilityPaymentsProps {
-  userBalanceETB: number;
-  onPayBill: (amount: number, billName: string) => boolean;
+  userBalanceETB?: number;
+  onPayBill?: (amount: number, billName: string) => boolean;
 }
 
-export const HouseUtilityPayments: React.FC<HouseUtilityPaymentsProps> = ({
-  userBalanceETB,
-  onPayBill
-}) => {
-  const [services] = useState<UtilityService[]>([
-    {
-      id: 'ut-1',
-      name: 'የመብራት አገልግሎት ክፍያ (Electric Utility)',
-      category: 'መብራት',
-      icon: Zap,
-      provider: 'የኢትዮጵያ ኤሌክትሪክ አገልግሎት (EEU)',
-      sampleCustomerNumber: 'EEU-982144',
-      standardAmountETB: 450
-    },
-    {
-      id: 'ut-2',
-      name: 'የንፁህ መጠጥ ውሃ ክፍያ (Water & Sewerage)',
-      category: 'ውሃ',
-      icon: Droplets,
-      provider: 'የውሃና ፍሳሽ ባለስልጣን (AAWSA)',
-      sampleCustomerNumber: 'WTR-772910',
-      standardAmountETB: 280
-    },
-    {
-      id: 'ut-3',
-      name: 'የትራንስፖርትና ነዳጅ ክፍያ (Transport & Fuel)',
-      category: 'ትራንስፖርት',
-      icon: Bus,
-      provider: 'የከተማ ፈጣን አውቶቡስና ምድር ባቡር (Anbessa / Sheger)',
-      sampleCustomerNumber: 'TRN-554109',
-      standardAmountETB: 350
-    },
-    {
-      id: 'ut-4',
-      name: 'የኢትዮ ቴሌኮም ድምፅና ኢንተርኔት (Ethio Telecom Postpaid)',
-      category: 'ቴሌኮም',
-      icon: Smartphone,
-      provider: 'ኢትዮ ቴሌኮም (Ethio Telecom)',
-      sampleCustomerNumber: '0911234567',
-      standardAmountETB: 650
-    }
-  ]);
+const UTILITY_GUIDES: UtilityProviderGuide[] = [
+  {
+    id: 'telebirr',
+    nameAm: 'ቴሌብር እና ኢትዮ ቴሌኮም (Telebirr & Ethio Telecom)',
+    nameEn: 'Mobile Airtime, Data & All Utility Bills',
+    provider: 'Ethio Telecom Official Portal',
+    icon: Smartphone,
+    ussdCode: '*127#',
+    officialUrl: 'https://www.ethiotelecom.et/telebirr/',
+    officialUrlLabel: 'ethiotelecom.et/telebirr',
+    stepsAm: [
+      'በስልክዎ የTelebirr SuperApp ይክፈቱ ወይም *127# ይደውሉ።',
+      '"Pay Merchant / Utility Payment" የሚለውን ይምረጡ።',
+      'የመብራት (EEU)፣ የውሃ (AAWSA) ወይም የቴሌኮም የደንበኛ ቁጥር ያስገቡ።',
+      'መጠኑን አረጋግጠው በፒን ቁጥርዎ ክፍያውን በቀጥታ ያጠናቅቁ።'
+    ],
+    accentClass: 'border-emerald-500/40 bg-emerald-950/25 text-emerald-300'
+  },
+  {
+    id: 'cbe',
+    nameAm: 'የኢትዮጵያ ንግድ ባንክ (Commercial Bank of Ethiopia - CBE)',
+    nameEn: 'CBE Mobile Banking & USSD Utility Guide',
+    provider: 'Commercial Bank of Ethiopia',
+    icon: Building2,
+    ussdCode: '*889#',
+    officialUrl: 'https://www.combanketh.et/',
+    officialUrlLabel: 'combanketh.et',
+    stepsAm: [
+      'የCBE Mobile Banking መተግበሪያን ይክፈቱ ወይም *889# ይደውሉ።',
+      '"Utilities / Pay Bills" ክፍል ውስጥ ይግቡ።',
+      'የመብራት፣ የውሃ፣ የትራንስፖርት ወይም የታክስ አገልግሎት ይምረጡ።',
+      'የክፍያ መለያ ቁጥሩን (Bill Reference) አረጋግጠው በCBE ቀጥታ ይክፈሉ።'
+    ],
+    accentClass: 'border-purple-500/40 bg-purple-950/25 text-purple-300'
+  },
+  {
+    id: 'eeu',
+    nameAm: 'የኢትዮጵያ ኤሌክትሪክ አገልግሎት (EEU)',
+    nameEn: 'Electricity Bill Information & Inquiry Portal',
+    provider: 'Ethiopian Electric Utility (EEU)',
+    icon: Zap,
+    ussdCode: '905 (የደንበኞች አገልግሎት)',
+    officialUrl: 'https://www.eeu.gov.et/',
+    officialUrlLabel: 'eeu.gov.et',
+    stepsAm: [
+      'የቆጣሪዎን ወይም የደንበኛ መለያ ቁጥርዎን (Contract/BP Number) ያዘጋጁ።',
+      'የወርሃዊ ፍጆታዎን መጠን በTelebirr ወይም በCBE "EEU Bill" ላይ ያረጋግጡ።',
+      'ለቴክኒክ ወይም የቢል ጥያቄ 905 በመደወል ወይም በeeu.gov.et መረጃ ያግኙ።'
+    ],
+    accentClass: 'border-amber-500/40 bg-amber-950/25 text-amber-300'
+  },
+  {
+    id: 'aawsa',
+    nameAm: 'የአዲስ አበባ ውሃና ፍሳሽ ባለስልጣን (AAWSA)',
+    nameEn: 'Water & Sewerage Bill Information Portal',
+    provider: 'Addis Ababa Water & Sewerage Authority',
+    icon: Droplets,
+    ussdCode: 'በTelebirr / CBE ውሃ ክፍያ',
+    officialUrl: 'https://www.aawsa.gov.et/',
+    officialUrlLabel: 'aawsa.gov.et',
+    stepsAm: [
+      'የደንበኛ መለያ ቁጥርዎን (Customer Code) ከቀድሞው የውሃ ደረሰኝ ይመልከቱ።',
+      'በTelebirr SuperApp ወይም በCBE Birr "Water Bill (AAWSA)" ክፍል ይግቡ።',
+      'ስምዎን እና የቢል መጠኑን ካረጋገጡ በኋላ በባንክ/ቴሌብር በቀጥታ ይክፈሉ።'
+    ],
+    accentClass: 'border-sky-500/40 bg-sky-950/25 text-sky-300'
+  }
+];
 
-  const [selectedService, setSelectedService] = useState<UtilityService>(services[0]);
-  const [customerNumber, setCustomerNumber] = useState('');
-  const [billAmount, setBillAmount] = useState<number>(services[0].standardAmountETB);
-  const [selectedPaymentGateway, setSelectedPaymentGateway] = useState<'CBE' | 'TELEBIRR' | 'AWASH'>('CBE');
-  const [lastReceipt, setLastReceipt] = useState<{ txId: string; amount: number; service: string } | null>(null);
-
-  const handlePay = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (billAmount <= 0) return;
-
-    if (userBalanceETB < billAmount) {
-      alert(`ይቅርታ፣ በቂ ሂሳብ የለዎትም። የሚያስፈልገው፡ ${billAmount.toLocaleString()} ብር`);
-      return;
-    }
-
-    const success = onPayBill(billAmount, `የአገልግሎት ክፍያ (${selectedService.name})`);
-    if (!success) return;
-
-    const receipt = {
-      txId: `NBE-BILL-${Date.now().toString().slice(-8)}`,
-      amount: billAmount,
-      service: selectedService.name
-    };
-
-    setLastReceipt(receipt);
-    confetti({ particleCount: 70, spread: 70, origin: { y: 0.6 } });
-  };
+export const HouseUtilityPayments: React.FC<HouseUtilityPaymentsProps> = () => {
+  const [selectedGuide, setSelectedGuide] = useState<UtilityProviderGuide>(UTILITY_GUIDES[0]);
 
   return (
     <div className="max-w-7xl mx-auto px-4 lg:px-8 py-6 space-y-6 animate-fadeIn">
       {/* Banner */}
       <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4 bg-gradient-to-r from-emerald-950/40 via-teal-950/30 to-slate-900 border border-slate-800 p-6 rounded-3xl">
         <div className="flex items-center gap-3">
-          <div className="w-12 h-12 rounded-2xl bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center text-emerald-400 font-bold text-lg">
+          <div className="w-12 h-12 rounded-2xl bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center text-emerald-400 font-bold text-lg shrink-0">
             15
           </div>
           <div>
-            <h2 className="text-lg font-black text-white flex items-center gap-2">
-              የአገልግሎት ክፍያ ቤት (Utility Bills & Global Financial Gateway)
+            <h2 className="text-lg font-black text-white">
+              የክፍያ አገልግሎቶች መመሪያ ቤት (Utility Payment Guide & Official Portals)
             </h2>
             <p className="text-xs text-slate-400 mt-0.5">
-              የመብራት፣ የውሃ፣ የትራንስፖርትና የቴሌኮም አገልግሎቶችን በማንኛውም አለም አቀፍ የባንክና ቴሌብር ሲስተም ያለምንም እንከን በቀጥታ የሚከፍሉበት ማዕከል
+              የመብራት፣ የውሃ፣ የቴሌኮም እና የባንክ አገልግሎት ክፍያዎችን እንዴት በይፋዊ ድረ-ገጾችና ባንኮች መፈጸም እንደሚችሉ የሚያሳይ የመረጃ ማዕከል
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2 bg-emerald-950/60 border border-emerald-600/40 px-3.5 py-1.5 rounded-xl text-xs text-emerald-300 font-bold">
-          <Building2 className="w-4 h-4 text-emerald-400" />
-          <span>ከኢትዮጵያ ንግድ ባንክ (CBE) እና ቴሌብር ጋር በቀጥታ የተሳሰረ</span>
+        <div className="flex items-center gap-2 bg-emerald-950/60 border border-emerald-600/40 px-3.5 py-1.5 rounded-xl text-xs text-emerald-300 font-bold shrink-0">
+          <BookOpen className="w-4 h-4 text-emerald-400" />
+          <span>ይፋዊ መመሪያ እና አገናኝ ፖርታል</span>
+        </div>
+      </div>
+
+      {/* Explicit Policy / Non-Collection Advisory Notice */}
+      <div className="p-4 rounded-2xl bg-amber-950/30 border border-amber-500/40 flex items-start gap-3">
+        <Info className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
+        <div className="text-xs text-amber-100/90 leading-relaxed space-y-1">
+          <p className="font-black text-amber-300">
+            ጠቃሚ ማሳሰቢያ (Important Advisory):
+          </p>
+          <p>
+            Oneworld በመተግበሪያው ውስጥ የመብራት፣ የውሃ፣ የታክስ ወይም የቴሌኮም የአገልግሎት ሂሳቦችን አይሰበስብም። ከዚህ በታች ያሉት ይፋዊ መመሪያዎች፣ የUSSD ኮዶች እና ቀጥተኛ የአገልግሎት ሰጪ ተቋማት ድረ-ገጾች በራስዎ የባንክ ወይም የቴሌብር መተግበሪያ በደህንነት እንዲከፍሉ ለመርዳት የተዘጋጁ ናቸው።
+          </p>
         </div>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Service Selector */}
+        {/* Official Provider List */}
         <div className="space-y-3">
           <h3 className="text-xs font-extrabold text-white uppercase tracking-wider">
-            የአገልግሎት ዘርፍ ይምረጡ
+            ይፋዊ አገልግሎት ሰጪ ተቋማት (Official Providers)
           </h3>
 
-          <div className="space-y-2">
-            {services.map((svc) => {
-              const Icon = svc.icon;
-              const isSelected = selectedService.id === svc.id;
+          <div className="space-y-2.5">
+            {UTILITY_GUIDES.map((guide) => {
+              const Icon = guide.icon;
+              const isSelected = selectedGuide.id === guide.id;
 
               return (
-                <div
-                  key={svc.id}
-                  onClick={() => {
-                    setSelectedService(svc);
-                    setCustomerNumber('');
-                    setBillAmount(svc.standardAmountETB);
-                    setLastReceipt(null);
-                  }}
-                  className={`p-3.5 rounded-2xl border transition-all cursor-pointer flex items-center justify-between ${
+                <button
+                  key={guide.id}
+                  type="button"
+                  onClick={() => setSelectedGuide(guide)}
+                  className={`w-full text-left p-3.5 rounded-2xl border transition-all cursor-pointer flex items-center justify-between gap-3 ${
                     isSelected
-                      ? 'bg-emerald-950/40 border-emerald-500/60 shadow-md ring-1 ring-emerald-500/40'
+                      ? 'bg-emerald-950/45 border-emerald-400 shadow-md ring-1 ring-emerald-500/40'
                       : 'bg-slate-900/60 border-slate-800 hover:border-slate-700'
                   }`}
                 >
-                  <div className="flex items-center gap-3">
-                    <div className="w-9 h-9 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-center text-emerald-400">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-9 h-9 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-center text-emerald-400 shrink-0">
                       <Icon className="w-4 h-4" />
                     </div>
-                    <div>
-                      <h4 className="text-xs font-bold text-white">{svc.name}</h4>
-                      <span className="text-[10px] text-slate-400">{svc.provider}</span>
+                    <div className="min-w-0">
+                      <h4 className="text-xs font-bold text-white truncate">{guide.nameAm}</h4>
+                      <span className="text-[10px] text-slate-400 block truncate">{guide.provider}</span>
                     </div>
                   </div>
-                  <span className="text-xs font-black text-emerald-400">
-                    {svc.standardAmountETB} ብር
+                  <span className="text-[10px] font-mono font-bold text-amber-300 bg-slate-950 px-2 py-1 rounded-lg border border-slate-800 shrink-0">
+                    {guide.ussdCode.split(' ')[0]}
                   </span>
-                </div>
+                </button>
               );
             })}
           </div>
         </div>
 
-        {/* Bill Payment Form & Receipt */}
+        {/* Selected Provider Step-by-Step Guide & External Portal Card */}
         <div className="lg:col-span-2 bg-[#101524] border border-slate-800 rounded-3xl p-6 shadow-2xl space-y-5">
-          <div className="flex items-center justify-between pb-3 border-b border-slate-800">
-            <div>
-              <h3 className="text-sm font-extrabold text-white">
-                የ{selectedService.name} ክፍያ ማረጋገጫ
-              </h3>
-              <p className="text-xs text-slate-400">{selectedService.provider}</p>
+          <div className="flex flex-wrap items-start justify-between gap-3 pb-4 border-b border-slate-800">
+            <div className="space-y-1">
+              <h3 className="text-base font-black text-white">{selectedGuide.nameAm}</h3>
+              <p className="text-xs text-slate-400">{selectedGuide.nameEn} · {selectedGuide.provider}</p>
             </div>
-
-            <div className="text-right">
-              <span className="text-[10px] text-slate-400 block">የእርስዎ የሂሳብ ቀሪ፡</span>
-              <strong className="text-emerald-400 font-bold text-xs">{userBalanceETB.toLocaleString()} ብር</strong>
+            <div className={`px-3 py-1.5 rounded-xl border text-xs font-mono font-black ${selectedGuide.accentClass}`}>
+              USSD / Helpline: {selectedGuide.ussdCode}
             </div>
           </div>
 
-          <form onSubmit={handlePay} className="space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">
-                  የደንበኛ / የቆጣሪ ቁጥር (Customer Number) *
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={customerNumber}
-                  onChange={(e) => setCustomerNumber(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500 font-mono"
-                />
-              </div>
+          <div className="space-y-3">
+            <h4 className="text-xs font-black text-amber-400 uppercase tracking-wider">
+              የደረጃ በደረጃ የአከፋፈል መመሪያ (Step-by-Step Guide)
+            </h4>
+            <ol className="space-y-2.5">
+              {selectedGuide.stepsAm.map((step, index) => (
+                <li
+                  key={index}
+                  className="p-3 rounded-xl bg-slate-900/80 border border-slate-800 flex items-start gap-3 text-xs text-slate-200 leading-relaxed"
+                >
+                  <span className="w-6 h-6 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 flex items-center justify-center font-black text-[11px] shrink-0">
+                    {index + 1}
+                  </span>
+                  <span className="pt-0.5">{step}</span>
+                </li>
+              ))}
+            </ol>
+          </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">
-                  የክፍያ መጠን (በብር) *
-                </label>
-                <input
-                  type="number"
-                  required
-                  min={10}
-                  value={billAmount}
-                  onChange={(e) => setBillAmount(Number(e.target.value))}
-                  className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500 font-bold"
-                />
-              </div>
+          <div className="pt-2 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-950/70 border border-slate-800 rounded-2xl p-4">
+            <div className="flex items-center gap-2 text-xs text-slate-300">
+              <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
+              <span>
+                ሁልጊዜ ይፋዊውን ድረ-ገጽ ወይም የስልክ መተግበሪያ መጠቀምዎን ያረጋግጡ።
+              </span>
             </div>
 
-            {/* Payment Gateway */}
-            <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1">
-                የክፍያ አገናኝ ባንክ / ቴሌብር
-              </label>
-              <div className="grid grid-cols-3 gap-2">
-                <button
-                  type="button"
-                  onClick={() => setSelectedPaymentGateway('CBE')}
-                  className={`p-2.5 rounded-xl border text-xs font-bold transition-colors cursor-pointer ${
-                    selectedPaymentGateway === 'CBE'
-                      ? 'bg-purple-950/70 border-purple-500 text-purple-200'
-                      : 'bg-slate-900 border-slate-800 text-slate-400'
-                  }`}
-                >
-                  የኢትዮጵያ ንግድ ባንክ (CBE)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSelectedPaymentGateway('TELEBIRR')}
-                  className={`p-2.5 rounded-xl border text-xs font-bold transition-colors cursor-pointer ${
-                    selectedPaymentGateway === 'TELEBIRR'
-                      ? 'bg-emerald-950/70 border-emerald-500 text-emerald-200'
-                      : 'bg-slate-900 border-slate-800 text-slate-400'
-                  }`}
-                >
-                  ቴሌብር (Telebirr)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSelectedPaymentGateway('AWASH')}
-                  className={`p-2.5 rounded-xl border text-xs font-bold transition-colors cursor-pointer ${
-                    selectedPaymentGateway === 'AWASH'
-                      ? 'bg-blue-950/70 border-blue-500 text-blue-200'
-                      : 'bg-slate-900 border-slate-800 text-slate-400'
-                  }`}
-                >
-                  አዋሽ ባንክ (Awash)
-                </button>
-              </div>
-            </div>
-
-            <button
-              type="submit"
-              className="w-full py-3 bg-gradient-to-r from-emerald-600 to-teal-700 hover:from-emerald-500 text-white font-black rounded-xl text-xs shadow-lg shadow-emerald-950 cursor-pointer transition-all"
+            <a
+              href={selectedGuide.officialUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-400 text-slate-950 font-black text-xs flex items-center justify-center gap-2 shadow-lg transition shrink-0"
             >
-              ክፍያውን አረጋግጥና ፈፅም (Pay {billAmount.toLocaleString()} ETB)
-            </button>
-          </form>
+              <span>{selectedGuide.officialUrlLabel} ክፈት</span>
+              <ExternalLink className="w-3.5 h-3.5" />
+            </a>
+          </div>
 
-          {/* Success Receipt */}
-          {lastReceipt && (
-            <div className="p-4 bg-emerald-950/40 border-2 border-emerald-500/60 rounded-2xl space-y-2 text-xs animate-fadeIn">
-              <div className="flex items-center justify-between text-emerald-400 font-bold">
-                <span className="flex items-center gap-1.5">
-                  <CheckCircle2 className="w-4 h-4" />
-                  ክፍያው በስኬት ተጠናቋል!
-                </span>
-                <span className="font-mono">{lastReceipt.txId}</span>
-              </div>
-              <p className="text-slate-300">
-                የ{lastReceipt.amount.toLocaleString()} ብር ክፍያ ለ{lastReceipt.service} በ{selectedPaymentGateway} በኩል ተከናውኗል።
-              </p>
-              <div className="text-[10px] text-slate-400 pt-1">
-                የኤሌክትሮኒክ ደረሰኝ ቁጥር፡ <strong>{lastReceipt.txId}</strong> · በብሄራዊ ባንክ መመሪያ የተረጋገጠ
-              </div>
-            </div>
-          )}
+          <div className="flex items-center gap-2 text-[11px] text-slate-400 pt-1">
+            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+            <span>
+              ይህ መድረክ ለህዝባዊ ግንዛቤ እና ወደ ትክክለኛው ይፋዊ ተቋም መምሪያ ብቻ የተዘጋጀ ነው።
+            </span>
+          </div>
         </div>
       </div>
     </div>
