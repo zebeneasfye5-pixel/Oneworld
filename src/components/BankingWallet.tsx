@@ -48,9 +48,9 @@ export const COIN_PACKAGES: CoinPackage[] = [
     id: 'starter',
     nameEn: 'Starter Pack',
     nameAm: 'መነሻ ፓኬጅ (Starter)',
-    baseCoins: 100,
+    baseCoins: 1000,
     bonusCoins: 0,
-    totalCoins: 100,
+    totalCoins: 1000,
     priceETB: 120,
     priceUSD: 1.0
   },
@@ -58,9 +58,9 @@ export const COIN_PACKAGES: CoinPackage[] = [
     id: 'popular',
     nameEn: 'Popular Pack',
     nameAm: 'ተወዳጅ ፓኬጅ (Popular)',
-    baseCoins: 500,
-    bonusCoins: 50,
-    totalCoins: 550,
+    baseCoins: 5000,
+    bonusCoins: 500,
+    totalCoins: 5500,
     priceETB: 600,
     priceUSD: 5.0,
     badgeEn: 'Best Value',
@@ -70,25 +70,25 @@ export const COIN_PACKAGES: CoinPackage[] = [
     id: 'pro',
     nameEn: 'Pro Pack',
     nameAm: 'ፕሮ ፓኬጅ (Pro)',
-    baseCoins: 1000,
-    bonusCoins: 200,
-    totalCoins: 1200,
+    baseCoins: 10000,
+    bonusCoins: 2000,
+    totalCoins: 12000,
     priceETB: 1200,
     priceUSD: 10.0,
-    badgeEn: '+200 Bonus',
-    badgeAm: '+200 ቦነስ'
+    badgeEn: '+2,000 Bonus',
+    badgeAm: '+2,000 ቦነስ'
   },
   {
     id: 'royal',
     nameEn: 'Royal Pack',
     nameAm: 'ሮያል ፓኬጅ (Royal)',
-    baseCoins: 5000,
-    bonusCoins: 1500,
-    totalCoins: 6500,
+    baseCoins: 50000,
+    bonusCoins: 15000,
+    totalCoins: 65000,
     priceETB: 6000,
     priceUSD: 50.0,
-    badgeEn: '+1,500 Bonus',
-    badgeAm: '+1,500 ቦነስ'
+    badgeEn: '+15,000 Bonus',
+    badgeAm: '+15,000 ቦነስ'
   }
 ];
 
@@ -216,7 +216,7 @@ export const BankingWallet: React.FC<BankingWalletProps> = ({
 
   // Compute Performance Tier fallback if not yet synced
   const effectiveTier: CreatorTierInfo = creatorTier || (
-    vipTier === 'vip' || earnedGiftOWC >= 20000
+    vipTier === 'vip' || earnedGiftOWC >= 200000
       ? {
           id: 'vip_gold',
           labelEn: 'VIP Gold Creator (80/20)',
@@ -224,7 +224,7 @@ export const BankingWallet: React.FC<BankingWalletProps> = ({
           creatorPercent: 80,
           platformPercent: 20
         }
-      : vipTier === 'plus' || earnedGiftOWC >= 5000
+      : vipTier === 'plus' || earnedGiftOWC >= 50000
       ? {
           id: 'plus_silver',
           labelEn: 'Silver / Plus Creator (75/25)',
@@ -233,7 +233,7 @@ export const BankingWallet: React.FC<BankingWalletProps> = ({
           platformPercent: 25,
           nextTierLabelEn: 'VIP Gold (80%)',
           nextTierLabelAm: 'ወርቅ VIP (80%)',
-          nextTierTargetOWC: 20000
+          nextTierTargetOWC: 200000
         }
       : {
           id: 'standard',
@@ -243,7 +243,7 @@ export const BankingWallet: React.FC<BankingWalletProps> = ({
           platformPercent: 30,
           nextTierLabelEn: 'Silver / Plus (75%)',
           nextTierLabelAm: 'ብር / Plus (75%)',
-          nextTierTargetOWC: 5000
+          nextTierTargetOWC: 50000
         }
   );
 
@@ -286,8 +286,8 @@ export const BankingWallet: React.FC<BankingWalletProps> = ({
   const [isBindingRef, setIsBindingRef] = useState<boolean>(false);
   const [copiedRefCode, setCopiedRefCode] = useState<boolean>(false);
 
-  // Withdraw Tab State (Minimum 1,000 OWC = $10 / 1,200 ETB)
-  const [withdrawCoinsInput, setWithdrawCoinsInput] = useState<number>(Math.max(1000, earnedGiftOWC >= 1000 ? earnedGiftOWC : 1000));
+  // Withdraw Tab State (Minimum 10,000 OWC = $10 / 1,200 ETB)
+  const [withdrawCoinsInput, setWithdrawCoinsInput] = useState<number>(Math.max(10000, earnedGiftOWC >= 10000 ? earnedGiftOWC : 10000));
   const [payoutMethod, setPayoutMethod] = useState<CreatorPayoutMethod>('telebirr');
   const [payoutAccount, setPayoutAccount] = useState<string>('');
   const [isProcessingWithdraw, setIsProcessingWithdraw] = useState<boolean>(false);
@@ -319,12 +319,12 @@ export const BankingWallet: React.FC<BankingWalletProps> = ({
     }, 5000);
   };
 
-  // Rate: 100 OWC = $1.00 USD / 120 ETB
+  // Rate: 1,000 OWC = $1.00 USD / 120 ETB
   const formatConverted = (coins: number, currency: WalletCurrency = displayCurrency) => {
     if (currency === 'USD') {
-      return `$${(coins / 100).toFixed(2)} USD`;
+      return `$${(coins / 1000).toFixed(2)} USD`;
     }
-    return `${Math.round(coins * 1.2).toLocaleString()} ETB (ብር)`;
+    return `${Math.round(coins * 0.12).toLocaleString()} ETB (ብር)`;
   };
 
   const formatPackagePrice = (priceETB: number, priceUSD: number) => {
@@ -551,8 +551,8 @@ export const BankingWallet: React.FC<BankingWalletProps> = ({
         notify(
           autoEnabled
             ? isAm
-              ? `✅ ነባሪ የ24/7 ፈጣን ክፍያ አካውንትዎ ተቀምጧል (≥ 1,000 OWC)።`
-              : `✅ Default 24/7 Instant Payout account saved (≥ 1,000 OWC).`
+              ? `✅ ነባሪ የ24/7 ፈጣን ክፍያ አካውንትዎ ተቀምጧል (≥ 10,000 OWC)።`
+              : `✅ Default 24/7 Instant Payout account saved (≥ 10,000 OWC).`
             : isAm
             ? '⏸️ ነባሪ የ24/7 ፈጣን ክፍያ ምርጫ ቆሟል።'
             : '⏸️ Saved 24/7 payout preference paused.'
@@ -570,19 +570,19 @@ export const BankingWallet: React.FC<BankingWalletProps> = ({
   const handleWithdrawSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const coinsToWithdraw = Math.round(Number(withdrawCoinsInput) || 0);
-    if (coinsToWithdraw < 1000) {
+    if (coinsToWithdraw < 10000) {
       notify(
         isAm
-          ? '⚠️ ዝቅተኛው የገቢ ማውጫ መጠን 1,000 OWC ($10 USD / 1,200 ETB) ነው።'
-          : '⚠️ Minimum withdrawal threshold is 1,000 OWC ($10 USD / 1,200 ETB).'
+          ? '⚠️ ዝቅተኛው የገቢ ማውጫ መጠን 10,000 OWC ($10 USD / 1,200 ETB) ነው።'
+          : '⚠️ Minimum withdrawal threshold is 10,000 OWC ($10 USD / 1,200 ETB).'
       );
       return;
     }
-    if (coinsToWithdraw > 50000) {
+    if (coinsToWithdraw > 500000) {
       notify(
         isAm
-          ? '⚠️ በ24 ሰዓት ውስጥ ከፍተኛው የገቢ ማውጫ ገደብ 50,000 OWC ነው።'
-          : '⚠️ Maximum daily withdrawal limit is 50,000 OWC per 24 hours.'
+          ? '⚠️ በ24 ሰዓት ውስጥ ከፍተኛው የገቢ ማውጫ ገደብ 500,000 OWC ነው።'
+          : '⚠️ Maximum daily withdrawal limit is 500,000 OWC per 24 hours.'
       );
       return;
     }
@@ -738,8 +738,8 @@ export const BankingWallet: React.FC<BankingWalletProps> = ({
           </div>
           <p className="text-[11px] text-slate-400 pt-1">
             {isAm
-              ? 'ህጋዊ የOneworld Coins (OWC) ሥርዓት · ተመን፦ 100 OWC = $1.00 USD / 120 ETB (ብር)'
-              : 'Compliant Oneworld Coins (OWC) Economy · Exchange Rate: 100 OWC = $1.00 USD / 120 ETB'}
+              ? 'ህጋዊ የOneworld Coins (OWC) ሥርዓት · ተመን፦ 1,000 OWC = $1.00 USD / 120 ETB (ብር)'
+              : 'Compliant Oneworld Coins (OWC) Economy · Exchange Rate: 1,000 OWC = $1.00 USD / 120 ETB'}
           </p>
         </div>
 
@@ -1002,8 +1002,8 @@ export const BankingWallet: React.FC<BankingWalletProps> = ({
               </h3>
               <p className="text-xs text-slate-400 mt-0.5">
                 {isAm
-                  ? '100 OWC = $1.00 USD / 120 ETB · በChapa (ቴሌብር/CBE)፣ Stripe/Lemon Squeezy ወይም Crypto ወዲያው ይግዙ'
-                  : '100 OWC = $1.00 USD / 120 ETB · Instant checkout via Chapa, International Cards, or Crypto'}
+                  ? '1,000 OWC = $1.00 USD / 120 ETB · በChapa (ቴሌብር/CBE)፣ Stripe/Lemon Squeezy ወይም Crypto ወዲያው ይግዙ'
+                  : '1,000 OWC = $1.00 USD / 120 ETB · Instant checkout via Chapa, International Cards, or Crypto'}
               </p>
             </div>
             <div className="text-[11px] font-bold text-amber-300 bg-amber-950/40 border border-amber-500/30 px-3 py-1.5 rounded-xl w-fit">
@@ -1405,13 +1405,13 @@ export const BankingWallet: React.FC<BankingWalletProps> = ({
               </div>
               <div className="px-3 py-2 rounded-xl bg-emerald-950/40 border border-emerald-500/30 text-[11px] font-bold text-emerald-300">
                 {isAm
-                  ? '24/7 በፈለጉት ሰዓት ማውጣት ይቻላል (Anytime Instant Payout · Min 1,000 OWC · Max 1x / 24h)'
-                  : 'Anytime Instant Payout (24/7 · Min 1,000 OWC · Max 1x / 24h · Max 50,000 OWC/day)'}
+                  ? '24/7 በፈለጉት ሰዓት ማውጣት ይቻላል (Anytime Instant Payout · Min 10,000 OWC · Max 1x / 24h)'
+                  : 'Anytime Instant Payout (24/7 · Min 10,000 OWC · Max 1x / 24h · Max 500,000 OWC/day)'}
               </div>
               <p className="text-[11px] text-slate-400 leading-relaxed">
                 {isAm
-                  ? '1,000 OWC የሞሉ ፈጣሪዎች በሳምንቱ ውስጥ በማንኛውም ቀንና ሰዓት ወዲያውኑ ማውጣት ይችላሉ። ለደህንነት ሲባል በ24 ሰዓት 1 ጊዜ እና ከፍተኛ 50,000 OWC ገደብ ተተግብሯል።'
-                  : 'Creators reaching 1,000 OWC can withdraw anytime, any day. Daily safety limits: 1 withdrawal and up to 50,000 OWC per 24 hours.'}
+                  ? '10,000 OWC የሞሉ ፈጣሪዎች በሳምንቱ ውስጥ በማንኛውም ቀንና ሰዓት ወዲያውኑ ማውጣት ይችላሉ። ለደህንነት ሲባል በ24 ሰዓት 1 ጊዜ እና ከፍተኛ 500,000 OWC ገደብ ተተግብሯል።'
+                  : 'Creators reaching 10,000 OWC can withdraw anytime, any day. Daily safety limits: 1 withdrawal and up to 500,000 OWC per 24 hours.'}
               </p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <select
@@ -1508,14 +1508,14 @@ export const BankingWallet: React.FC<BankingWalletProps> = ({
               <div>
                 <label className="block text-xs font-bold text-slate-300 mb-1.5">
                   {isAm
-                    ? 'የሚወጣ OWC መጠን (ቢያንስ 1,000 · ከፍተኛ 50,000 OWC / 24h)'
-                    : 'Amount to Withdraw (Min 1,000 · Max 50,000 OWC / 24h)'}
+                    ? 'የሚወጣ OWC መጠን (ቢያንስ 10,000 · ከፍተኛ 500,000 OWC / 24h)'
+                    : 'Amount to Withdraw (Min 10,000 · Max 500,000 OWC / 24h)'}
                 </label>
                 <input
                   type="number"
-                  min={1000}
-                  max={50000}
-                  step={100}
+                  min={10000}
+                  max={500000}
+                  step={500}
                   value={withdrawCoinsInput}
                   onChange={(e) => setWithdrawCoinsInput(Number(e.target.value))}
                   className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm font-black text-white focus:outline-none focus:border-emerald-500"
@@ -1648,18 +1648,18 @@ export const BankingWallet: React.FC<BankingWalletProps> = ({
 
             <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
               <span className="text-[11px] text-slate-400">
-                {earnedGiftOWC < 1000
+                {earnedGiftOWC < 10000
                   ? isAm
-                    ? `1,000 OWC ለመድረስ ${(1000 - earnedGiftOWC).toLocaleString()} OWC ይቀራል`
-                    : `${(1000 - earnedGiftOWC).toLocaleString()} more OWC needed for minimum payout`
+                    ? `10,000 OWC ለመድረስ ${(10000 - earnedGiftOWC).toLocaleString()} OWC ይቀራል`
+                    : `${(10000 - earnedGiftOWC).toLocaleString()} more OWC needed for minimum payout`
                   : isAm
-                  ? '✓ ለ24/7 ፈጣን ክፍያ ዝግጁ ነው (በ24 ሰዓት 1 ጊዜ · እስከ 50,000 OWC)'
-                  : '✓ Eligible for 24/7 instant payout (Max 1x / 24h · ≤ 50,000 OWC)'}
+                  ? '✓ ለ24/7 ፈጣን ክፍያ ዝግጁ ነው (በ24 ሰዓት 1 ጊዜ · እስከ 500,000 OWC)'
+                  : '✓ Eligible for 24/7 instant payout (Max 1x / 24h · ≤ 500,000 OWC)'}
               </span>
 
               <button
                 type="submit"
-                disabled={isProcessingWithdraw || earnedGiftOWC < 1000}
+                disabled={isProcessingWithdraw || earnedGiftOWC < 10000}
                 className="px-6 py-3 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 disabled:opacity-45 disabled:cursor-not-allowed text-slate-950 font-black text-xs shadow-lg cursor-pointer transition flex items-center gap-2"
               >
                 <ArrowUpRight className="w-4 h-4" />

@@ -212,7 +212,7 @@ export interface VirtualGift {
   nameEn: string;
   icon: string;
   priceETB: number;
-  rarity: 'common' | 'rare' | 'legendary';
+  rarity: 'common' | 'rare' | 'epic' | 'legendary' | 'royal';
 }
 
 export type VipTier = 'free' | 'plus' | 'vip';

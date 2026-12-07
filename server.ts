@@ -626,7 +626,7 @@ function makeReferralCode(userKey: string, idNumber?: string): string {
 }
 
 function getCreatorTierInfo(vipTier: 'free' | 'plus' | 'vip', earnedGiftOWC: number): CreatorTierInfo {
-  if (vipTier === 'vip' || earnedGiftOWC >= 20000) {
+  if (vipTier === 'vip' || earnedGiftOWC >= 200000) {
     return {
       id: 'vip_gold',
       labelEn: 'VIP Gold Creator (80/20)',
@@ -635,7 +635,7 @@ function getCreatorTierInfo(vipTier: 'free' | 'plus' | 'vip', earnedGiftOWC: num
       platformPercent: 20
     };
   }
-  if (vipTier === 'plus' || earnedGiftOWC >= 5000) {
+  if (vipTier === 'plus' || earnedGiftOWC >= 50000) {
     return {
       id: 'plus_silver',
       labelEn: 'Silver / Plus Creator (75/25)',
@@ -644,7 +644,7 @@ function getCreatorTierInfo(vipTier: 'free' | 'plus' | 'vip', earnedGiftOWC: num
       platformPercent: 25,
       nextTierLabelEn: 'VIP Gold (80%)',
       nextTierLabelAm: 'ወርቅ VIP (80%)',
-      nextTierTargetOWC: 20000
+      nextTierTargetOWC: 200000
     };
   }
   return {
@@ -655,7 +655,7 @@ function getCreatorTierInfo(vipTier: 'free' | 'plus' | 'vip', earnedGiftOWC: num
     platformPercent: 30,
     nextTierLabelEn: 'Silver / Plus (75%)',
     nextTierLabelAm: 'ብር / Plus (75%)',
-    nextTierTargetOWC: 5000
+    nextTierTargetOWC: 50000
   };
 }
 
@@ -1209,12 +1209,12 @@ async function repoGetWallet(userKey: string): Promise<WalletState> {
     const balanceOWC =
       typeof uRow.balance_owc === 'number' && (uRow.balance_owc > 0 || balanceETB === 0)
         ? uRow.balance_owc
-        : Math.round(balanceETB / 1.2);
+        : Math.round(balanceETB / 0.12);
     const earnedGiftOWC = Number(uRow.earned_gift_owc) || 0;
     const vipTier = (uRow.vip_tier as 'free' | 'plus' | 'vip') || 'free';
     return {
       balanceETB,
-      balanceUSD: Number(uRow.balance_usd) || Number((balanceOWC / 100).toFixed(2)),
+      balanceUSD: Number(uRow.balance_usd) || Number((balanceOWC / 1000).toFixed(2)),
       balanceOWC,
       earnedGiftOWC,
       vipTier,
@@ -1242,12 +1242,12 @@ async function repoGetWallet(userKey: string): Promise<WalletState> {
   const balanceOWC =
     typeof u?.balanceOWC === 'number'
       ? u.balanceOWC
-      : Math.round(balanceETB / 1.2);
+      : Math.round(balanceETB / 0.12);
   const earnedGiftOWC = Number(u?.earnedGiftOWC) || 0;
   const vipTier = u?.vipTier || 'free';
   return {
     balanceETB,
-    balanceUSD: Number(u?.balanceUSD) || Number((balanceOWC / 100).toFixed(2)),
+    balanceUSD: Number(u?.balanceUSD) || Number((balanceOWC / 1000).toFixed(2)),
     balanceOWC,
     earnedGiftOWC,
     vipTier,
@@ -1285,10 +1285,10 @@ type WalletTxType =
   | 'convert_royalties';
 
 const AUTHORITATIVE_COIN_PACKAGES: Record<string, { totalCoins: number; priceETB: number; priceUSD: number; label: string }> = {
-  starter: { totalCoins: 100, priceETB: 120, priceUSD: 1.0, label: 'Starter (100 OWC)' },
-  popular: { totalCoins: 550, priceETB: 600, priceUSD: 5.0, label: 'Popular (550 OWC +50 Bonus)' },
-  pro: { totalCoins: 1200, priceETB: 1200, priceUSD: 10.0, label: 'Pro (1,200 OWC +200 Bonus)' },
-  royal: { totalCoins: 6500, priceETB: 6000, priceUSD: 50.0, label: 'Royal (6,500 OWC +1,500 Bonus)' }
+  starter: { totalCoins: 1000, priceETB: 120, priceUSD: 1.0, label: 'Starter (1,000 OWC)' },
+  popular: { totalCoins: 5500, priceETB: 600, priceUSD: 5.0, label: 'Popular (5,500 OWC +500 Bonus)' },
+  pro: { totalCoins: 12000, priceETB: 1200, priceUSD: 10.0, label: 'Pro (12,000 OWC +2,000 Bonus)' },
+  royal: { totalCoins: 65000, priceETB: 6000, priceUSD: 50.0, label: 'Royal (65,000 OWC +15,000 Bonus)' }
 };
 
 const AUTHORITATIVE_VIP_PLANS: Record<'plus' | 'vip', { vipTier: 'plus' | 'vip'; priceETB: number; priceUSD: number; label: string }> = {
@@ -1358,8 +1358,8 @@ async function repoApplyWalletTransaction(params: {
       let balanceOWC =
         typeof row.balance_owc === 'number' && (row.balance_owc > 0 || balanceETB === 0)
           ? Number(row.balance_owc)
-          : Math.round(balanceETB / 1.2);
-      let balanceUSD = Number((balanceOWC / 100).toFixed(2));
+          : Math.round(balanceETB / 0.12);
+      let balanceUSD = Number((balanceOWC / 1000).toFixed(2));
       let earnedGiftOWC = Number(row.earned_gift_owc) || 0;
       let vipTier: 'free' | 'plus' | 'vip' = (row.vip_tier as any) || 'free';
       let vipExpiresAt: string | null = row.vip_expires_at ? new Date(row.vip_expires_at).toISOString() : null;
@@ -1388,15 +1388,15 @@ async function repoApplyWalletTransaction(params: {
         const elapsed = Date.now() - new Date(referralBoundAt).getTime();
         if (!Number.isFinite(elapsed) || elapsed < 0 || elapsed > NINETY_DAYS_MS) return;
         const refBonusETB = Math.round(paidETB * 0.05);
-        const refBonusOWC = Math.max(1, Math.round(refBonusETB / 1.2));
+        const refBonusOWC = Math.max(1, Math.round(refBonusETB / 0.12));
         const refRes = await client.query(
           `SELECT balance_owc, referral_earnings_owc FROM users WHERE phone_number = $1 FOR UPDATE`,
           [referredBy]
         );
         if (refRes.rows.length > 0) {
           const nextRefOWC = (Number(refRes.rows[0].balance_owc) || 0) + refBonusOWC;
-          const nextRefETB = Math.round(nextRefOWC * 1.2);
-          const nextRefUSD = Number((nextRefOWC / 100).toFixed(2));
+          const nextRefETB = Math.round(nextRefOWC * 0.12);
+          const nextRefUSD = Number((nextRefOWC / 1000).toFixed(2));
           const nextRefEarned = (Number(refRes.rows[0].referral_earnings_owc) || 0) + refBonusOWC;
           await client.query(
             `UPDATE users SET balance_owc = $1, balance_etb = $2, balance_usd = $3, referral_earnings_owc = $4 WHERE phone_number = $5`,
@@ -1420,23 +1420,23 @@ async function repoApplyWalletTransaction(params: {
             await client.query('ROLLBACK');
             return { ok: false, status: 400, error: 'Deposit amount must be positive.' };
           }
-          const addedOWC = coinsReq > 0 ? coinsReq : Math.round(gross / 1.2);
+          const addedOWC = coinsReq > 0 ? coinsReq : Math.round(gross / 0.12);
           balanceOWC += addedOWC;
-          balanceETB = Math.round(balanceOWC * 1.2);
-          balanceUSD = Number((balanceOWC / 100).toFixed(2));
+          balanceETB = Math.round(balanceOWC * 0.12);
+          balanceUSD = Number((balanceOWC / 1000).toFixed(2));
           break;
         }
         case 'buy_coins': {
           const pkg = params.packageId ? AUTHORITATIVE_COIN_PACKAGES[params.packageId] : undefined;
           const addedCoins = pkg ? pkg.totalCoins : coinsReq;
-          const paidETB = pkg ? pkg.priceETB : Math.round(addedCoins * 1.2);
-          if (addedCoins <= 0 || addedCoins > 1_000_000) {
+          const paidETB = pkg ? pkg.priceETB : Math.round(addedCoins * 0.12);
+          if (addedCoins <= 0 || addedCoins > 10_000_000) {
             await client.query('ROLLBACK');
             return { ok: false, status: 400, error: 'Invalid coin package.' };
           }
           balanceOWC += addedCoins;
-          balanceETB = Math.round(balanceOWC * 1.2);
-          balanceUSD = Number((balanceOWC / 100).toFixed(2));
+          balanceETB = Math.round(balanceOWC * 0.12);
+          balanceUSD = Number((balanceOWC / 1000).toFixed(2));
           auditGross = paidETB;
           memberShareETB = Math.round(paidETB * 0.70);
           bankReserveETB = Math.round(paidETB * 0.15);
@@ -1461,7 +1461,7 @@ async function repoApplyWalletTransaction(params: {
         }
         case 'earn_gift': {
           const earned = coinsReq > 0 ? coinsReq : Math.round(gross);
-          if (earned <= 0 || earned > 1_000_000) {
+          if (earned <= 0 || earned > 10_000_000) {
             await client.query('ROLLBACK');
             return { ok: false, status: 400, error: 'Invalid gift coins amount.' };
           }
@@ -1472,13 +1472,13 @@ async function repoApplyWalletTransaction(params: {
         }
         case 'creator_withdraw': {
           const withdrawCoins = coinsReq > 0 ? coinsReq : gross;
-          if (withdrawCoins < 1000) {
+          if (withdrawCoins < 10000) {
             await client.query('ROLLBACK');
-            return { ok: false, status: 400, error: 'ዝቅተኛው የገቢ ማውጫ መጠን 1,000 OWC ($10 / 1,200 ብር) ነው።' };
+            return { ok: false, status: 400, error: 'ዝቅተኛው የገቢ ማውጫ መጠን 10,000 OWC ($10 / 1,200 ብር) ነው።' };
           }
-          if (withdrawCoins > 50000) {
+          if (withdrawCoins > 500000) {
             await client.query('ROLLBACK');
-            return { ok: false, status: 400, error: 'Maximum daily creator withdrawal limit is 50,000 OWC per 24 hours.' };
+            return { ok: false, status: 400, error: 'Maximum daily creator withdrawal limit is 500,000 OWC ($500) per 24 hours.' };
           }
           const recentRes = await client.query(
             `SELECT COUNT(*)::int AS cnt, COALESCE(SUM(coins_owc), 0)::int AS total_owc
@@ -1496,12 +1496,12 @@ async function repoApplyWalletTransaction(params: {
               error: 'Only 1 creator withdrawal is allowed every 24 hours. Please try again later.'
             };
           }
-          if (recentTotalOWC + withdrawCoins > 50000) {
+          if (recentTotalOWC + withdrawCoins > 500000) {
             await client.query('ROLLBACK');
             return {
               ok: false,
               status: 400,
-              error: 'Maximum daily creator withdrawal limit is 50,000 OWC per 24 hours.'
+              error: 'Maximum daily creator withdrawal limit is 500,000 OWC ($500) per 24 hours.'
             };
           }
           if (earnedGiftOWC < withdrawCoins) {
@@ -1517,7 +1517,7 @@ async function repoApplyWalletTransaction(params: {
             [txId, userKey, withdrawCoins]
           );
 
-          const grossETB = Math.round(withdrawCoins * 1.2);
+          const grossETB = Math.round(withdrawCoins * 0.12);
           auditGross = grossETB;
           memberShareETB = Math.round(grossETB * (tierBefore.creatorPercent / 100));
           const platformTotalETB = Math.max(0, grossETB - memberShareETB);
@@ -1552,7 +1552,7 @@ async function repoApplyWalletTransaction(params: {
         case 'withdraw':
         case 'deduct':
         case 'gift': {
-          const owcCost = coinsReq > 0 ? coinsReq : Math.ceil(gross / 1.2);
+          const owcCost = coinsReq > 0 ? coinsReq : Math.ceil(gross / 0.12);
           if (owcCost <= 0) {
             await client.query('ROLLBACK');
             return { ok: false, status: 400, error: 'Amount must be positive.' };
@@ -1562,10 +1562,10 @@ async function repoApplyWalletTransaction(params: {
             return { ok: false, status: 409, error: 'በቂ OWC ሳንቲም የለዎትም (Insufficient OWC balance).' };
           }
           balanceOWC = Math.max(0, balanceOWC - owcCost);
-          balanceETB = Math.round(balanceOWC * 1.2);
-          balanceUSD = Number((balanceOWC / 100).toFixed(2));
+          balanceETB = Math.round(balanceOWC * 0.12);
+          balanceUSD = Number((balanceOWC / 1000).toFixed(2));
           if (type === 'gift') {
-            auditGross = Math.round(owcCost * 1.2);
+            auditGross = Math.max(1, Math.round(owcCost * 0.12));
             memberShareETB = Math.round(auditGross * 0.70);
             bankReserveETB = Math.round(auditGross * 0.15);
             developerShareETB = Math.round(auditGross * 0.15);
@@ -1577,10 +1577,10 @@ async function repoApplyWalletTransaction(params: {
             await client.query('ROLLBACK');
             return { ok: false, status: 400, error: 'Credit amount must be positive.' };
           }
-          const addedCoins = Math.round(memberShareETB / 1.2);
+          const addedCoins = Math.round(memberShareETB / 0.12);
           balanceOWC += addedCoins;
-          balanceETB = Math.round(balanceOWC * 1.2);
-          balanceUSD = Number((balanceOWC / 100).toFixed(2));
+          balanceETB = Math.round(balanceOWC * 0.12);
+          balanceUSD = Number((balanceOWC / 1000).toFixed(2));
           break;
         }
         case 'add_royalty': {
@@ -1591,8 +1591,8 @@ async function repoApplyWalletTransaction(params: {
           const bonusOWC = Math.round(pts * 0.70);
           royaltyPoints += pts;
           balanceOWC += bonusOWC;
-          balanceETB = Math.round(balanceOWC * 1.2);
-          balanceUSD = Number((balanceOWC / 100).toFixed(2));
+          balanceETB = Math.round(balanceOWC * 0.12);
+          balanceUSD = Number((balanceOWC / 1000).toFixed(2));
           auditGross = pts;
           memberShareETB = bonusOWC;
           bankReserveETB = Math.round(pts * 0.15);
@@ -1611,8 +1611,8 @@ async function repoApplyWalletTransaction(params: {
           }
           royaltyPoints -= pts;
           balanceOWC += pts;
-          balanceETB = Math.round(balanceOWC * 1.2);
-          balanceUSD = Number((balanceOWC / 100).toFixed(2));
+          balanceETB = Math.round(balanceOWC * 0.12);
+          balanceUSD = Number((balanceOWC / 1000).toFixed(2));
           auditGross = pts;
           memberShareETB = pts;
           bankReserveETB = 0;
@@ -1734,8 +1734,8 @@ async function repoApplyWalletTransaction(params: {
   let balanceOWC =
     typeof u.balanceOWC === 'number'
       ? Number(u.balanceOWC)
-      : Math.round(balanceETB / 1.2);
-  let balanceUSD = Number((balanceOWC / 100).toFixed(2));
+      : Math.round(balanceETB / 0.12);
+  let balanceUSD = Number((balanceOWC / 1000).toFixed(2));
   let earnedGiftOWC = Number(u.earnedGiftOWC) || 0;
   let vipTier: 'free' | 'plus' | 'vip' = u.vipTier || 'free';
   let vipExpiresAt: string | null = u.vipExpiresAt || null;
@@ -1762,11 +1762,11 @@ async function repoApplyWalletTransaction(params: {
     const refUser = store.users[refKey];
     if (!refUser) return;
     const refBonusETB = Math.round(paidETB * 0.05);
-    const refBonusOWC = Math.max(1, Math.round(refBonusETB / 1.2));
+    const refBonusOWC = Math.max(1, Math.round(refBonusETB / 0.12));
     const nextRefOWC = (Number(refUser.balanceOWC) || 0) + refBonusOWC;
     refUser.balanceOWC = nextRefOWC;
-    refUser.balanceETB = Math.round(nextRefOWC * 1.2);
-    refUser.balanceUSD = Number((nextRefOWC / 100).toFixed(2));
+    refUser.balanceETB = Math.round(nextRefOWC * 0.12);
+    refUser.balanceUSD = Number((nextRefOWC / 1000).toFixed(2));
     refUser.referralEarningsOWC = (Number(refUser.referralEarningsOWC) || 0) + refBonusOWC;
     if (developerShareETB >= refBonusETB) {
       developerShareETB -= refBonusETB;
@@ -1781,22 +1781,22 @@ async function repoApplyWalletTransaction(params: {
   switch (type) {
     case 'deposit': {
       if (gross <= 0) return { ok: false, status: 400, error: 'Deposit amount must be positive.' };
-      const addedOWC = coinsReq > 0 ? coinsReq : Math.round(gross / 1.2);
+      const addedOWC = coinsReq > 0 ? coinsReq : Math.round(gross / 0.12);
       balanceOWC += addedOWC;
-      balanceETB = Math.round(balanceOWC * 1.2);
-      balanceUSD = Number((balanceOWC / 100).toFixed(2));
+      balanceETB = Math.round(balanceOWC * 0.12);
+      balanceUSD = Number((balanceOWC / 1000).toFixed(2));
       break;
     }
     case 'buy_coins': {
       const pkg = params.packageId ? AUTHORITATIVE_COIN_PACKAGES[params.packageId] : undefined;
       const addedCoins = pkg ? pkg.totalCoins : coinsReq;
-      const paidETB = pkg ? pkg.priceETB : Math.round(addedCoins * 1.2);
-      if (addedCoins <= 0 || addedCoins > 1_000_000) {
+      const paidETB = pkg ? pkg.priceETB : Math.round(addedCoins * 0.12);
+      if (addedCoins <= 0 || addedCoins > 10_000_000) {
         return { ok: false, status: 400, error: 'Invalid coin package.' };
       }
       balanceOWC += addedCoins;
-      balanceETB = Math.round(balanceOWC * 1.2);
-      balanceUSD = Number((balanceOWC / 100).toFixed(2));
+      balanceETB = Math.round(balanceOWC * 0.12);
+      balanceUSD = Number((balanceOWC / 1000).toFixed(2));
       auditGross = paidETB;
       memberShareETB = Math.round(paidETB * 0.70);
       bankReserveETB = Math.round(paidETB * 0.15);
@@ -1818,7 +1818,7 @@ async function repoApplyWalletTransaction(params: {
     }
     case 'earn_gift': {
       const earned = coinsReq > 0 ? coinsReq : Math.round(gross);
-      if (earned <= 0 || earned > 1_000_000) return { ok: false, status: 400, error: 'Invalid gift coins amount.' };
+      if (earned <= 0 || earned > 10_000_000) return { ok: false, status: 400, error: 'Invalid gift coins amount.' };
       earnedGiftOWC += earned;
       createAudit = false;
       developerShareETB = 0;
@@ -1826,11 +1826,11 @@ async function repoApplyWalletTransaction(params: {
     }
     case 'creator_withdraw': {
       const withdrawCoins = coinsReq > 0 ? coinsReq : gross;
-      if (withdrawCoins < 1000) {
-        return { ok: false, status: 400, error: 'ዝቅተኛው የገቢ ማውጫ መጠን 1,000 OWC ($10 / 1,200 ብር) ነው።' };
+      if (withdrawCoins < 10000) {
+        return { ok: false, status: 400, error: 'ዝቅተኛው የገቢ ማውጫ መጠን 10,000 OWC ($10 / 1,200 ብር) ነው።' };
       }
-      if (withdrawCoins > 50000) {
-        return { ok: false, status: 400, error: 'Maximum daily creator withdrawal limit is 50,000 OWC per 24 hours.' };
+      if (withdrawCoins > 500000) {
+        return { ok: false, status: 400, error: 'Maximum daily creator withdrawal limit is 500,000 OWC ($500) per 24 hours.' };
       }
       const DAY_MS = 24 * 60 * 60 * 1000;
       const nowMs = Date.now();
@@ -1846,11 +1846,11 @@ async function repoApplyWalletTransaction(params: {
         };
       }
       const recentTotalOWC = recent24h.reduce((sum, w) => sum + (Number(w.coinsOWC) || 0), 0);
-      if (recentTotalOWC + withdrawCoins > 50000) {
+      if (recentTotalOWC + withdrawCoins > 500000) {
         return {
           ok: false,
           status: 400,
-          error: 'Maximum daily creator withdrawal limit is 50,000 OWC per 24 hours.'
+          error: 'Maximum daily creator withdrawal limit is 500,000 OWC ($500) per 24 hours.'
         };
       }
       if (earnedGiftOWC < withdrawCoins) {
@@ -1865,7 +1865,7 @@ async function repoApplyWalletTransaction(params: {
         ...recent24h
       ].slice(0, 50);
 
-      const grossETB = Math.round(withdrawCoins * 1.2);
+      const grossETB = Math.round(withdrawCoins * 0.12);
       auditGross = grossETB;
       memberShareETB = Math.round(grossETB * (tierBefore.creatorPercent / 100));
       const platformTotalETB = Math.max(0, grossETB - memberShareETB);
@@ -1897,16 +1897,16 @@ async function repoApplyWalletTransaction(params: {
     case 'withdraw':
     case 'deduct':
     case 'gift': {
-      const owcCost = coinsReq > 0 ? coinsReq : Math.ceil(gross / 1.2);
+      const owcCost = coinsReq > 0 ? coinsReq : Math.ceil(gross / 0.12);
       if (owcCost <= 0) return { ok: false, status: 400, error: 'Amount must be positive.' };
       if (balanceOWC < owcCost && balanceETB < gross) {
         return { ok: false, status: 409, error: 'በቂ OWC ሳንቲም የለዎትም (Insufficient OWC balance).' };
       }
       balanceOWC = Math.max(0, balanceOWC - owcCost);
-      balanceETB = Math.round(balanceOWC * 1.2);
-      balanceUSD = Number((balanceOWC / 100).toFixed(2));
+      balanceETB = Math.round(balanceOWC * 0.12);
+      balanceUSD = Number((balanceOWC / 1000).toFixed(2));
       if (type === 'gift') {
-        auditGross = Math.round(owcCost * 1.2);
+        auditGross = Math.max(1, Math.round(owcCost * 0.12));
         memberShareETB = Math.round(auditGross * 0.70);
         bankReserveETB = Math.round(auditGross * 0.15);
         developerShareETB = Math.round(auditGross * 0.15);
@@ -1915,10 +1915,10 @@ async function repoApplyWalletTransaction(params: {
     }
     case 'credit_split': {
       if (gross <= 0) return { ok: false, status: 400, error: 'Credit amount must be positive.' };
-      const addedCoins = Math.round(memberShareETB / 1.2);
+      const addedCoins = Math.round(memberShareETB / 0.12);
       balanceOWC += addedCoins;
-      balanceETB = Math.round(balanceOWC * 1.2);
-      balanceUSD = Number((balanceOWC / 100).toFixed(2));
+      balanceETB = Math.round(balanceOWC * 0.12);
+      balanceUSD = Number((balanceOWC / 1000).toFixed(2));
       break;
     }
     case 'add_royalty': {
@@ -1926,8 +1926,8 @@ async function repoApplyWalletTransaction(params: {
       const bonusOWC = Math.round(pts * 0.70);
       royaltyPoints += pts;
       balanceOWC += bonusOWC;
-      balanceETB = Math.round(balanceOWC * 1.2);
-      balanceUSD = Number((balanceOWC / 100).toFixed(2));
+      balanceETB = Math.round(balanceOWC * 0.12);
+      balanceUSD = Number((balanceOWC / 1000).toFixed(2));
       auditGross = pts;
       memberShareETB = bonusOWC;
       bankReserveETB = Math.round(pts * 0.15);
@@ -1940,8 +1940,8 @@ async function repoApplyWalletTransaction(params: {
       if (royaltyPoints < pts) return { ok: false, status: 409, error: 'በቂ የሮያሊቲ ነጥብ የለዎትም።' };
       royaltyPoints -= pts;
       balanceOWC += pts;
-      balanceETB = Math.round(balanceOWC * 1.2);
-      balanceUSD = Number((balanceOWC / 100).toFixed(2));
+      balanceETB = Math.round(balanceOWC * 0.12);
+      balanceUSD = Number((balanceOWC / 1000).toFixed(2));
       createAudit = false;
       developerShareETB = 0;
       break;
@@ -3791,7 +3791,7 @@ app.post('/api/wallet/checkout', requireUserAuth, async (req: Request, res: Resp
   }
 });
 
-// 24/7 Anytime Creator Payout Endpoint (Dynamic Performance Tiers 70/75/80 + Optional Co-Host Split, Min 1,000 OWC, Max 1x/24h, Max 50,000 OWC/24h)
+// 24/7 Anytime Creator Payout Endpoint (Dynamic Performance Tiers 70/75/80 + Optional Co-Host Split, Min 10,000 OWC, Max 1x/24h, Max 500,000 OWC/24h)
 app.post('/api/wallet/creator-withdraw', requireUserAuth, async (req: Request, res: Response) => {
   try {
     const sess = (req as any).authSession;
@@ -3804,11 +3804,11 @@ app.post('/api/wallet/creator-withdraw', requireUserAuth, async (req: Request, r
       coHostPercent = 0
     } = req.body || {};
     const numCoins = Math.round(Number(coinsOWC) || 0);
-    if (!Number.isFinite(numCoins) || numCoins < 1000) {
-      return res.status(400).json({ error: 'Minimum withdrawal is 1,000 OWC ($10 USD / 1,200 ETB).' });
+    if (!Number.isFinite(numCoins) || numCoins < 10000) {
+      return res.status(400).json({ error: 'Minimum withdrawal is 10,000 OWC ($10 USD / 1,200 ETB).' });
     }
-    if (numCoins > 50000) {
-      return res.status(400).json({ error: 'Maximum daily creator withdrawal limit is 50,000 OWC per 24 hours.' });
+    if (numCoins > 500000) {
+      return res.status(400).json({ error: 'Maximum daily creator withdrawal limit is 500,000 OWC ($500) per 24 hours.' });
     }
     if (method !== 'telebirr' && method !== 'ethiopian_bank' && method !== 'payoneer') {
       return res.status(400).json({ error: 'Invalid payout method.' });
@@ -3828,7 +3828,7 @@ app.post('/api/wallet/creator-withdraw', requireUserAuth, async (req: Request, r
     const result = await repoApplyWalletTransaction({
       userKey: sess.userKey,
       type: 'creator_withdraw',
-      amount: Math.round(numCoins * 1.2),
+      amount: Math.round(numCoins * 0.12),
       coinsOWC: numCoins,
       coHostAccount: cleanCoHost || undefined,
       coHostPercent: numCoHostPct || undefined,
@@ -3916,7 +3916,7 @@ app.post('/api/wallet/referral/bind', requireUserAuth, async (req: Request, res:
   }
 });
 
-// 24/7 Default Instant Payout Account Preferences (>= 1,000 OWC)
+// 24/7 Default Instant Payout Account Preferences (>= 10,000 OWC)
 app.post('/api/wallet/auto-payout', requireUserAuth, async (req: Request, res: Response) => {
   try {
     const sess = (req as any).authSession;

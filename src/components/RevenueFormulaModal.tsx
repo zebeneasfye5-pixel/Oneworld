@@ -71,19 +71,19 @@ export const RevenueFormulaModal: React.FC<RevenueFormulaModalProps> = ({
             <div className="p-3 rounded-xl bg-slate-900 border border-slate-800 space-y-1">
               <div className="font-black text-white">Standard · 70/30</div>
               <div className="text-[11px] text-slate-400">
-                {isAm ? 'መደበኛ አባል (< 5,000 OWC)' : 'Free tier (< 5,000 OWC)'}
+                {isAm ? 'መደበኛ አባል (< 50,000 OWC)' : 'Free tier (< 50,000 OWC)'}
               </div>
             </div>
             <div className="p-3 rounded-xl bg-sky-950/30 border border-sky-500/40 space-y-1">
               <div className="font-black text-sky-300">Silver / Plus · 75/25</div>
               <div className="text-[11px] text-slate-300">
-                {isAm ? 'Plus አባል ወይም ≥ 5,000 OWC' : 'Plus Member or ≥ 5,000 OWC'}
+                {isAm ? 'Plus አባል ወይም ≥ 50,000 OWC' : 'Plus Member or ≥ 50,000 OWC'}
               </div>
             </div>
             <div className="p-3 rounded-xl bg-amber-950/35 border border-amber-400/50 space-y-1">
               <div className="font-black text-amber-300">VIP Gold · 80/20</div>
               <div className="text-[11px] text-slate-200">
-                {isAm ? 'VIP አባል ወይም ≥ 20,000 OWC' : 'VIP Member or ≥ 20,000 OWC'}
+                {isAm ? 'VIP አባል ወይም ≥ 200,000 OWC' : 'VIP Member or ≥ 200,000 OWC'}
               </div>
             </div>
           </div>
@@ -148,8 +148,8 @@ export const RevenueFormulaModal: React.FC<RevenueFormulaModalProps> = ({
             </h5>
             <p className="text-[11px] text-slate-300 leading-relaxed">
               {isAm
-                ? '1,000 OWC የሞሉ ፈጣሪዎች በፈለጉት ቀንና ሰዓት (24/7 · በ24 ሰዓት 1 ጊዜ · እስከ 50,000 OWC) ማውጣትና ለረዳት አወያይ/ተርጓሚ (ለምሳሌ 50%/20%) ማካፈል ይችላሉ።'
-                : 'Creators with ≥ 1,000 OWC can withdraw anytime 24/7 (max 1x / 24h, daily limit 50,000 OWC) and optionally split creator payouts with Co-Hosts or Translators.'}
+                ? '10,000 OWC የሞሉ ፈጣሪዎች በፈለጉት ቀንና ሰዓት (24/7 · በ24 ሰዓት 1 ጊዜ · እስከ 500,000 OWC) ማውጣትና ለረዳት አወያይ/ተርጓሚ (ለምሳሌ 50%/20%) ማካፈል ይችላሉ።'
+                : 'Creators with ≥ 10,000 OWC can withdraw anytime 24/7 (max 1x / 24h, daily limit 500,000 OWC) and optionally split creator payouts with Co-Hosts or Translators.'}
             </p>
           </div>
         </div>
@@ -158,10 +158,10 @@ export const RevenueFormulaModal: React.FC<RevenueFormulaModalProps> = ({
         <div className="p-3 rounded-xl bg-slate-900/80 border border-slate-800 flex items-center justify-center gap-2 text-[11px] font-bold text-amber-300">
           <Coins className="w-4 h-4 text-amber-400 shrink-0" />
           <span>
-            100 OWC = $1.00 USD = 120 ETB ·{' '}
+            1,000 OWC = $1.00 USD = 120 ETB ·{' '}
             {isAm
-              ? '24/7 ፈጣን ክፍያ · ቢያንስ 1,000 / ከፍተኛ 50,000 OWC በ24 ሰዓት'
-              : '24/7 Instant Payout · Min 1,000 / Max 50,000 OWC per 24h'}
+              ? '24/7 ፈጣን ክፍያ · ቢያንስ 10,000 / ከፍተኛ 500,000 OWC በ24 ሰዓት'
+              : '24/7 Instant Payout · Min 10,000 / Max 500,000 OWC per 24h'}
           </span>
         </div>
 

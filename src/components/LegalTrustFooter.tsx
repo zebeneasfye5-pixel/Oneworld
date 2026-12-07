@@ -107,8 +107,8 @@ export const LegalTrustFooter: React.FC<LegalTrustFooterProps> = ({
             <span>🌍 Lemon Squeezy / Crypto (USD)</span>
             <span className="text-amber-300/90">
               {isAm
-                ? '70% ለፈጣሪ / 30% ለመድረክ · ዝቅተኛው 1,000 OWC'
-                : '70% Creator / 30% Platform · 1,000 OWC Min Payout'}
+                ? '70% ለፈጣሪ / 30% ለመድረክ · ዝቅተኛው 10,000 OWC'
+                : '70% Creator / 30% Platform · 10,000 OWC Min Payout'}
             </span>
           </div>
         </div>

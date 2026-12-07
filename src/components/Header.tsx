@@ -34,7 +34,7 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenDrawer
 }) => {
   const t = TRANSLATIONS[currentLang] || TRANSLATIONS.am;
-  const displayOWC = typeof balanceOWC === 'number' ? balanceOWC : Math.round(balanceETB / 1.2);
+  const displayOWC = typeof balanceOWC === 'number' ? balanceOWC : Math.round(balanceETB / 0.12);
 
   return (
     <header className="sticky top-0 z-40 bg-[#0c0f17]/95 backdrop-blur-md border-b border-slate-800/80 px-2.5 sm:px-4 lg:px-8 py-2 sm:py-2.5">

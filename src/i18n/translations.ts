@@ -385,9 +385,9 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDictionary> = {
       section2Rule1: 'የመረጃ ሚስጥራዊነት፡ አንዱ ቤት የሌላኛውን ቤት ምንም አይነት መረጃ ማግኘት አይችልም። በእያንዳንዱ ቤት የሚደረጉ ውይይቶችና ሰነዶች በዚያው ቤት ብቻ የተመጠኑ ናቸው።',
       section2Rule2: 'የማህበረሰብ ስምምነቶችና ሽምግልና፡ በሰርግ ቤትና በማህበረሰብ ሽምግልና ቤት የሚደረጉ መግባባቶች በፈቃደኝነት ላይ የተመሰረቱ ማህበራዊ ውይይቶች ናቸው (መደበኛ ፍርድ ቤት አይደሉም)።',
       section3Title: 'ክፍል ፫፡ የ70/30 የገቢ፣ የፈጣሪ ድርሻና የመድረክ አገልግሎት ስርአት',
-      section3Rule1: 'ለፈጣሪዎችና ለአባላት ቀጥታ ገቢ (70%)፡ አባላቱና ይዘት ፈጣሪዎች በ16ቱ ቤቶች፣ በስጦታ (OWC) እና በስልጠና ከሚያገኙት ገቢ 70% ቀጥታ ወደ ዋሌታቸው ይገባል (ዝቅተኛው ማውጫ 1,000 OWC)።',
+      section3Rule1: 'ለፈጣሪዎችና ለአባላት ቀጥታ ገቢ (70%)፡ አባላቱና ይዘት ፈጣሪዎች በ16ቱ ቤቶች፣ በስጦታ (OWC) እና በስልጠና ከሚያገኙት ገቢ 70% ቀጥታ ወደ ዋሌታቸው ይገባል (ዝቅተኛው ማውጫ 10,000 OWC)።',
       section3Rule2: 'የመድረኩ፣ የባንክ ጌትዌይ እና የገንቢው ድርሻ (30%)፡ 30% የChapa / Lemon Squeezy / Crypto የክፍያ አገልግሎቶችን፣ የቀጥታ HD ቪዲዮና ትርጉም ሰርቨሮችን እና የመስራቹን ዘበነ አስፍዬ (Zebene Asfye) ልማት ይሸፍናል።',
-      section3Rule3: 'Oneworld Coins (OWC) እና ሉዓላዊ አስተዳደር፡ 100 OWC = $1.00 USD / 120 ETB ሆኖ የመድረኩ ድርሻ በኢትዮጵያ ንግድ ባንክ (CBE) እና በአለም አቀፍ ጌትዌይ በግልጽ ይመዘገባል።',
+      section3Rule3: 'Oneworld Coins (OWC) እና ሉዓላዊ አስተዳደር፡ 1,000 OWC = $1.00 USD / 120 ETB ሆኖ የመድረኩ ድርሻ በኢትዮጵያ ንግድ ባንክ (CBE) እና በአለም አቀፍ ጌትዌይ በግልጽ ይመዘገባል።',
       section3Rule4: 'የገንዘብ እንቅስቃሴዎች በሙሉ በባንክ ደህንነትና ጥበቃ ስር የሚተላለፉ ናቸው።',
       understoodBtn: 'መመሪያውን ተረድቻለሁ'
     },
@@ -596,7 +596,7 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDictionary> = {
       section3Title: 'Kutaa 3: Sirna Qoodinsa Galii 70/30, Kaffaltii fi Misoomaa',
       section3Rule1: 'Galii Kallattii Uumaaf fi Miseensotaaf (70%): Miseensonni fi qopheessitoonni kennaa (OWC) fi hojii manneen 16 irraa 70% kallattiin argatu.',
       section3Rule2: 'Kaffaltii Waltajjii, Baankii fi Ijaaraaf (30%): Baasii Chapa/Lemon Squeezy/Crypto, sarvaroota viidiyoo HD fi misooma Zebene Asfye uwwisa.',
-      section3Rule3: 'Kaffaltii Gadi-aanaa fi OWC: 100 OWC = $1.00 USD / 120 ETB yoo ta\'u, baasii gadi-aanaan 1,000 OWC dha.',
+      section3Rule3: 'Kaffaltii Gadi-aanaa fi OWC: 1,000 OWC = $1.00 USD / 120 ETB yoo ta\'u, baasii gadi-aanaan 10,000 OWC dha.',
       section3Rule4: 'Kaffaltii fi sochiin maallaqaa hundi nageenya baankii fi to\'annoo seeraa jalatti raawwatama.',
       understoodBtn: 'Qajeelfamicha Hubadheera'
     },
@@ -804,7 +804,7 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDictionary> = {
       section3Title: 'ክፍሊ ፫፡ ኣከፋፍላ ኣታዊ 70/30፣ ባንክን ኣገልግሎት መድረኽን',
       section3Rule1: 'ቀጥታዊ ኣታዊ ንፈጣሪታትን ኣባላትን (70%)፡ ኣባላት ካብ ህያባት (OWC)ን ንጥፈታት 16 ኣባይትን 70% ብቐጥታ ይረኽቡ።',
       section3Rule2: 'ክፍሊት መድረኽ፣ ባንክን መሃዚን (30%)፡ ወጻኢታት Chapa/Lemon Squeezy/Crypto፣ HD ቪድዮ ሰርቨርን ልምዓት ዘበነ አስፍዬን ይሽፍን።',
-      section3Rule3: 'መጠን OWCን ምውጻእ ገንዘብን፡ 100 OWC = $1.00 USD / 120 ETB ኮይኑ ዝተሓተ መውጽኢ 1,000 OWC እዩ።',
+      section3Rule3: 'መጠን OWCን ምውጻእ ገንዘብን፡ 1,000 OWC = $1.00 USD / 120 ETB ኮይኑ ዝተሓተ መውጽኢ 10,000 OWC እዩ።',
       section3Rule4: 'ኩሎም ፋይናንሳዊ ምንቅስቓሳት ብውሑስ ባንክን ዓለምለኻዊ ጌትዌይን ይተሓለዉ።',
       understoodBtn: 'መምርሒ ተረዲአዮ ኣለኹ'
     },
@@ -1012,7 +1012,7 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDictionary> = {
       section3Title: 'Part III: 70/30 Revenue Split, Creator Payouts & Platform Operations',
       section3Rule1: 'Creator & Member Direct Share (70%): Creators, hosts, educators, and active members receive 70% of earned OWC gift and room revenues directly.',
       section3Rule2: 'Platform, Gateway & Architect Fee (30%): Covers Chapa, Lemon Squeezy & Crypto fees, global HD video/translation servers, and Founder Zebene Asfye engineering operations.',
-      section3Rule3: 'Oneworld Coins (OWC) Payouts: 100 OWC = $1.00 USD / 120 ETB, with payouts starting at 1,000 OWC via Telebirr, Ethiopian Bank Transfer, or Payoneer.',
+      section3Rule3: 'Oneworld Coins (OWC) Payouts: 1,000 OWC = $1.00 USD / 120 ETB, with payouts starting at 10,000 OWC via Telebirr, Ethiopian Bank Transfer, or Payoneer.',
       section3Rule4: 'Financial Security: All transactions operate under banking security protocols and transparent ledger verification.',
       understoodBtn: 'I Understand & Agree to Guidelines'
     },
@@ -1221,7 +1221,7 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDictionary> = {
       section3Title: 'Partie III : Répartition des revenus 70/30 et paiements créateurs',
       section3Rule1: 'Part directe aux créateurs et membres (70%) : Les créateurs perçoivent 70% des revenus issus des cadeaux OWC et activités des 16 salles.',
       section3Rule2: 'Frais de plateforme, passerelles & fondateur (30%) : Couvre Chapa, Lemon Squeezy, Crypto, serveurs vidéo HD/traduction et ingénierie de Zebene Asfye.',
-      section3Rule3: 'Retraits en Oneworld Coins (OWC) : 100 OWC = 1,00 $ USD / 120 ETB, retrait minimum de 1 000 OWC via Telebirr, virement ou Payoneer.',
+      section3Rule3: 'Retraits en Oneworld Coins (OWC) : 1,000 OWC = 1,00 $ USD / 120 ETB, retrait minimum de 10 000 OWC via Telebirr, virement ou Payoneer.',
       section3Rule4: 'Sécurité financière : Toutes les transactions sont protégées par des protocoles bancaires vérifiés.',
       understoodBtn: 'J\'ai compris les directives'
     },
@@ -1429,7 +1429,7 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDictionary> = {
       section3Title: '第三部分：70/30 收益分配、创作者提现与平台运维',
       section3Rule1: '创作者与会员直接分成 (70%)：创作者及活跃会员直接获得 16 个房间内 OWC 礼物与活动收益的 70%。',
       section3Rule2: '平台运营、支付网关与开发者费用 (30%)：涵盖 Chapa、Lemon Squeezy、Crypto 手续费、高清实时翻译服务器及创始人 Zebene Asfye 的技术研发维护。',
-      section3Rule3: 'Oneworld Coins (OWC) 兑换规则：100 OWC = $1.00 USD / 120 ETB，满 1,000 OWC 即可通过 Telebirr、银行转账或 Payoneer 提现。',
+      section3Rule3: 'Oneworld Coins (OWC) 兑换规则：1,000 OWC = $1.00 USD / 120 ETB，满 10,000 OWC 即可通过 Telebirr、银行转账或 Payoneer 提现。',
       section3Rule4: '资金安全保障：所有交易均在银行级安全协议与透明账本审计下运行。',
       understoodBtn: '我已清楚理解本指引与章程'
     },
@@ -1637,7 +1637,7 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDictionary> = {
       section3Title: 'الباب الثالث: توزيع الإيرادات 70/30 وعوائد المبدعين وتشغيل المنصة',
       section3Rule1: 'حصة المبدعين والأعضاء المباشرة (70%): يحصل المبدعون والأعضاء على 70% مباشرة من هدايا OWC وأنشطة الغرف الـ16.',
       section3Rule2: 'رسوم المنصة وبوابات الدفع والتطوير (30%): تغطي رسوم Chapa وLemon Squeezy والعملات الرقمية وخوادم الفيديو والترجمة وتطوير المؤسس Zebene Asfye.',
-      section3Rule3: 'سحب عملات OWC: كل 100 OWC = 1.00 دولار / 120 بر إثيوبي، والحد الأدنى للسحب 1,000 OWC عبر Telebirr أو التحويل البنكي أو Payoneer.',
+      section3Rule3: 'سحب عملات OWC: كل 1,000 OWC = 1.00 دولار / 120 بر إثيوبي، والحد الأدنى للسحب 10,000 OWC عبر Telebirr أو التحويل البنكي أو Payoneer.',
       section3Rule4: 'الأمان المالي: تخضع جميع المعاملات لبروتوكولات أمان مصرفية وتدقيق شفاف.',
       understoodBtn: 'فهمت اللائحة وأوافق على الإرشادات'
     },
@@ -1845,7 +1845,7 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDictionary> = {
       section3Title: 'Teil III: 70/30 Erlösverteilung, Creator-Auszahlung & Plattformbetrieb',
       section3Rule1: 'Direktanteil für Creator & Mitglieder (70%): Creator und aktive Mitglieder erhalten 70% der OWC-Geschenk- und Raum-Einnahmen direkt.',
       section3Rule2: 'Plattform-, Gateway- & Architektengebühr (30%): Deckt Chapa-, Lemon Squeezy- & Krypto-Gebühren, HD-Video-/Übersetzungsserver und Entwicklung von Zebene Asfye.',
-      section3Rule3: 'OWC-Auszahlungsregeln: 100 OWC = 1,00 $ USD / 120 ETB, Auszahlung ab 1.000 OWC über Telebirr, Banküberweisung oder Payoneer.',
+      section3Rule3: 'OWC-Auszahlungsregeln: 1,000 OWC = 1,00 $ USD / 120 ETB, Auszahlung ab 10.000 OWC über Telebirr, Banküberweisung oder Payoneer.',
       section3Rule4: 'Finanzsicherheit: Alle Transaktionen erfolgen nach Banken-Sicherheitsstandards mit transparenter Buchprüfung.',
       understoodBtn: 'Ich habe die Richtlinien verstanden'
     },
@@ -2054,7 +2054,7 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDictionary> = {
       section3Title: 'Parte III: Distribución 70/30, Pagos a Creadores y Operación',
       section3Rule1: 'Participación Directa para Creadores y Miembros (70%): Los creadores reciben directamente el 70% de ingresos por regalos OWC y salas.',
       section3Rule2: 'Tarifa de Plataforma, Pasarela y Fundador (30%): Cubre comisiones de Chapa/Lemon Squeezy/Crypto, servidores HD/traducción e ingeniería de Zebene Asfye.',
-      section3Rule3: 'Retiros en Oneworld Coins (OWC): 100 OWC = $1.00 USD / 120 ETB, con retiro mínimo de 1,000 OWC vía Telebirr, banco o Payoneer.',
+      section3Rule3: 'Retiros en Oneworld Coins (OWC): 1,000 OWC = $1.00 USD / 120 ETB, con retiro mínimo de 10,000 OWC vía Telebirr, banco o Payoneer.',
       section3Rule4: 'Seguridad Financiera: Todas las transacciones operan bajo protocolos bancarios seguros y auditoría transparente.',
       understoodBtn: 'Entiendo y Acepto los Estatutos'
     },

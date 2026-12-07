@@ -370,7 +370,7 @@ export const LegalPolicyModal: React.FC<LegalPolicyModalProps> = ({
                 </h3>
                 {showEn && (
                   <p className="text-slate-200 font-medium">
-                    Coin top-up packages (100 OWC – 6,500 OWC) and monthly VIP memberships purchased via <strong>Chapa (ETB)</strong>, <strong>Lemon Squeezy / Stripe (USD)</strong>, or <strong>NOWPayments Crypto</strong> are instant digital goods. Once credited and used in whole or in part, purchases are <strong>non-refundable</strong>. Verified duplicate charges or technical delivery failures where coins were not credited are eligible for resolution through Contact Support.
+                    Coin top-up packages (1,000 OWC – 65,000 OWC) and monthly VIP memberships purchased via <strong>Chapa (ETB)</strong>, <strong>Lemon Squeezy / Stripe (USD)</strong>, or <strong>NOWPayments Crypto</strong> are instant digital goods. Once credited and used in whole or in part, purchases are <strong>non-refundable</strong>. Verified duplicate charges or technical delivery failures where coins were not credited are eligible for resolution through Contact Support.
                   </p>
                 )}
                 {showAm && (
@@ -404,12 +404,12 @@ export const LegalPolicyModal: React.FC<LegalPolicyModalProps> = ({
                 </h3>
                 {showEn && (
                   <p className="text-slate-200 font-medium">
-                    Creators may request a payout once their earned gift balance reaches a minimum threshold of <strong>1,000 OWC ($10.00 USD / 1,200 ETB)</strong>. Verified payouts are processed via <strong>Telebirr</strong>, <strong>Ethiopian Bank Transfer</strong>, or <strong>Payoneer</strong> (standard reference rate: 100 OWC = $1.00 USD / 120 ETB).
+                    Creators may request a payout once their earned gift balance reaches a minimum threshold of <strong>10,000 OWC ($10.00 USD / 1,200 ETB)</strong>. Verified payouts are processed via <strong>Telebirr</strong>, <strong>Ethiopian Bank Transfer</strong>, or <strong>Payoneer</strong> (standard reference rate: 1,000 OWC = $1.00 USD / 120 ETB).
                   </p>
                 )}
                 {showAm && (
                   <p className="text-slate-300 font-medium border-t border-slate-800/80 pt-2">
-                    ፈጣሪዎች ያጠራቀሙት የስጦታ ሳንቲም ቢያንስ <strong>1,000 OWC ($10.00 USD / 1,200 ETB)</strong> ሲደርስ በ<strong>Telebirr</strong>፣ በ<strong>ኢትዮጵያ ባንክ</strong> ወይም በ<strong>Payoneer</strong> ማውጣት ይችላሉ። (መደበኛ የምንዛሪ ተመን፦ 100 OWC = $1.00 USD / 120 ETB)።
+                    ፈጣሪዎች ያጠራቀሙት የስጦታ ሳንቲም ቢያንስ <strong>10,000 OWC ($10.00 USD / 1,200 ETB)</strong> ሲደርስ በ<strong>Telebirr</strong>፣ በ<strong>ኢትዮጵያ ባንክ</strong> ወይም በ<strong>Payoneer</strong> ማውጣት ይችላሉ። (መደበኛ የምንዛሪ ተመን፦ 1,000 OWC = $1.00 USD / 120 ETB)።
                   </p>
                 )}
               </section>

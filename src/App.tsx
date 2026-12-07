@@ -303,7 +303,7 @@ export default function App() {
       const savedOwc = localStorage.getItem('oneworld_balance_owc');
       if (savedOwc !== null) return Number(savedOwc) || 0;
       const savedEtb = localStorage.getItem('oneworld_balance_etb');
-      return savedEtb ? Math.round(Number(savedEtb) / 1.2) : 0;
+      return savedEtb ? Math.round(Number(savedEtb) / 0.12) : 0;
     } catch {
       return 0;
     }
@@ -355,7 +355,7 @@ export default function App() {
     platformPercent: 30,
     nextTierLabelEn: 'Silver / Plus (75%)',
     nextTierLabelAm: 'ብር / Plus (75%)',
-    nextTierTargetOWC: 5000
+    nextTierTargetOWC: 50000
   }));
   const [referralInfo, setReferralInfo] = useState<WalletReferralInfo>({
     referralCode: '',
@@ -403,7 +403,7 @@ export default function App() {
       if (typeof wallet.balanceETB === 'number') setBalanceETB(wallet.balanceETB);
       if (typeof wallet.balanceUSD === 'number') setBalanceUSD(wallet.balanceUSD);
       if (typeof wallet.balanceOWC === 'number') setBalanceOWC(wallet.balanceOWC);
-      else if (typeof wallet.balanceETB === 'number') setBalanceOWC(Math.round(wallet.balanceETB / 1.2));
+      else if (typeof wallet.balanceETB === 'number') setBalanceOWC(Math.round(wallet.balanceETB / 0.12));
       if (typeof wallet.earnedGiftOWC === 'number') setEarnedGiftOWC(wallet.earnedGiftOWC);
       if (wallet.vipTier === 'free' || wallet.vipTier === 'plus' || wallet.vipTier === 'vip') {
         setVipTier(wallet.vipTier);
@@ -757,7 +757,7 @@ export default function App() {
         setEarnedGiftOWC((prev) => prev + gift.priceETB);
         void syncWalletTransaction({
           type: 'earn_gift',
-          amount: Math.round(gift.priceETB * 1.2),
+          amount: Math.round(gift.priceETB * 0.12),
           coinsOWC: gift.priceETB,
           source: `Received Gift (${gift.nameEn}) from ${senderName}`,
           gateway: 'Oneworld Gifts'
@@ -1059,15 +1059,15 @@ export default function App() {
     }
     const nextOWC = balanceOWC - giftCostOWC;
     setBalanceOWC(nextOWC);
-    setBalanceETB(Math.round(nextOWC * 1.2));
-    setBalanceUSD(Number((nextOWC / 100).toFixed(2)));
-    const platformCutETB = Math.round(giftCostOWC * 1.2 * 0.15);
+    setBalanceETB(Math.round(nextOWC * 0.12));
+    setBalanceUSD(Number((nextOWC / 1000).toFixed(2)));
+    const platformCutETB = Math.round(giftCostOWC * 0.12 * 0.15);
     setBuilderReserveETB((prev) => prev + platformCutETB);
     realtime.sendGiftRealtime(gift, recipient.id);
     void syncWalletTransaction(
       {
         type: 'gift',
-        amount: Math.round(giftCostOWC * 1.2),
+        amount: Math.round(giftCostOWC * 0.12),
         coinsOWC: giftCostOWC,
         source: `Virtual Gift -> ${recipient.name}`,
         gateway: 'Oneworld Gifts'
@@ -1094,12 +1094,12 @@ export default function App() {
     showToast(`"${newRoom.titleAm}" አዳራሽ ተከፍቷል!`);
   };
 
-  // Global Coin Purchase, VIP Upgrade & Creator Payout Handlers (100 OWC = $1.00 USD / 120 ETB)
+  // Global Coin Purchase, VIP Upgrade & Creator Payout Handlers (1,000 OWC = $1.00 USD / 120 ETB)
   const handleCoinsPurchased = (coinsOWC: number, priceETB: number, gatewayLabel: string, pkgId?: string) => {
     const nextOWC = balanceOWC + coinsOWC;
     setBalanceOWC(nextOWC);
-    setBalanceETB(Math.round(nextOWC * 1.2));
-    setBalanceUSD(Number((nextOWC / 100).toFixed(2)));
+    setBalanceETB(Math.round(nextOWC * 0.12));
+    setBalanceUSD(Number((nextOWC / 1000).toFixed(2)));
     setBuilderReserveETB((prev) => prev + Math.round(priceETB * 0.15));
     void syncWalletTransaction({
       type: 'buy_coins',
@@ -1134,12 +1134,12 @@ export default function App() {
     coHostAccount?: string,
     coHostPercent?: number
   ): boolean => {
-    if (coinsOWC < 1000) {
-      showToast('⚠️ ዝቅተኛው የገቢ ማውጫ መጠን 1,000 OWC ($10 / 1,200 ብር) ነው።');
+    if (coinsOWC < 10000) {
+      showToast('⚠️ ዝቅተኛው የገቢ ማውጫ መጠን 10,000 OWC ($10 / 1,200 ብር) ነው።');
       return false;
     }
-    if (coinsOWC > 50000) {
-      showToast('⚠️ በ24 ሰዓት ውስጥ ከፍተኛው የገቢ ማውጫ ገደብ 50,000 OWC ነው።');
+    if (coinsOWC > 500000) {
+      showToast('⚠️ በ24 ሰዓት ውስጥ ከፍተኛው የገቢ ማውጫ ገደብ 500,000 OWC ነው።');
       return false;
     }
     if (earnedGiftOWC < coinsOWC) {
@@ -1147,14 +1147,14 @@ export default function App() {
       return false;
     }
     const creatorPct =
-      vipTier === 'vip' || earnedGiftOWC >= 20000
+      vipTier === 'vip' || earnedGiftOWC >= 200000
         ? 80
-        : vipTier === 'plus' || earnedGiftOWC >= 5000
+        : vipTier === 'plus' || earnedGiftOWC >= 50000
         ? 75
         : 70;
     const platformHalfRate = (100 - creatorPct) / 200;
     setEarnedGiftOWC((prev) => prev - coinsOWC);
-    const grossETB = Math.round(coinsOWC * 1.2);
+    const grossETB = Math.round(coinsOWC * 0.12);
     setBuilderReserveETB((prev) => prev + Math.round(grossETB * platformHalfRate));
     void syncWalletTransaction(
       {
@@ -1171,15 +1171,15 @@ export default function App() {
   };
 
   const handleDeductBalance = (amount: number, reason: string): boolean => {
-    const costOWC = Math.ceil(amount / 1.2);
+    const costOWC = Math.ceil(amount / 0.12);
     if (balanceOWC < costOWC && balanceETB < amount) {
       showToast('⚠️ ይቅርታ፣ በቂ OWC ሳንቲም የለዎትም።');
       return false;
     }
     const nextOWC = Math.max(0, balanceOWC - costOWC);
     setBalanceOWC(nextOWC);
-    setBalanceETB(Math.round(nextOWC * 1.2));
-    setBalanceUSD(Number((nextOWC / 100).toFixed(2)));
+    setBalanceETB(Math.round(nextOWC * 0.12));
+    setBalanceUSD(Number((nextOWC / 1000).toFixed(2)));
     const devCut = Math.round(amount * 0.15);
     setBuilderReserveETB((prev) => prev + devCut);
     void syncWalletTransaction(
@@ -1239,12 +1239,12 @@ export default function App() {
 
   const handleCreditBalance = (amount: number, reason: string) => {
     const memberShare = Math.round(amount * 0.70);
-    const addedOWC = Math.round(memberShare / 1.2);
+    const addedOWC = Math.round(memberShare / 0.12);
     const devCut = Math.round(amount * 0.15);
     const nextOWC = balanceOWC + addedOWC;
     setBalanceOWC(nextOWC);
-    setBalanceETB(Math.round(nextOWC * 1.2));
-    setBalanceUSD(Number((nextOWC / 100).toFixed(2)));
+    setBalanceETB(Math.round(nextOWC * 0.12));
+    setBalanceUSD(Number((nextOWC / 1000).toFixed(2)));
     setBuilderReserveETB((prev) => prev + devCut);
     void syncWalletTransaction({
       type: 'credit_split',
@@ -1261,8 +1261,8 @@ export default function App() {
     const bonusOWC = Math.round(points * 0.70);
     const nextOWC = balanceOWC + bonusOWC;
     setBalanceOWC(nextOWC);
-    setBalanceETB(Math.round(nextOWC * 1.2));
-    setBalanceUSD(Number((nextOWC / 100).toFixed(2)));
+    setBalanceETB(Math.round(nextOWC * 0.12));
+    setBalanceUSD(Number((nextOWC / 1000).toFixed(2)));
     const devCut = Math.round(points * 0.15);
     setBuilderReserveETB((prev) => prev + devCut);
     void syncWalletTransaction({
@@ -1279,8 +1279,8 @@ export default function App() {
     setRoyaltyPoints((prev) => prev - points);
     const nextOWC = balanceOWC + points;
     setBalanceOWC(nextOWC);
-    setBalanceETB(Math.round(nextOWC * 1.2));
-    setBalanceUSD(Number((nextOWC / 100).toFixed(2)));
+    setBalanceETB(Math.round(nextOWC * 0.12));
+    setBalanceUSD(Number((nextOWC / 1000).toFixed(2)));
     void syncWalletTransaction(
       {
         type: 'convert_royalties',

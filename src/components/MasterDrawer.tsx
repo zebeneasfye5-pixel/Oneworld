@@ -265,7 +265,7 @@ export const MasterDrawer: React.FC<MasterDrawerProps> = ({
                     Oneworld Coins ({t.balance})
                   </div>
                   <div className="text-base font-black text-amber-300 group-hover:text-amber-200 transition-colors tabular-nums mt-0.5">
-                    {(typeof balanceOWC === 'number' ? balanceOWC : Math.round(balanceETB / 1.2)).toLocaleString()} OWC
+                    {(typeof balanceOWC === 'number' ? balanceOWC : Math.round(balanceETB / 0.12)).toLocaleString()} OWC
                   </div>
                 </div>
               </div>
