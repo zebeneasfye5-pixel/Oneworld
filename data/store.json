@@ -1,7 +1,9 @@
 {
   "users": {},
   "sessions": {},
-  "houseMemberships": {},
+  "houseMemberships": {
+    "h2": {}
+  },
   "messagesByRoom": {
     "h1": [
       {
@@ -206,7 +208,7 @@
   },
   "customRooms": [],
   "auditTransactions": [],
-  "builderReserveETB": 0,
+  "builderReserveETB": 180,
   "pendingPaymentRefs": {},
   "supportTickets": [],
   "safetyReports": []

@@ -297,7 +297,7 @@ export const BankingWallet: React.FC<BankingWalletProps> = ({
   const [coHostAccount, setCoHostAccount] = useState<string>('');
   const [coHostPercent, setCoHostPercent] = useState<number>(20);
 
-  // Weekly Friday Auto-Payout State
+  // 24/7 Default Instant Payout Account Preferences
   const [autoEnabled, setAutoEnabled] = useState<boolean>(Boolean(autoPayoutConfig?.enabled));
   const [autoMethod, setAutoMethod] = useState<CreatorPayoutMethod>(autoPayoutConfig?.method || 'telebirr');
   const [autoAccount, setAutoAccount] = useState<string>(autoPayoutConfig?.accountDetail || '');
@@ -401,6 +401,34 @@ export const BankingWallet: React.FC<BankingWalletProps> = ({
           setIsProcessingCheckout(false);
           return;
         }
+        if (res.ok && data?.status === 'pending_verification') {
+          const pendingTx: TransactionRecord = {
+            id: data?.transaction?.id || `P2P-${Date.now().toString().slice(-6)}`,
+            date: isAm ? 'አሁን (Pending)' : 'Pending Verification',
+            type: 'DEPOSIT',
+            descriptionAm:
+              checkoutItem.kind === 'coins'
+                ? `${checkoutItem.pkg.nameAm} — ${checkoutItem.pkg.totalCoins.toLocaleString()} OWC (${gatewayLabel})`
+                : `${checkoutItem.plan.nameAm} — ${gatewayLabel}`,
+            amount: 0,
+            currency: displayCurrency,
+            status: 'በሂደት ላይ (Processing)'
+          };
+          setTransactions((prev) => [pendingTx, ...prev]);
+          notify(
+            isAm
+              ? `⏳ የDirect P2P ደረሰኝ ቁጥር (${cleanRef}) ለአስተዳዳሪ ማረጋገጫ ተመዝግቧል። ከተረጋገጠ በኋላ OWC/VIP ይገባል።`
+              : `⏳ Direct P2P receipt (${cleanRef}) recorded for admin verification. Credits apply once verified.`
+          );
+          setCheckoutItem(null);
+          setIsProcessingCheckout(false);
+          return;
+        }
+        if (!res.ok && (res.status === 400 || res.status === 403 || res.status === 409 || res.status === 502 || (res.status === 401 && selectedGateway === 'direct_p2p'))) {
+          notify(`⚠️ ${data?.error || (isAm ? 'ክፍያው አልተሳካም።' : 'Checkout could not be completed.')}`);
+          setIsProcessingCheckout(false);
+          return;
+        }
         if (res.ok && data?.wallet) {
           onWalletSynced?.(data.wallet);
           serverCompleted = true;
@@ -499,7 +527,7 @@ export const BankingWallet: React.FC<BankingWalletProps> = ({
   const handleSaveAutoPayout = async (e: React.FormEvent) => {
     e.preventDefault();
     if (autoEnabled && autoAccount.trim().length < 4) {
-      notify(isAm ? '⚠️ ለሳምንታዊ አውቶ-ክፍያ ትክክለኛ አካውንት ያስገቡ።' : '⚠️ Enter a valid account for weekly auto-payout.');
+      notify(isAm ? '⚠️ ለ24/7 ፈጣን ክፍያ ትክክለኛ አካውንት ያስገቡ።' : '⚠️ Enter a valid account for 24/7 instant payout.');
       return;
     }
     setIsSavingAutoPayout(true);
@@ -523,17 +551,17 @@ export const BankingWallet: React.FC<BankingWalletProps> = ({
         notify(
           autoEnabled
             ? isAm
-              ? `✅ ሳምንታዊ የአርብ አውቶማቲክ ክፍያ ነቅቷል (≥ 1,000 OWC)።`
-              : `✅ Weekly Friday Auto-Payout enabled (≥ 1,000 OWC).`
+              ? `✅ ነባሪ የ24/7 ፈጣን ክፍያ አካውንትዎ ተቀምጧል (≥ 1,000 OWC)።`
+              : `✅ Default 24/7 Instant Payout account saved (≥ 1,000 OWC).`
             : isAm
-            ? '⏸️ ሳምንታዊ አውቶማቲክ ክፍያ ቆሟል።'
-            : '⏸️ Weekly Auto-Payout paused.'
+            ? '⏸️ ነባሪ የ24/7 ፈጣን ክፍያ ምርጫ ቆሟል።'
+            : '⏸️ Saved 24/7 payout preference paused.'
         );
       } else {
-        notify(`⚠️ ${data?.error || 'Could not save auto-payout setting'}`);
+        notify(`⚠️ ${data?.error || 'Could not save 24/7 payout setting'}`);
       }
     } catch {
-      notify(isAm ? '⚠️ ከሰርቨር ጋር መገናኘት አልተቻለም።' : '⚠️ Network error saving auto-payout.');
+      notify(isAm ? '⚠️ ከሰርቨር ጋር መገናኘት አልተቻለም።' : '⚠️ Network error saving 24/7 payout setting.');
     } finally {
       setIsSavingAutoPayout(false);
     }
@@ -547,6 +575,14 @@ export const BankingWallet: React.FC<BankingWalletProps> = ({
         isAm
           ? '⚠️ ዝቅተኛው የገቢ ማውጫ መጠን 1,000 OWC ($10 USD / 1,200 ETB) ነው።'
           : '⚠️ Minimum withdrawal threshold is 1,000 OWC ($10 USD / 1,200 ETB).'
+      );
+      return;
+    }
+    if (coinsToWithdraw > 50000) {
+      notify(
+        isAm
+          ? '⚠️ በ24 ሰዓት ውስጥ ከፍተኛው የገቢ ማውጫ ገደብ 50,000 OWC ነው።'
+          : '⚠️ Maximum daily withdrawal limit is 50,000 OWC per 24 hours.'
       );
       return;
     }
@@ -602,7 +638,7 @@ export const BankingWallet: React.FC<BankingWalletProps> = ({
           onWalletSynced?.(data.wallet);
           serverMeta = data?.meta;
           syncedServer = true;
-        } else if (res.status === 400 || res.status === 409) {
+        } else if (res.status === 400 || res.status === 403 || res.status === 409 || res.status === 429) {
           notify(`⚠️ ${data?.error || 'Withdrawal rejected'}`);
           setIsProcessingWithdraw(false);
           return;
@@ -814,7 +850,9 @@ export const BankingWallet: React.FC<BankingWalletProps> = ({
               {earnedGiftOWC.toLocaleString()} <span className="text-sm font-bold text-slate-400">OWC</span>
             </div>
             <p className="text-[11px] text-slate-400 mt-1">
-              {isAm ? '70% ለፈጣሪ / 30% ለመድረክ ክፍያ' : '70% Creator Share / 30% Platform Fee'}
+              {isAm
+                ? '70% ለፈጣሪ / 30% ለመድረክ (Plus 75% · VIP Gold 80%)'
+                : '70% Creator / 30% Platform (Plus 75% · VIP Gold 80%)'}
             </p>
           </div>
           <button
@@ -1271,8 +1309,8 @@ export const BankingWallet: React.FC<BankingWalletProps> = ({
                 </h3>
                 <p className="text-xs text-slate-400">
                   {isAm
-                    ? `የአሁኑ የፈጣሪ ደረጃዎ፡ ${effectiveTier.creatorPercent}% ለእርስዎ / ${effectiveTier.platformPercent}% ለመድረክ`
-                    : `Your active tier: ${effectiveTier.creatorPercent}% Creator / ${effectiveTier.platformPercent}% Platform`}
+                    ? `የአሁኑ የፈጣሪ ደረጃዎ፡ ${effectiveTier.creatorPercent}% ለእርስዎ / ${effectiveTier.platformPercent}% ለመድረክ (መነሻ 70/30 · Plus 75% · VIP 80%)`
+                    : `Active tier: ${effectiveTier.creatorPercent}% Creator / ${effectiveTier.platformPercent}% Platform (Base 70/30 · Plus 75% · VIP 80%)`}
                 </p>
               </div>
 
@@ -1341,15 +1379,19 @@ export const BankingWallet: React.FC<BankingWalletProps> = ({
               </div>
             </div>
 
-            {/* Weekly Friday Auto-Payout Card */}
+            {/* 24/7 Anytime Instant Payout Card */}
             <form
               onSubmit={handleSaveAutoPayout}
-              className="bg-[#101626] border border-slate-800 rounded-2xl p-5 space-y-3 shadow-xl"
+              className="bg-[#101626] border border-emerald-500/35 rounded-2xl p-5 space-y-3 shadow-xl"
             >
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 text-xs font-black text-white">
-                  <Calendar className="w-4 h-4 text-amber-400 shrink-0" />
-                  <span>{isAm ? 'ሳምንታዊ አውቶማቲክ ክፍያ (Auto-Payout)' : 'Weekly Friday Auto-Payout'}</span>
+                  <Zap className="w-4 h-4 text-emerald-400 shrink-0" />
+                  <span>
+                    {isAm
+                      ? '24/7 በፈለጉት ሰዓት ማውጣት ይቻላል'
+                      : '24/7 Anytime Instant Payout'}
+                  </span>
                 </div>
                 <button
                   type="button"
@@ -1358,19 +1400,24 @@ export const BankingWallet: React.FC<BankingWalletProps> = ({
                     autoEnabled ? 'bg-emerald-500 text-slate-950' : 'bg-slate-800 text-slate-300 border border-slate-700'
                   }`}
                 >
-                  {autoEnabled ? 'ON (Friday)' : 'OFF'}
+                  {autoEnabled ? '24/7 SAVED' : 'DEFAULT'}
                 </button>
               </div>
-              <p className="text-[11px] text-slate-400">
+              <div className="px-3 py-2 rounded-xl bg-emerald-950/40 border border-emerald-500/30 text-[11px] font-bold text-emerald-300">
                 {isAm
-                  ? `ከ1,000 OWC በላይ ሲደርስ በየሳምንቱ አርብ በራስ-ሰር ይላካል። ቀጣይ አርብ፡ ${autoPayoutConfig?.nextFridayISO || 'Friday'}`
-                  : `Auto-withdraw every Friday once balance reaches 1,000 OWC. Next run: ${autoPayoutConfig?.nextFridayISO || 'Friday'}`}
+                  ? '24/7 በፈለጉት ሰዓት ማውጣት ይቻላል (Anytime Instant Payout · Min 1,000 OWC · Max 1x / 24h)'
+                  : 'Anytime Instant Payout (24/7 · Min 1,000 OWC · Max 1x / 24h · Max 50,000 OWC/day)'}
+              </div>
+              <p className="text-[11px] text-slate-400 leading-relaxed">
+                {isAm
+                  ? '1,000 OWC የሞሉ ፈጣሪዎች በሳምንቱ ውስጥ በማንኛውም ቀንና ሰዓት ወዲያውኑ ማውጣት ይችላሉ። ለደህንነት ሲባል በ24 ሰዓት 1 ጊዜ እና ከፍተኛ 50,000 OWC ገደብ ተተግብሯል።'
+                  : 'Creators reaching 1,000 OWC can withdraw anytime, any day. Daily safety limits: 1 withdrawal and up to 50,000 OWC per 24 hours.'}
               </p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <select
                   value={autoMethod}
                   onChange={(e) => setAutoMethod(e.target.value as CreatorPayoutMethod)}
-                  className="bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs font-bold text-white focus:outline-none focus:border-amber-400"
+                  className="bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs font-bold text-white focus:outline-none focus:border-emerald-400"
                 >
                   <option value="telebirr">Telebirr (ቴሌብር)</option>
                   <option value="ethiopian_bank">Ethiopian Bank</option>
@@ -1381,19 +1428,19 @@ export const BankingWallet: React.FC<BankingWalletProps> = ({
                   value={autoAccount}
                   onChange={(e) => setAutoAccount(e.target.value)}
                   placeholder={autoMethod === 'telebirr' ? '+2519...' : 'Account / Email'}
-                  className="bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs font-bold text-white placeholder-slate-500 focus:outline-none focus:border-amber-400"
+                  className="bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs font-bold text-white placeholder-slate-500 focus:outline-none focus:border-emerald-400"
                 />
               </div>
               <button
                 type="submit"
                 disabled={isSavingAutoPayout}
-                className="w-full py-2 rounded-xl bg-slate-800 hover:bg-amber-500 hover:text-slate-950 text-amber-300 border border-amber-500/30 font-black text-xs transition cursor-pointer"
+                className="w-full py-2 rounded-xl bg-slate-800 hover:bg-emerald-500 hover:text-slate-950 text-emerald-300 border border-emerald-500/30 font-black text-xs transition cursor-pointer"
               >
                 {isSavingAutoPayout
                   ? '...'
                   : isAm
-                  ? 'ሳምንታዊ አውቶ-ክፍያ አስቀምጥ (Save Schedule)'
-                  : 'Save Auto-Payout Schedule'}
+                  ? 'ነባሪ የ24/7 ፈጣን ክፍያ አካውንት አስቀምጥ'
+                  : 'Save Default 24/7 Payout Account'}
               </button>
             </form>
           </div>
@@ -1460,11 +1507,14 @@ export const BankingWallet: React.FC<BankingWalletProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="block text-xs font-bold text-slate-300 mb-1.5">
-                  {isAm ? 'የሚወጣ OWC መጠን (ቢያንስ 1,000 OWC)' : 'Amount to Withdraw (Min 1,000 OWC)'}
+                  {isAm
+                    ? 'የሚወጣ OWC መጠን (ቢያንስ 1,000 · ከፍተኛ 50,000 OWC / 24h)'
+                    : 'Amount to Withdraw (Min 1,000 · Max 50,000 OWC / 24h)'}
                 </label>
                 <input
                   type="number"
                   min={1000}
+                  max={50000}
                   step={100}
                   value={withdrawCoinsInput}
                   onChange={(e) => setWithdrawCoinsInput(Number(e.target.value))}
@@ -1603,8 +1653,8 @@ export const BankingWallet: React.FC<BankingWalletProps> = ({
                     ? `1,000 OWC ለመድረስ ${(1000 - earnedGiftOWC).toLocaleString()} OWC ይቀራል`
                     : `${(1000 - earnedGiftOWC).toLocaleString()} more OWC needed for minimum payout`
                   : isAm
-                  ? '✓ ዝቅተኛውን 1,000 OWC መስፈርት አሟልተዋል'
-                  : '✓ Eligible for instant payout'}
+                  ? '✓ ለ24/7 ፈጣን ክፍያ ዝግጁ ነው (በ24 ሰዓት 1 ጊዜ · እስከ 50,000 OWC)'
+                  : '✓ Eligible for 24/7 instant payout (Max 1x / 24h · ≤ 50,000 OWC)'}
               </span>
 
               <button

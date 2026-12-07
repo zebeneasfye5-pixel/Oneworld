@@ -317,6 +317,7 @@ interface StoredUser {
   autoPayoutEnabled?: boolean;
   autoPayoutMethod?: 'telebirr' | 'ethiopian_bank' | 'payoneer';
   autoPayoutAccount?: string;
+  creatorWithdrawals?: Array<{ id: string; coinsOWC: number; createdAt: string }>;
   createdAt: string;
 }
 
@@ -560,6 +561,18 @@ async function initDatabase(): Promise<void> {
         reporter_id TEXT,
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
+    `);
+    await dbPool.query(`
+      CREATE TABLE IF NOT EXISTS creator_withdrawals (
+        id TEXT PRIMARY KEY,
+        user_key TEXT NOT NULL,
+        coins_owc INTEGER NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+    `);
+    await dbPool.query(`
+      CREATE INDEX IF NOT EXISTS idx_creator_withdrawals_user_created
+      ON creator_withdrawals (user_key, created_at DESC);
     `);
     dbReady = true;
     console.log('[PostgreSQL] Connected with SSL and ensured all application tables exist.');
@@ -1463,6 +1476,34 @@ async function repoApplyWalletTransaction(params: {
             await client.query('ROLLBACK');
             return { ok: false, status: 400, error: 'ዝቅተኛው የገቢ ማውጫ መጠን 1,000 OWC ($10 / 1,200 ብር) ነው።' };
           }
+          if (withdrawCoins > 50000) {
+            await client.query('ROLLBACK');
+            return { ok: false, status: 400, error: 'Maximum daily creator withdrawal limit is 50,000 OWC per 24 hours.' };
+          }
+          const recentRes = await client.query(
+            `SELECT COUNT(*)::int AS cnt, COALESCE(SUM(coins_owc), 0)::int AS total_owc
+             FROM creator_withdrawals
+             WHERE user_key = $1 AND created_at > NOW() - INTERVAL '24 hours'`,
+            [userKey]
+          );
+          const recentCount = Number(recentRes.rows[0]?.cnt) || 0;
+          const recentTotalOWC = Number(recentRes.rows[0]?.total_owc) || 0;
+          if (recentCount >= 1) {
+            await client.query('ROLLBACK');
+            return {
+              ok: false,
+              status: 429,
+              error: 'Only 1 creator withdrawal is allowed every 24 hours. Please try again later.'
+            };
+          }
+          if (recentTotalOWC + withdrawCoins > 50000) {
+            await client.query('ROLLBACK');
+            return {
+              ok: false,
+              status: 400,
+              error: 'Maximum daily creator withdrawal limit is 50,000 OWC per 24 hours.'
+            };
+          }
           if (earnedGiftOWC < withdrawCoins) {
             await client.query('ROLLBACK');
             return { ok: false, status: 409, error: 'በቂ የተከማቸ የስጦታ OWC የለዎትም (Insufficient earned gift coins).' };
@@ -1471,6 +1512,10 @@ async function repoApplyWalletTransaction(params: {
           usedCreatorPercent = tierBefore.creatorPercent;
           usedPlatformPercent = tierBefore.platformPercent;
           earnedGiftOWC -= withdrawCoins;
+          await client.query(
+            `INSERT INTO creator_withdrawals (id, user_key, coins_owc) VALUES ($1, $2, $3)`,
+            [txId, userKey, withdrawCoins]
+          );
 
           const grossETB = Math.round(withdrawCoins * 1.2);
           auditGross = grossETB;
@@ -1784,6 +1829,30 @@ async function repoApplyWalletTransaction(params: {
       if (withdrawCoins < 1000) {
         return { ok: false, status: 400, error: 'ዝቅተኛው የገቢ ማውጫ መጠን 1,000 OWC ($10 / 1,200 ብር) ነው።' };
       }
+      if (withdrawCoins > 50000) {
+        return { ok: false, status: 400, error: 'Maximum daily creator withdrawal limit is 50,000 OWC per 24 hours.' };
+      }
+      const DAY_MS = 24 * 60 * 60 * 1000;
+      const nowMs = Date.now();
+      const recent24h = (u.creatorWithdrawals || []).filter((w) => {
+        const ts = new Date(w.createdAt).getTime();
+        return Number.isFinite(ts) && nowMs - ts < DAY_MS;
+      });
+      if (recent24h.length >= 1) {
+        return {
+          ok: false,
+          status: 429,
+          error: 'Only 1 creator withdrawal is allowed every 24 hours. Please try again later.'
+        };
+      }
+      const recentTotalOWC = recent24h.reduce((sum, w) => sum + (Number(w.coinsOWC) || 0), 0);
+      if (recentTotalOWC + withdrawCoins > 50000) {
+        return {
+          ok: false,
+          status: 400,
+          error: 'Maximum daily creator withdrawal limit is 50,000 OWC per 24 hours.'
+        };
+      }
       if (earnedGiftOWC < withdrawCoins) {
         return { ok: false, status: 409, error: 'በቂ የተከማቸ የስጦታ OWC የለዎትም (Insufficient earned gift coins).' };
       }
@@ -1791,6 +1860,10 @@ async function repoApplyWalletTransaction(params: {
       usedCreatorPercent = tierBefore.creatorPercent;
       usedPlatformPercent = tierBefore.platformPercent;
       earnedGiftOWC -= withdrawCoins;
+      u.creatorWithdrawals = [
+        { id: txId, coinsOWC: withdrawCoins, createdAt: new Date(nowMs).toISOString() },
+        ...recent24h
+      ].slice(0, 50);
 
       const grossETB = Math.round(withdrawCoins * 1.2);
       auditGross = grossETB;
@@ -3658,7 +3731,35 @@ app.post('/api/wallet/checkout', requireUserAuth, async (req: Request, res: Resp
       return res.status(502).json({ error: 'Chapa checkout initialization failed. Please try again.' });
     }
 
-    if (!simulatedTest && gateway !== 'direct_p2p' && isGatewayConfigured) {
+    if (gateway === 'direct_p2p') {
+      if (cleanReceiptRef.length < 3) {
+        return res.status(400).json({
+          error: 'Direct P2P payment requires a valid transaction receipt reference (receiptRef).'
+        });
+      }
+      const grossETB = pkg ? pkg.priceETB : plan!.priceETB;
+      const pendingTx: StoredAuditTx = {
+        id: `P2P-${Date.now().toString().slice(-6)}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`,
+        timestamp: new Date().toISOString().replace('T', ' ').slice(0, 19),
+        source: `Direct P2P Pending Audit (${sess.userKey}): ${pkg ? pkg.label : plan!.label}`,
+        gateway: gatewayLabel,
+        grossETB,
+        memberShareETB: Math.round(grossETB * 0.70),
+        bankReserveETB: Math.round(grossETB * 0.15),
+        developerShareETB: Math.round(grossETB * 0.15),
+        status: 'PROCESSING'
+      };
+      await repoInsertAuditTransaction(pendingTx);
+      const wallet = await repoGetWallet(sess.userKey);
+      return res.status(202).json({
+        status: 'pending_verification',
+        message: 'Direct P2P payment receipt recorded as PROCESSING and is awaiting admin verification before OWC/VIP is credited.',
+        transaction: pendingTx,
+        wallet
+      });
+    }
+
+    if (!simulatedTest && isGatewayConfigured) {
       return res.status(400).json({
         error: 'Please complete live payment through the external gateway or switch to Test Mode.'
       });
@@ -3672,7 +3773,7 @@ app.post('/api/wallet/checkout', requireUserAuth, async (req: Request, res: Resp
       packageId: pkg ? packageId : undefined,
       vipTier: plan ? plan.vipTier : undefined,
       source: pkg ? `Coin Top-Up: ${pkg.label}` : `VIP Subscription: ${plan!.label}`,
-      gateway: simulatedTest && gateway !== 'direct_p2p' ? `Test Checkout · ${gatewayLabel}` : gatewayLabel
+      gateway: simulatedTest ? `Test Checkout · ${gatewayLabel}` : gatewayLabel
     });
 
     if (!result.ok) {
@@ -3690,7 +3791,7 @@ app.post('/api/wallet/checkout', requireUserAuth, async (req: Request, res: Resp
   }
 });
 
-// Creator Payout Endpoint (Dynamic Performance Tiers 70/75/80 + Optional Co-Host Split, Min 1,000 OWC)
+// 24/7 Anytime Creator Payout Endpoint (Dynamic Performance Tiers 70/75/80 + Optional Co-Host Split, Min 1,000 OWC, Max 1x/24h, Max 50,000 OWC/24h)
 app.post('/api/wallet/creator-withdraw', requireUserAuth, async (req: Request, res: Response) => {
   try {
     const sess = (req as any).authSession;
@@ -3705,6 +3806,9 @@ app.post('/api/wallet/creator-withdraw', requireUserAuth, async (req: Request, r
     const numCoins = Math.round(Number(coinsOWC) || 0);
     if (!Number.isFinite(numCoins) || numCoins < 1000) {
       return res.status(400).json({ error: 'Minimum withdrawal is 1,000 OWC ($10 USD / 1,200 ETB).' });
+    }
+    if (numCoins > 50000) {
+      return res.status(400).json({ error: 'Maximum daily creator withdrawal limit is 50,000 OWC per 24 hours.' });
     }
     if (method !== 'telebirr' && method !== 'ethiopian_bank' && method !== 'payoneer') {
       return res.status(400).json({ error: 'Invalid payout method.' });
@@ -3812,7 +3916,7 @@ app.post('/api/wallet/referral/bind', requireUserAuth, async (req: Request, res:
   }
 });
 
-// Scheduled Weekly Friday Auto-Payout Settings (>= 1,000 OWC)
+// 24/7 Default Instant Payout Account Preferences (>= 1,000 OWC)
 app.post('/api/wallet/auto-payout', requireUserAuth, async (req: Request, res: Response) => {
   try {
     const sess = (req as any).authSession;
@@ -3824,7 +3928,7 @@ app.post('/api/wallet/auto-payout', requireUserAuth, async (req: Request, res: R
       return res.status(400).json({ error: 'Invalid payout method.' });
     }
     if (enabled && accountDetail.length < 4) {
-      return res.status(400).json({ error: 'አውቶማቲክ ክፍያ ለማብራት ትክክለኛ የቴሌብር/ባንክ/Payoneer አካውንት ያስገቡ።' });
+      return res.status(400).json({ error: 'ነባሪ የ24/7 ክፍያ አካውንት ለማስቀመጥ ትክክለኛ የቴሌብር/ባንክ/Payoneer አካውንት ያስገቡ።' });
     }
 
     if (dbReady && dbPool) {
@@ -3844,8 +3948,8 @@ app.post('/api/wallet/auto-payout', requireUserAuth, async (req: Request, res: R
     const wallet = await repoGetWallet(sess.userKey);
     return res.json({ status: 'ok', wallet });
   } catch (err: any) {
-    console.error('[Auto-Payout Settings Error]', err?.message || err);
-    return res.status(500).json({ error: 'Failed to update weekly auto-payout settings.' });
+    console.error('[24/7 Payout Settings Error]', err?.message || err);
+    return res.status(500).json({ error: 'Failed to update 24/7 payout preferences.' });
   }
 });
 
@@ -3979,11 +4083,15 @@ app.get('/api/rooms', async (_req: Request, res: Response) => {
   }
 });
 
-app.post('/api/rooms', async (req: Request, res: Response) => {
-  const room = req.body;
-  if (!room || !room.id || !room.titleAm) {
+app.post('/api/rooms', requireUserAuth, async (req: Request, res: Response) => {
+  const sess = (req as any).authSession;
+  const raw = req.body || {};
+  const roomId = typeof raw.id === 'string' ? raw.id.trim().slice(0, 64) : '';
+  const titleAm = typeof raw.titleAm === 'string' ? raw.titleAm.trim().slice(0, 120) : '';
+  if (!roomId || !titleAm) {
     return res.status(400).json({ error: 'Invalid room payload' });
   }
+  const room = { ...raw, id: roomId, titleAm, creatorUserKey: sess.userKey };
   await repoUpsertRoom(room).catch(() => {});
   broadcastAll({ type: 'room-created', room });
   return res.status(201).json({ status: 'ok', room });
@@ -4010,13 +4118,16 @@ app.get('/api/houses/:houseId/members', async (req: Request, res: Response) => {
   }
 });
 
-app.post('/api/houses/:houseId/register', async (req: Request, res: Response) => {
-  const houseId = String(req.params.houseId || '');
-  const record = req.body;
-  if (!houseId || !record?.memberId) {
+app.post('/api/houses/:houseId/register', requireUserAuth, async (req: Request, res: Response) => {
+  const sess = (req as any).authSession;
+  const houseId = String(req.params.houseId || '').trim().slice(0, 32);
+  const raw = req.body || {};
+  const memberId = typeof raw.memberId === 'string' ? raw.memberId.trim().slice(0, 100) : '';
+  if (!houseId || !memberId) {
     return res.status(400).json({ error: 'Invalid house registration payload' });
   }
-  await repoUpsertHouseMember(houseId, String(record.memberId), record).catch(() => {});
+  const record = { ...raw, houseId, memberId, ownerUserKey: sess.userKey };
+  await repoUpsertHouseMember(houseId, memberId, record).catch(() => {});
   broadcastAll({ type: 'house-member-registered', houseId, memberRecord: record });
   return res.status(201).json({ status: 'ok', memberRecord: record });
 });
@@ -4810,7 +4921,10 @@ const vaultSessions = new Map<string, number>();
 const VAULT_SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 
 function verifyVaultPinConstantTime(submittedPin: string): boolean {
-  const expectedPin = (process.env.VAULT_PIN || '2026').trim();
+  const expectedPin = (process.env.VAULT_PIN || '').trim();
+  if (!expectedPin) {
+    return false;
+  }
   const submittedDigest = crypto.createHash('sha256').update(submittedPin).digest();
   const expectedDigest = crypto.createHash('sha256').update(expectedPin).digest();
   return crypto.timingSafeEqual(submittedDigest, expectedDigest);
@@ -4831,6 +4945,14 @@ function requireVaultAuth(req: Request, res: Response, next: NextFunction) {
 }
 
 app.post('/api/vault/verify-pin', (req: Request, res: Response) => {
+  const configuredPin = (process.env.VAULT_PIN || '').trim();
+  if (!configuredPin) {
+    return res.status(503).json({
+      verified: false,
+      error: 'VAULT_PIN must be configured in server environment variables.'
+    });
+  }
+
   const { pin } = req.body || {};
   if (typeof pin !== 'string' || !pin.trim() || pin.length > 32) {
     return res.status(400).json({ verified: false, error: 'Please enter a valid PIN.' });

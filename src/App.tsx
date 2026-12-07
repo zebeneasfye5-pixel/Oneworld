@@ -164,9 +164,13 @@ export default function App() {
       }
       return updated;
     });
+    const token = getStoredSessionToken();
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (token) headers.Authorization = `Bearer ${token}`;
     fetch(getApiUrl(`/api/houses/${encodeURIComponent(record.houseId)}/register`), {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      headers,
       body: JSON.stringify(record)
     }).catch(() => {});
   };
@@ -1078,9 +1082,13 @@ export default function App() {
     setRooms((prev) => (prev.some((r) => r.id === newRoom.id) ? prev : [newRoom, ...prev]));
     setCurrentRoom(newRoom);
     realtime.claimSeatRealtime(1);
+    const token = getStoredSessionToken();
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (token) headers.Authorization = `Bearer ${token}`;
     fetch(getApiUrl('/api/rooms'), {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      headers,
       body: JSON.stringify(newRoom)
     }).catch(() => {});
     showToast(`"${newRoom.titleAm}" አዳራሽ ተከፍቷል!`);
@@ -1128,6 +1136,10 @@ export default function App() {
   ): boolean => {
     if (coinsOWC < 1000) {
       showToast('⚠️ ዝቅተኛው የገቢ ማውጫ መጠን 1,000 OWC ($10 / 1,200 ብር) ነው።');
+      return false;
+    }
+    if (coinsOWC > 50000) {
+      showToast('⚠️ በ24 ሰዓት ውስጥ ከፍተኛው የገቢ ማውጫ ገደብ 50,000 OWC ነው።');
       return false;
     }
     if (earnedGiftOWC < coinsOWC) {

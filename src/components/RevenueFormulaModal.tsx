@@ -1,5 +1,5 @@
 import React from 'react';
-import { Scale, Users, Building2, ShieldCheck, X, Coins, Crown, Share2, Layers, Calendar } from 'lucide-react';
+import { Scale, ShieldCheck, X, Coins, Crown, Share2, Layers, Zap } from 'lucide-react';
 import { AppLanguage } from '../i18n/translations';
 
 interface RevenueFormulaModalProps {
@@ -143,13 +143,13 @@ export const RevenueFormulaModal: React.FC<RevenueFormulaModalProps> = ({
 
           <div className="p-3.5 rounded-2xl bg-slate-950 border border-slate-800 space-y-1.5">
             <h5 className="font-black text-amber-300 flex items-center gap-1.5">
-              <Calendar className="w-4 h-4 shrink-0" />
-              <span>{isAm ? '4. ሳምንታዊ አውቶ-ክፍያ እና Co-Host Split' : '4. Weekly Auto-Payout & Co-Host Split'}</span>
+              <Zap className="w-4 h-4 shrink-0" />
+              <span>{isAm ? '4. 24/7 ፈጣን ክፍያ እና Co-Host Split' : '4. 24/7 Anytime Instant Payout & Co-Host Split'}</span>
             </h5>
             <p className="text-[11px] text-slate-300 leading-relaxed">
               {isAm
-                ? '1,000 OWC ሲሞላ በየአርብ አውቶማቲክ ወጪ ማድረግ እና ፈጣሪው ከድርሻው ለረዳት አወያይ/ተርጓሚ (ለምሳሌ 50%/20%) ማካፈል ይችላል።'
-                : 'Enable automatic Friday payouts above 1,000 OWC and optionally split creator payouts with Co-Hosts or Translators.'}
+                ? '1,000 OWC የሞሉ ፈጣሪዎች በፈለጉት ቀንና ሰዓት (24/7 · በ24 ሰዓት 1 ጊዜ · እስከ 50,000 OWC) ማውጣትና ለረዳት አወያይ/ተርጓሚ (ለምሳሌ 50%/20%) ማካፈል ይችላሉ።'
+                : 'Creators with ≥ 1,000 OWC can withdraw anytime 24/7 (max 1x / 24h, daily limit 50,000 OWC) and optionally split creator payouts with Co-Hosts or Translators.'}
             </p>
           </div>
         </div>
@@ -157,7 +157,12 @@ export const RevenueFormulaModal: React.FC<RevenueFormulaModalProps> = ({
         {/* Rate Reference */}
         <div className="p-3 rounded-xl bg-slate-900/80 border border-slate-800 flex items-center justify-center gap-2 text-[11px] font-bold text-amber-300">
           <Coins className="w-4 h-4 text-amber-400 shrink-0" />
-          <span>100 OWC = $1.00 USD = 120 ETB · {isAm ? 'ዝቅተኛ የገቢ ማውጫ፡ 1,000 OWC' : 'Min Payout: 1,000 OWC'}</span>
+          <span>
+            100 OWC = $1.00 USD = 120 ETB ·{' '}
+            {isAm
+              ? '24/7 ፈጣን ክፍያ · ቢያንስ 1,000 / ከፍተኛ 50,000 OWC በ24 ሰዓት'
+              : '24/7 Instant Payout · Min 1,000 / Max 50,000 OWC per 24h'}
+          </span>
         </div>
 
         {/* Footer info */}
