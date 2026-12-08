@@ -21,12 +21,12 @@ const TIER_TABS: {
   labelEn: string;
   rangeLabel: string;
 }[] = [
-  { id: 'all', labelAm: 'ሁሉም', labelEn: 'All', rangeLabel: '14' },
-  { id: 'common', labelAm: 'መነሻ', labelEn: 'Starter', rangeLabel: '10–150' },
-  { id: 'rare', labelAm: 'ተወዳጅ', labelEn: 'Popular', rangeLabel: '250–750' },
-  { id: 'epic', labelAm: 'ልዩ', labelEn: 'Epic', rangeLabel: '1K–2.5K' },
-  { id: 'legendary', labelAm: 'ከፍተኛ', labelEn: 'Legendary', rangeLabel: '5K–10K' },
-  { id: 'royal', labelAm: 'ሮያል', labelEn: 'Royal', rangeLabel: '25K' }
+  { id: 'all', labelAm: 'ሁሉም', labelEn: 'All', rangeLabel: '15' },
+  { id: 'common', labelAm: 'መነሻ', labelEn: 'Starter', rangeLabel: '100–400' },
+  { id: 'rare', labelAm: 'ተወዳጅ', labelEn: 'Popular', rangeLabel: '500–1K' },
+  { id: 'epic', labelAm: 'ልዩ', labelEn: 'Epic', rangeLabel: '1.5K–5K' },
+  { id: 'legendary', labelAm: 'ከፍተኛ', labelEn: 'Legendary', rangeLabel: '7.5K–15K' },
+  { id: 'royal', labelAm: 'ሮያል', labelEn: 'Royal', rangeLabel: '25K–50K' }
 ];
 
 const RARITY_STYLES: Record<
@@ -161,7 +161,7 @@ export const GiftModal: React.FC<GiftModalProps> = ({
           {filteredGifts.map((gift) => {
             const canAfford = userBalanceETB >= gift.priceETB;
             const style = RARITY_STYLES[gift.rarity];
-            const usdApprox = (gift.priceETB / 1000).toFixed(gift.priceETB < 100 ? 2 : 2);
+            const usdApprox = (gift.priceETB / 1000).toFixed(2);
             return (
               <button
                 key={gift.id}

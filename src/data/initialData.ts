@@ -304,25 +304,26 @@ export const INITIAL_BANK_ACCOUNTS: BankAccount[] = [];
 export const INITIAL_TRANSACTIONS: TransactionRecord[] = [];
 
 export const VIRTUAL_GIFTS: VirtualGift[] = [
-  // Starter / Common (10 - 150 OWC)
-  { id: 'gift-1', nameAm: 'የሰላም አበባ', nameEn: 'Peace Flower', icon: '🌸', priceETB: 10, rarity: 'common' },
-  { id: 'gift-2', nameAm: 'የኢትዮጵያ ቡና', nameEn: 'Ethiopian Buna', icon: '☕', priceETB: 50, rarity: 'common' },
-  { id: 'gift-3', nameAm: 'ባህላዊ ከበሮ', nameEn: 'Ethiopian Kebero', icon: '🥁', priceETB: 100, rarity: 'common' },
-  { id: 'gift-4', nameAm: 'የአንድነት ዜማ', nameEn: 'Unity Melody', icon: '🎶', priceETB: 150, rarity: 'common' },
-  // Popular / Rare (250 - 750 OWC)
-  { id: 'gift-5', nameAm: 'የሰላም እርግብ', nameEn: 'Dove of Harmony', icon: '🕊️', priceETB: 250, rarity: 'rare' },
-  { id: 'gift-6', nameAm: 'የጥበብ ችቦ', nameEn: 'Wisdom Flame', icon: '🔥', priceETB: 500, rarity: 'rare' },
-  { id: 'gift-7', nameAm: 'የወይራ ዝንጣፊ', nameEn: 'Olive Branch', icon: '🌿', priceETB: 750, rarity: 'rare' },
-  // Premium / Epic (1,000 - 2,500 OWC)
-  { id: 'gift-8', nameAm: 'የወርቅ ዋንጫ', nameEn: 'Golden Trophy', icon: '🏆', priceETB: 1000, rarity: 'epic' },
-  { id: 'gift-9', nameAm: 'የባህል ኮከብ', nameEn: 'Cultural Star', icon: '🌟', priceETB: 1500, rarity: 'epic' },
-  { id: 'gift-10', nameAm: 'የአፍሪካ አልማዝ', nameEn: 'African Diamond', icon: '💎', priceETB: 2500, rarity: 'epic' },
-  // Elite / Legendary (5,000 - 10,000 OWC)
-  { id: 'gift-11', nameAm: 'የአንድነት አንበሳ', nameEn: 'Lion of Unity', icon: '🦁', priceETB: 5000, rarity: 'legendary' },
-  { id: 'gift-12', nameAm: 'ዓለም አቀፍ ሮኬት', nameEn: 'Global Rocket', icon: '🚀', priceETB: 7500, rarity: 'legendary' },
-  { id: 'gift-13', nameAm: 'የስልጣኔ አክሊል', nameEn: 'Crown of Wisdom', icon: '👑', priceETB: 10000, rarity: 'legendary' },
-  // Royal VIP (15,000 - 25,000 OWC)
-  { id: 'gift-14', nameAm: 'ዓለም አንድ ሉል', nameEn: 'Oneworld Globe', icon: '🌍', priceETB: 25000, rarity: 'royal' }
+  // Starter / Common (100 - 400 OWC)
+  { id: 'gift-1', nameAm: 'የሰላም አበባ', nameEn: 'Peace Flower', icon: '🌸', priceETB: 100, rarity: 'common' },
+  { id: 'gift-2', nameAm: 'የኢትዮጵያ ቡና', nameEn: 'Ethiopian Buna', icon: '☕', priceETB: 200, rarity: 'common' },
+  { id: 'gift-3', nameAm: 'ባህላዊ ከበሮ', nameEn: 'Ethiopian Kebero', icon: '🥁', priceETB: 300, rarity: 'common' },
+  { id: 'gift-4', nameAm: 'የአንድነት ዜማ', nameEn: 'Unity Melody', icon: '🎶', priceETB: 400, rarity: 'common' },
+  // Popular / Rare (500 - 1,000 OWC)
+  { id: 'gift-5', nameAm: 'የሰላም እርግብ', nameEn: 'Dove of Harmony', icon: '🕊️', priceETB: 500, rarity: 'rare' },
+  { id: 'gift-6', nameAm: 'የጥበብ ችቦ', nameEn: 'Wisdom Flame', icon: '🔥', priceETB: 750, rarity: 'rare' },
+  { id: 'gift-7', nameAm: 'የወይራ ዝንጣፊ', nameEn: 'Olive Branch', icon: '🌿', priceETB: 1000, rarity: 'rare' },
+  // Premium / Epic (1,500 - 5,000 OWC)
+  { id: 'gift-8', nameAm: 'የወርቅ ዋንጫ', nameEn: 'Golden Trophy', icon: '🏆', priceETB: 1500, rarity: 'epic' },
+  { id: 'gift-9', nameAm: 'የባህል ኮከብ', nameEn: 'Cultural Star', icon: '🌟', priceETB: 2500, rarity: 'epic' },
+  { id: 'gift-10', nameAm: 'የአፍሪካ አልማዝ', nameEn: 'African Diamond', icon: '💎', priceETB: 5000, rarity: 'epic' },
+  // Elite / Legendary (7,500 - 15,000 OWC)
+  { id: 'gift-11', nameAm: 'የአንድነት አንበሳ', nameEn: 'Lion of Unity', icon: '🦁', priceETB: 7500, rarity: 'legendary' },
+  { id: 'gift-12', nameAm: 'ዓለም አቀፍ ሮኬት', nameEn: 'Global Rocket', icon: '🚀', priceETB: 10000, rarity: 'legendary' },
+  { id: 'gift-13', nameAm: 'የስልጣኔ አክሊል', nameEn: 'Crown of Wisdom', icon: '👑', priceETB: 15000, rarity: 'legendary' },
+  // Royal VIP (25,000 - 50,000 OWC)
+  { id: 'gift-14', nameAm: 'የንጉሥ ቤተ-መንግሥት', nameEn: 'Royal Palace', icon: '🏰', priceETB: 25000, rarity: 'royal' },
+  { id: 'gift-15', nameAm: 'ዓለም አንድ ሉል', nameEn: 'Oneworld Globe', icon: '🌍', priceETB: 50000, rarity: 'royal' }
 ];
 
 export const LEGAL_TREATIES = [
