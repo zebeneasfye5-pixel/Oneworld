@@ -304,26 +304,26 @@ export const INITIAL_BANK_ACCOUNTS: BankAccount[] = [];
 export const INITIAL_TRANSACTIONS: TransactionRecord[] = [];
 
 export const VIRTUAL_GIFTS: VirtualGift[] = [
-  // Starter / Common (100 - 400 OWC)
-  { id: 'gift-1', nameAm: 'የሰላም አበባ', nameEn: 'Peace Flower', icon: '🌸', priceETB: 100, rarity: 'common' },
-  { id: 'gift-2', nameAm: 'የኢትዮጵያ ቡና', nameEn: 'Ethiopian Buna', icon: '☕', priceETB: 200, rarity: 'common' },
-  { id: 'gift-3', nameAm: 'ባህላዊ ከበሮ', nameEn: 'Ethiopian Kebero', icon: '🥁', priceETB: 300, rarity: 'common' },
-  { id: 'gift-4', nameAm: 'የአንድነት ዜማ', nameEn: 'Unity Melody', icon: '🎶', priceETB: 400, rarity: 'common' },
-  // Popular / Rare (500 - 1,000 OWC)
-  { id: 'gift-5', nameAm: 'የሰላም እርግብ', nameEn: 'Dove of Harmony', icon: '🕊️', priceETB: 500, rarity: 'rare' },
-  { id: 'gift-6', nameAm: 'የጥበብ ችቦ', nameEn: 'Wisdom Flame', icon: '🔥', priceETB: 750, rarity: 'rare' },
-  { id: 'gift-7', nameAm: 'የወይራ ዝንጣፊ', nameEn: 'Olive Branch', icon: '🌿', priceETB: 1000, rarity: 'rare' },
-  // Premium / Epic (1,500 - 5,000 OWC)
-  { id: 'gift-8', nameAm: 'የወርቅ ዋንጫ', nameEn: 'Golden Trophy', icon: '🏆', priceETB: 1500, rarity: 'epic' },
-  { id: 'gift-9', nameAm: 'የባህል ኮከብ', nameEn: 'Cultural Star', icon: '🌟', priceETB: 2500, rarity: 'epic' },
-  { id: 'gift-10', nameAm: 'የአፍሪካ አልማዝ', nameEn: 'African Diamond', icon: '💎', priceETB: 5000, rarity: 'epic' },
-  // Elite / Legendary (7,500 - 15,000 OWC)
-  { id: 'gift-11', nameAm: 'የአንድነት አንበሳ', nameEn: 'Lion of Unity', icon: '🦁', priceETB: 7500, rarity: 'legendary' },
-  { id: 'gift-12', nameAm: 'ዓለም አቀፍ ሮኬት', nameEn: 'Global Rocket', icon: '🚀', priceETB: 10000, rarity: 'legendary' },
-  { id: 'gift-13', nameAm: 'የስልጣኔ አክሊል', nameEn: 'Crown of Wisdom', icon: '👑', priceETB: 15000, rarity: 'legendary' },
-  // Royal VIP (25,000 - 50,000 OWC)
-  { id: 'gift-14', nameAm: 'የንጉሥ ቤተ-መንግሥት', nameEn: 'Royal Palace', icon: '🏰', priceETB: 25000, rarity: 'royal' },
-  { id: 'gift-15', nameAm: 'ዓለም አንድ ሉል', nameEn: 'Oneworld Globe', icon: '🌍', priceETB: 50000, rarity: 'royal' }
+  // Starter / Common (250 - 1,000 OWC | $0.25 - $1.00)
+  { id: 'gift-1', nameAm: 'የሰላም አበባ', nameEn: 'Peace Flower', icon: '🌸', priceETB: 250, rarity: 'common' },
+  { id: 'gift-2', nameAm: 'የኢትዮጵያ ቡና', nameEn: 'Ethiopian Buna', icon: '☕', priceETB: 500, rarity: 'common' },
+  { id: 'gift-3', nameAm: 'ባህላዊ ከበሮ', nameEn: 'Ethiopian Kebero', icon: '🥁', priceETB: 750, rarity: 'common' },
+  { id: 'gift-4', nameAm: 'የአንድነት ዜማ', nameEn: 'Unity Melody', icon: '🎶', priceETB: 1000, rarity: 'common' },
+  // Popular / Rare (2,000 - 5,000 OWC | $2.00 - $5.00)
+  { id: 'gift-5', nameAm: 'የሰላም እርግብ', nameEn: 'Dove of Harmony', icon: '🕊️', priceETB: 2000, rarity: 'rare' },
+  { id: 'gift-6', nameAm: 'የጥበብ ችቦ', nameEn: 'Wisdom Flame', icon: '🔥', priceETB: 3500, rarity: 'rare' },
+  { id: 'gift-7', nameAm: 'የወይራ ዝንጣፊ', nameEn: 'Olive Branch', icon: '🌿', priceETB: 5000, rarity: 'rare' },
+  // Premium / Epic (10,000 - 25,000 OWC | $10.00 - $25.00)
+  { id: 'gift-8', nameAm: 'የወርቅ ዋንጫ', nameEn: 'Golden Trophy', icon: '🏆', priceETB: 10000, rarity: 'epic' },
+  { id: 'gift-9', nameAm: 'የባህል ኮከብ', nameEn: 'Cultural Star', icon: '🌟', priceETB: 15000, rarity: 'epic' },
+  { id: 'gift-10', nameAm: 'የአፍሪካ አልማዝ', nameEn: 'African Diamond', icon: '💎', priceETB: 25000, rarity: 'epic' },
+  // Elite / Legendary (35,000 - 75,000 OWC | $35.00 - $75.00)
+  { id: 'gift-11', nameAm: 'የአንድነት አንበሳ', nameEn: 'Lion of Unity', icon: '🦁', priceETB: 35000, rarity: 'legendary' },
+  { id: 'gift-12', nameAm: 'ዓለም አቀፍ ሮኬት', nameEn: 'Global Rocket', icon: '🚀', priceETB: 50000, rarity: 'legendary' },
+  { id: 'gift-13', nameAm: 'የስልጣኔ አክሊል', nameEn: 'Crown of Wisdom', icon: '👑', priceETB: 75000, rarity: 'legendary' },
+  // Royal VIP (100,000 - 250,000 OWC | $100.00 - $250.00)
+  { id: 'gift-14', nameAm: 'የንጉሥ ቤተ-መንግሥት', nameEn: 'Royal Palace', icon: '🏰', priceETB: 100000, rarity: 'royal' },
+  { id: 'gift-15', nameAm: 'ዓለም አንድ ሉል', nameEn: 'Oneworld Globe', icon: '🌍', priceETB: 250000, rarity: 'royal' }
 ];
 
 export const LEGAL_TREATIES = [

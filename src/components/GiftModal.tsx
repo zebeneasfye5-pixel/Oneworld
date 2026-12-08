@@ -22,11 +22,11 @@ const TIER_TABS: {
   rangeLabel: string;
 }[] = [
   { id: 'all', labelAm: 'ሁሉም', labelEn: 'All', rangeLabel: '15' },
-  { id: 'common', labelAm: 'መነሻ', labelEn: 'Starter', rangeLabel: '100–400' },
-  { id: 'rare', labelAm: 'ተወዳጅ', labelEn: 'Popular', rangeLabel: '500–1K' },
-  { id: 'epic', labelAm: 'ልዩ', labelEn: 'Epic', rangeLabel: '1.5K–5K' },
-  { id: 'legendary', labelAm: 'ከፍተኛ', labelEn: 'Legendary', rangeLabel: '7.5K–15K' },
-  { id: 'royal', labelAm: 'ሮያል', labelEn: 'Royal', rangeLabel: '25K–50K' }
+  { id: 'common', labelAm: 'መነሻ', labelEn: 'Starter', rangeLabel: '250–1K' },
+  { id: 'rare', labelAm: 'ተወዳጅ', labelEn: 'Popular', rangeLabel: '2K–5K' },
+  { id: 'epic', labelAm: 'ልዩ', labelEn: 'Epic', rangeLabel: '10K–25K' },
+  { id: 'legendary', labelAm: 'ከፍተኛ', labelEn: 'Legendary', rangeLabel: '35K–75K' },
+  { id: 'royal', labelAm: 'ሮያል', labelEn: 'Royal', rangeLabel: '100K–250K' }
 ];
 
 const RARITY_STYLES: Record<
