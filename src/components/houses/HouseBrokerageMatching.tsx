@@ -14,7 +14,12 @@ interface BrokerListing {
   description: string;
 }
 
-export const HouseBrokerageMatching: React.FC = () => {
+interface HouseBrokerageMatchingProps {
+  onShowToast?: (msg: string) => void;
+}
+
+export const HouseBrokerageMatching: React.FC<HouseBrokerageMatchingProps> = ({ onShowToast }) => {
+  const [selectedContact, setSelectedContact] = useState<BrokerListing | null>(null);
   const [listings, setListings] = useState<BrokerListing[]>([
     {
       id: 'br-1',
@@ -99,6 +104,32 @@ export const HouseBrokerageMatching: React.FC = () => {
         </button>
       </div>
 
+      {/* Inline Direct Contact Banner */}
+      {selectedContact && (
+        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 bg-emerald-950/50 border border-emerald-500/40 rounded-2xl px-4 py-3 text-xs">
+          <div className="flex items-center gap-2 text-emerald-200">
+            <Phone className="w-4 h-4 text-emerald-400 shrink-0" />
+            <span>
+              ከ<strong>{selectedContact.brokerOrOwner}</strong> ጋር ለመገናኘት ስልክ፡{' '}
+              <a
+                href={`tel:${selectedContact.contactPhone}`}
+                className="font-mono font-black text-amber-300 underline ml-1"
+              >
+                {selectedContact.contactPhone}
+              </a>{' '}
+              ይደውሉ!
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setSelectedContact(null)}
+            className="text-slate-300 hover:text-white px-2.5 py-1 rounded-lg bg-slate-900/70 text-[11px] font-bold cursor-pointer"
+          >
+            ዝጋ
+          </button>
+        </div>
+      )}
+
       {/* Listings */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         {listings.map((l) => (
@@ -139,7 +170,11 @@ export const HouseBrokerageMatching: React.FC = () => {
               </div>
 
               <button
-                onClick={() => alert(`ከ${l.brokerOrOwner} ጋር ለመገናኘት ስልክ፡ ${l.contactPhone} ይደውሉ!`)}
+                type="button"
+                onClick={() => {
+                  setSelectedContact(l);
+                  onShowToast?.(`ከ${l.brokerOrOwner} ጋር ለመገናኘት ስልክ፡ ${l.contactPhone} ይደውሉ!`);
+                }}
                 className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-white font-bold rounded-xl text-xs flex items-center gap-1.5 cursor-pointer border border-slate-700"
               >
                 <Phone className="w-3.5 h-3.5 text-emerald-400" />

@@ -1977,12 +1977,7 @@ export function useRealtimeRoom({
       } catch {}
     }
 
-    // Fast remote display fallback while WebRTC ICE + TURN keeps negotiating in background
-    // and automatically sends stop-relay once real P2P RTP packets flow
-    const hasTurnServer = (iceConfigRef.current.iceServers || []).some((srv) => {
-      const urls = Array.isArray(srv.urls) ? srv.urls.join(',') : String(srv.urls || '');
-      return urls.includes('turn:') || urls.includes('turns:');
-    });
+    // Give ICE + TURN time to establish P2P media before falling back to WS relay
     const watchdog = window.setTimeout(() => {
       if (pc.signalingState === 'closed') return;
       const counters = lastRtpCountersRef.current.get(targetPeerId);
@@ -1992,7 +1987,7 @@ export function useRealtimeRoom({
       if (!hasAnyInboundP2P) {
         activateRelayForPeer(targetPeerId);
       }
-    }, hasTurnServer ? 550 : 120);
+    }, 1800);
     p2pWatchdogTimersRef.current.set(targetPeerId, watchdog);
 
     pc.onsignalingstatechange = () => {
@@ -3041,10 +3036,11 @@ export function useRealtimeRoom({
             ?.track?.mediaStreamTrack?.readyState === 'live';
         if (!hasLiveCam) {
           await acquireMedia(cameraFacing, true, true);
-          return;
         }
       }
-      syncLiveKitLocalStream(lkRoom);
+      if (livekitActiveRef.current && livekitRoomRef.current) {
+        syncLiveKitLocalStream(livekitRoomRef.current);
+      }
     } else {
       const hasLiveVideo = !!localStreamRef.current?.getVideoTracks().some((t) => t.readyState === 'live');
       if (!newOffState && !hasLiveVideo) {

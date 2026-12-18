@@ -14,7 +14,12 @@ interface TrainingModule {
   agenda: string;
 }
 
-export const HouseInstitutionalTraining: React.FC = () => {
+interface HouseInstitutionalTrainingProps {
+  onShowToast?: (msg: string) => void;
+}
+
+export const HouseInstitutionalTraining: React.FC<HouseInstitutionalTrainingProps> = ({ onShowToast }) => {
+  const [joinedTraining, setJoinedTraining] = useState<TrainingModule | null>(null);
   const [trainings, setTrainings] = useState<TrainingModule[]>([
     {
       id: 'tr-1',
@@ -83,6 +88,25 @@ export const HouseInstitutionalTraining: React.FC = () => {
         ))}
       </div>
 
+      {/* Joined Session Banner */}
+      {joinedTraining && (
+        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 bg-blue-950/60 border border-blue-500/40 rounded-2xl px-4 py-3 text-xs text-blue-100">
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+            <span>
+              ወደ <strong>"{joinedTraining.title}"</strong> የስልጠና ቪዲዮ አዳራሽ ገብተዋል! ({joinedTraining.trainer})
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setJoinedTraining(null)}
+            className="text-slate-300 hover:text-white px-2.5 py-1 rounded-lg bg-slate-900/70 text-[11px] font-bold cursor-pointer"
+          >
+            ዝጋ
+          </button>
+        </div>
+      )}
+
       {/* Trainings List */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         {trainings
@@ -122,9 +146,13 @@ export const HouseInstitutionalTraining: React.FC = () => {
                 </span>
 
                 <button
+                  type="button"
                   onClick={() => {
-                    confetti({ particleCount: 50, spread: 60, origin: { y: 0.7 } });
-                    alert(`ወደ "${tr.title}" የስልጠና ቪዲዮ አዳራሽ ገብተዋል!`);
+                    try {
+                      confetti({ particleCount: 50, spread: 60, origin: { y: 0.7 } });
+                    } catch {}
+                    setJoinedTraining(tr);
+                    onShowToast?.(`ወደ "${tr.title}" የስልጠና ቪዲዮ አዳራሽ ገብተዋል!`);
                   }}
                   className="px-4 py-2 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 text-white font-bold rounded-xl text-xs cursor-pointer shadow-md"
                 >

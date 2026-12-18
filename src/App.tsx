@@ -1588,7 +1588,7 @@ export default function App() {
             {houseMemberships[activeTarget] && (
               <>
                 {activeTarget === 'h2' && <HouseFamilyKinship />}
-                {activeTarget === 'h3' && <HouseLeadership />}
+                {activeTarget === 'h3' && <HouseLeadership onShowToast={showToast} />}
                 {activeTarget === 'h4' && <HouseConfidentialCourtship />}
                 {activeTarget === 'h5' && <HouseVirtualWedding />}
                 {activeTarget === 'h6' && <HouseFaith />}
@@ -1599,14 +1599,15 @@ export default function App() {
                     userBalanceETB={balanceETB}
                     onPurchase={handleDeductBalance}
                     isVipMember={vipTier === 'vip'}
+                    onShowToast={showToast}
                   />
                 )}
                 {activeTarget === 'h10' && (
                   <AIAcademy userLang={currentLang as any} onEarnRoyalty={handleAddRoyalty} />
                 )}
-                {activeTarget === 'h11' && <HouseInstitutionalTraining />}
+                {activeTarget === 'h11' && <HouseInstitutionalTraining onShowToast={showToast} />}
                 {activeTarget === 'h12' && <HousePsychologyCounseling />}
-                {activeTarget === 'h13' && <HouseBrokerageMatching />}
+                {activeTarget === 'h13' && <HouseBrokerageMatching onShowToast={showToast} />}
                 {activeTarget === 'h14' && <HouseJudicialTribunal />}
                 {activeTarget === 'h15' && <HouseUtilityPayments />}
                 {activeTarget === 'h16' && <HouseTourismHeritage currentLang={currentLang} />}

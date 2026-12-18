@@ -47,7 +47,28 @@ const BCP47_MAP: Record<LanguageCode, string> = {
   de: 'de-DE'
 };
 
+let isDubbingPlaybackActive = false;
+let dubbingCooldownUntil = 0;
+const DUBBING_COOLDOWN_MS = 350;
+
+function setDubbingGateState(active: boolean) {
+  isDubbingPlaybackActive = active;
+  if (!active) {
+    dubbingCooldownUntil = Date.now() + DUBBING_COOLDOWN_MS;
+  }
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('oneworld:dubbing-state', (ev: Event) => {
+    const customEv = ev as CustomEvent<{ active?: boolean }>;
+    if (typeof customEv?.detail?.active === 'boolean') {
+      setDubbingGateState(customEv.detail.active);
+    }
+  });
+}
+
 function dispatchDubbingState(active: boolean) {
+  setDubbingGateState(active);
   if (typeof window === 'undefined') return;
   try {
     window.dispatchEvent(new CustomEvent('oneworld:dubbing-state', { detail: { active } }));
@@ -160,6 +181,7 @@ export function startSpeechRecognition(
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       rec.onresult = (event: any) => {
         if (sessionId !== activeRecognitionSessionId) return;
+        if (isDubbingPlaybackActive || Date.now() < dubbingCooldownUntil) return;
         let interimTranscript = '';
         let finalTranscript = '';
 
@@ -403,6 +425,15 @@ export function startAudioChunkTranscription(
       if (!vadActive) return;
       if (vadCtx && vadCtx.state === 'suspended') {
         vadCtx.resume().catch(() => {});
+      }
+
+      if (isDubbingPlaybackActive || Date.now() < dubbingCooldownUntil) {
+        speechBuffer = [];
+        preRoll = [];
+        inSpeech = false;
+        silenceCount = 0;
+        peakAmp = 0;
+        return;
       }
 
       const track = audioTracks[0];

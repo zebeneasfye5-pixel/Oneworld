@@ -160,7 +160,7 @@ app.use(
   express.json({
     limit: '5mb',
     verify: (req: any, _res, buf) => {
-      if (req.originalUrl && String(req.originalUrl).startsWith('/api/payments/chapa/webhook')) {
+      if (req.originalUrl && String(req.originalUrl).startsWith('/api/payments/')) {
         req.rawBody = buf;
       }
     }
@@ -330,7 +330,37 @@ interface StoredAuditTx {
   memberShareETB: number;
   bankReserveETB: number;
   developerShareETB: number;
-  status: 'SETTLED' | 'PROCESSING';
+  status: 'SETTLED' | 'PROCESSING' | 'REJECTED';
+}
+
+interface StoredPendingP2pOrder {
+  txId: string;
+  userKey: string;
+  itemType: 'coins' | 'vip';
+  packageId?: string;
+  vipTier?: 'plus' | 'vip';
+  coinsOWC: number;
+  grossETB: number;
+  gateway: string;
+  receiptRef: string;
+  status: 'PROCESSING' | 'APPROVED' | 'REJECTED';
+  createdAt: string;
+  decidedAt?: string;
+  note?: string;
+}
+
+interface StoredPendingGatewayOrder {
+  orderId: string;
+  provider: 'chapa' | 'stripe' | 'paypal' | 'lemonsqueezy' | 'nowpayments';
+  userKey: string;
+  itemType: 'coins' | 'vip' | 'deposit';
+  packageId?: string;
+  vipTier?: 'plus' | 'vip';
+  coinsOWC: number;
+  grossETB: number;
+  grossUSD: number;
+  status: 'PENDING' | 'SETTLED' | 'FAILED';
+  createdAt: string;
 }
 
 interface StoredSession {
@@ -368,6 +398,8 @@ interface PersistentStore {
   messagesByRoom: Record<string, any[]>;
   customRooms: any[];
   auditTransactions: StoredAuditTx[];
+  pendingP2pOrders: Record<string, StoredPendingP2pOrder>;
+  pendingGatewayOrders: Record<string, StoredPendingGatewayOrder>;
   builderReserveETB: number;
   pendingPaymentRefs: Record<string, string>;
   supportTickets: StoredSupportTicket[];
@@ -382,6 +414,8 @@ function loadStore(): PersistentStore {
     messagesByRoom: {},
     customRooms: [],
     auditTransactions: [],
+    pendingP2pOrders: {},
+    pendingGatewayOrders: {},
     builderReserveETB: 0,
     pendingPaymentRefs: {},
     supportTickets: [],
@@ -401,6 +435,8 @@ function loadStore(): PersistentStore {
         messagesByRoom: parsed.messagesByRoom || {},
         customRooms: Array.isArray(parsed.customRooms) ? parsed.customRooms : [],
         auditTransactions: Array.isArray(parsed.auditTransactions) ? parsed.auditTransactions : [],
+        pendingP2pOrders: parsed.pendingP2pOrders || {},
+        pendingGatewayOrders: parsed.pendingGatewayOrders || {},
         builderReserveETB: Number(parsed.builderReserveETB) || 0,
         pendingPaymentRefs: parsed.pendingPaymentRefs || {},
         supportTickets: Array.isArray(parsed.supportTickets) ? parsed.supportTickets : [],
@@ -573,6 +609,38 @@ async function initDatabase(): Promise<void> {
     await dbPool.query(`
       CREATE INDEX IF NOT EXISTS idx_creator_withdrawals_user_created
       ON creator_withdrawals (user_key, created_at DESC);
+    `);
+    await dbPool.query(`
+      CREATE TABLE IF NOT EXISTS pending_p2p_orders (
+        tx_id TEXT PRIMARY KEY,
+        user_key TEXT NOT NULL,
+        item_type TEXT NOT NULL,
+        package_id TEXT,
+        vip_tier TEXT,
+        coins_owc INTEGER NOT NULL DEFAULT 0,
+        gross_etb DOUBLE PRECISION NOT NULL,
+        gateway TEXT NOT NULL,
+        receipt_ref TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'PROCESSING',
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        decided_at TIMESTAMPTZ,
+        note TEXT
+      );
+    `);
+    await dbPool.query(`
+      CREATE TABLE IF NOT EXISTS pending_gateway_orders (
+        order_id TEXT PRIMARY KEY,
+        provider TEXT NOT NULL,
+        user_key TEXT NOT NULL,
+        item_type TEXT NOT NULL,
+        package_id TEXT,
+        vip_tier TEXT,
+        coins_owc INTEGER NOT NULL DEFAULT 0,
+        gross_etb DOUBLE PRECISION NOT NULL,
+        gross_usd DOUBLE PRECISION NOT NULL,
+        status TEXT NOT NULL DEFAULT 'PENDING',
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
     `);
     dbReady = true;
     console.log('[PostgreSQL] Connected with SSL and ensured all application tables exist.');
@@ -1194,6 +1262,114 @@ async function repoInsertAuditTransaction(tx: StoredAuditTx): Promise<boolean> {
   return true;
 }
 
+async function repoSavePendingP2pOrder(order: StoredPendingP2pOrder): Promise<void> {
+  if (dbReady && dbPool) {
+    await dbPool.query(
+      `INSERT INTO pending_p2p_orders (tx_id, user_key, item_type, package_id, vip_tier, coins_owc, gross_etb, gateway, receipt_ref, status, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+       ON CONFLICT (tx_id) DO NOTHING`,
+      [
+        order.txId,
+        order.userKey,
+        order.itemType,
+        order.packageId || null,
+        order.vipTier || null,
+        order.coinsOWC,
+        order.grossETB,
+        order.gateway,
+        order.receiptRef,
+        order.status,
+        order.createdAt
+      ]
+    );
+    return;
+  }
+  store.pendingP2pOrders[order.txId] = order;
+  schedulePersist();
+}
+
+async function repoGetPendingP2pOrders(): Promise<StoredPendingP2pOrder[]> {
+  if (dbReady && dbPool) {
+    const res = await dbPool.query(
+      `SELECT tx_id AS "txId", user_key AS "userKey", item_type AS "itemType",
+              package_id AS "packageId", vip_tier AS "vipTier", coins_owc AS "coinsOWC",
+              gross_etb AS "grossETB", gateway, receipt_ref AS "receiptRef",
+              status, created_at AS "createdAt", decided_at AS "decidedAt", note
+       FROM pending_p2p_orders
+       ORDER BY created_at DESC
+       LIMIT 100`
+    );
+    return res.rows.map((r) => ({
+      ...r,
+      createdAt: r.createdAt ? new Date(r.createdAt).toISOString() : new Date().toISOString(),
+      decidedAt: r.decidedAt ? new Date(r.decidedAt).toISOString() : undefined
+    })) as StoredPendingP2pOrder[];
+  }
+  return Object.values(store.pendingP2pOrders)
+    .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''))
+    .slice(0, 100);
+}
+
+async function repoSavePendingGatewayOrder(order: StoredPendingGatewayOrder): Promise<void> {
+  if (dbReady && dbPool) {
+    await dbPool.query(
+      `INSERT INTO pending_gateway_orders (order_id, provider, user_key, item_type, package_id, vip_tier, coins_owc, gross_etb, gross_usd, status, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+       ON CONFLICT (order_id) DO NOTHING`,
+      [
+        order.orderId,
+        order.provider,
+        order.userKey,
+        order.itemType,
+        order.packageId || null,
+        order.vipTier || null,
+        order.coinsOWC,
+        order.grossETB,
+        order.grossUSD,
+        order.status,
+        order.createdAt
+      ]
+    );
+    return;
+  }
+  store.pendingGatewayOrders[order.orderId] = order;
+  schedulePersist();
+}
+
+async function repoGetPendingGatewayOrder(orderId: string): Promise<StoredPendingGatewayOrder | null> {
+  if (dbReady && dbPool) {
+    const res = await dbPool.query(
+      `SELECT order_id AS "orderId", provider, user_key AS "userKey", item_type AS "itemType",
+              package_id AS "packageId", vip_tier AS "vipTier", coins_owc AS "coinsOWC",
+              gross_etb AS "grossETB", gross_usd AS "grossUSD", status, created_at AS "createdAt"
+       FROM pending_gateway_orders WHERE order_id = $1 LIMIT 1`,
+      [orderId]
+    );
+    if (res.rows.length === 0) return null;
+    const r = res.rows[0];
+    return {
+      ...r,
+      createdAt: r.createdAt ? new Date(r.createdAt).toISOString() : new Date().toISOString()
+    } as StoredPendingGatewayOrder;
+  }
+  return store.pendingGatewayOrders[orderId] || null;
+}
+
+async function repoMarkGatewayOrderSettled(orderId: string): Promise<boolean> {
+  if (dbReady && dbPool) {
+    const res = await dbPool.query(
+      `UPDATE pending_gateway_orders SET status = 'SETTLED' WHERE order_id = $1 AND status = 'PENDING' RETURNING order_id`,
+      [orderId]
+    );
+    return res.rows.length > 0;
+  }
+  const existing = store.pendingGatewayOrders[orderId];
+  if (!existing || existing.status !== 'PENDING') return false;
+  existing.status = 'SETTLED';
+  schedulePersist();
+  return true;
+}
+
 async function repoGetWallet(userKey: string): Promise<WalletState> {
   if (dbReady && dbPool) {
     const [uRes, tRes] = await Promise.all([
@@ -1309,6 +1485,7 @@ async function repoApplyWalletTransaction(params: {
   source: string;
   gateway: string;
   txId?: string;
+  allowSettleProcessing?: boolean;
 }): Promise<
   | {
       ok: true;
@@ -1345,11 +1522,18 @@ async function repoApplyWalletTransaction(params: {
       }
 
       if (params.txId) {
-        const dupRes = await client.query(`SELECT id FROM audit_transactions WHERE id = $1 LIMIT 1`, [params.txId]);
+        const dupRes = await client.query(`SELECT id, status FROM audit_transactions WHERE id = $1 LIMIT 1 FOR UPDATE`, [params.txId]);
         if (dupRes.rows.length > 0) {
-          await client.query('ROLLBACK');
-          const currentWallet = await repoGetWallet(userKey);
-          return { ok: true, wallet: currentWallet };
+          const existingStatus = String(dupRes.rows[0].status || '');
+          if (existingStatus === 'REJECTED') {
+            await client.query('ROLLBACK');
+            return { ok: false, status: 409, error: 'Transaction was rejected.' };
+          }
+          if (!params.allowSettleProcessing || existingStatus === 'SETTLED') {
+            await client.query('ROLLBACK');
+            const currentWallet = await repoGetWallet(userKey);
+            return { ok: true, wallet: currentWallet };
+          }
         }
       }
 
@@ -1661,21 +1845,48 @@ async function repoApplyWalletTransaction(params: {
           developerShareETB,
           status: 'SETTLED'
         };
-        await client.query(
-          `INSERT INTO audit_transactions (id, timestamp, source, gateway, gross_etb, member_share_etb, bank_reserve_etb, developer_share_etb, status)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-          [
-            transaction.id,
-            transaction.timestamp,
-            transaction.source,
-            transaction.gateway,
-            transaction.grossETB,
-            transaction.memberShareETB,
-            transaction.bankReserveETB,
-            transaction.developerShareETB,
-            transaction.status
-          ]
-        );
+        if (params.allowSettleProcessing) {
+          await client.query(
+            `INSERT INTO audit_transactions (id, timestamp, source, gateway, gross_etb, member_share_etb, bank_reserve_etb, developer_share_etb, status)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+             ON CONFLICT (id) DO UPDATE SET
+               timestamp = EXCLUDED.timestamp,
+               source = EXCLUDED.source,
+               gateway = EXCLUDED.gateway,
+               gross_etb = EXCLUDED.gross_etb,
+               member_share_etb = EXCLUDED.member_share_etb,
+               bank_reserve_etb = EXCLUDED.bank_reserve_etb,
+               developer_share_etb = EXCLUDED.developer_share_etb,
+               status = 'SETTLED'`,
+            [
+              transaction.id,
+              transaction.timestamp,
+              transaction.source,
+              transaction.gateway,
+              transaction.grossETB,
+              transaction.memberShareETB,
+              transaction.bankReserveETB,
+              transaction.developerShareETB,
+              transaction.status
+            ]
+          );
+        } else {
+          await client.query(
+            `INSERT INTO audit_transactions (id, timestamp, source, gateway, gross_etb, member_share_etb, bank_reserve_etb, developer_share_etb, status)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+            [
+              transaction.id,
+              transaction.timestamp,
+              transaction.source,
+              transaction.gateway,
+              transaction.grossETB,
+              transaction.memberShareETB,
+              transaction.bankReserveETB,
+              transaction.developerShareETB,
+              transaction.status
+            ]
+          );
+        }
       }
 
       await client.query('COMMIT');
@@ -1726,8 +1937,14 @@ async function repoApplyWalletTransaction(params: {
   if (!u) {
     return { ok: false, status: 404, error: 'Account not found.' };
   }
-  if (params.txId && store.auditTransactions.some((t) => t.id === params.txId)) {
-    return { ok: true, wallet: await repoGetWallet(userKey) };
+  const existingJsonTx = params.txId ? store.auditTransactions.find((t) => t.id === params.txId) : undefined;
+  if (existingJsonTx) {
+    if (existingJsonTx.status === 'REJECTED') {
+      return { ok: false, status: 409, error: 'Transaction was rejected.' };
+    }
+    if (!params.allowSettleProcessing || existingJsonTx.status === 'SETTLED') {
+      return { ok: true, wallet: await repoGetWallet(userKey) };
+    }
   }
 
   let balanceETB = Number(u.balanceETB) || 0;
@@ -1973,7 +2190,11 @@ async function repoApplyWalletTransaction(params: {
       developerShareETB,
       status: 'SETTLED'
     };
-    store.auditTransactions = [transaction, ...store.auditTransactions].slice(0, 200);
+    if (existingJsonTx && params.allowSettleProcessing) {
+      Object.assign(existingJsonTx, transaction);
+    } else {
+      store.auditTransactions = [transaction, ...store.auditTransactions].slice(0, 200);
+    }
   }
   schedulePersist();
   return {
@@ -2010,6 +2231,186 @@ async function repoApplyWalletTransaction(params: {
       referralCreditedOWC
     }
   };
+}
+
+async function repoProcessP2pDecision(
+  txId: string,
+  decision: 'approve' | 'reject',
+  note?: string
+): Promise<
+  | { ok: true; order: StoredPendingP2pOrder; transaction?: StoredAuditTx; wallet?: WalletState }
+  | { ok: false; status: number; error: string }
+> {
+  const cleanNote = note ? String(note).trim().slice(0, 200) : undefined;
+  const decidedAt = new Date().toISOString();
+
+  if (dbReady && dbPool) {
+    const oRes = await dbPool.query(
+      `SELECT tx_id AS "txId", user_key AS "userKey", item_type AS "itemType",
+              package_id AS "packageId", vip_tier AS "vipTier", coins_owc AS "coinsOWC",
+              gross_etb AS "grossETB", gateway, receipt_ref AS "receiptRef",
+              status, created_at AS "createdAt"
+       FROM pending_p2p_orders WHERE tx_id = $1 LIMIT 1`,
+      [txId]
+    );
+    if (oRes.rows.length === 0) {
+      return { ok: false, status: 404, error: 'Pending Direct P2P order not found.' };
+    }
+    const order = oRes.rows[0] as StoredPendingP2pOrder;
+    if (order.status !== 'PROCESSING') {
+      return { ok: false, status: 409, error: `Direct P2P order is already ${order.status}.` };
+    }
+
+    if (decision === 'reject') {
+      const upd = await dbPool.query(
+        `UPDATE pending_p2p_orders SET status = 'REJECTED', decided_at = NOW(), note = $1 WHERE tx_id = $2 AND status = 'PROCESSING' RETURNING tx_id`,
+        [cleanNote || 'Rejected by admin', txId]
+      );
+      if (upd.rows.length === 0) {
+        return { ok: false, status: 409, error: 'Order already decided.' };
+      }
+      await dbPool.query(
+        `UPDATE audit_transactions SET status = 'REJECTED', member_share_etb = 0, bank_reserve_etb = 0, developer_share_etb = 0 WHERE id = $1`,
+        [txId]
+      );
+      return { ok: true, order: { ...order, status: 'REJECTED', decidedAt, note: cleanNote } };
+    }
+
+    const lockUpd = await dbPool.query(
+      `UPDATE pending_p2p_orders SET status = 'APPROVED', decided_at = NOW(), note = $1 WHERE tx_id = $2 AND status = 'PROCESSING' RETURNING tx_id`,
+      [cleanNote || 'Approved by admin', txId]
+    );
+    if (lockUpd.rows.length === 0) {
+      return { ok: false, status: 409, error: 'Order already decided.' };
+    }
+
+    const pkg = order.packageId ? AUTHORITATIVE_COIN_PACKAGES[order.packageId] : undefined;
+    const plan = order.vipTier ? AUTHORITATIVE_VIP_PLANS[order.vipTier] : undefined;
+    const creditRes = await repoApplyWalletTransaction({
+      userKey: order.userKey,
+      type: order.itemType === 'vip' ? 'subscribe_vip' : 'buy_coins',
+      amount: order.grossETB,
+      coinsOWC: pkg ? pkg.totalCoins : order.coinsOWC,
+      packageId: order.packageId,
+      vipTier: order.vipTier,
+      source: `Verified Direct P2P (${order.receiptRef}): ${pkg ? pkg.label : plan?.label || 'OWC Top-Up'}`,
+      gateway: order.gateway,
+      txId,
+      allowSettleProcessing: true
+    });
+    if (!creditRes.ok) {
+      await dbPool.query(
+        `UPDATE pending_p2p_orders SET status = 'PROCESSING', decided_at = NULL WHERE tx_id = $1`,
+        [txId]
+      );
+      return creditRes;
+    }
+    return {
+      ok: true,
+      order: { ...order, status: 'APPROVED', decidedAt, note: cleanNote },
+      transaction: creditRes.transaction,
+      wallet: creditRes.wallet
+    };
+  }
+
+  const order = store.pendingP2pOrders[txId];
+  if (!order) {
+    return { ok: false, status: 404, error: 'Pending Direct P2P order not found.' };
+  }
+  if (order.status !== 'PROCESSING') {
+    return { ok: false, status: 409, error: `Direct P2P order is already ${order.status}.` };
+  }
+
+  if (decision === 'reject') {
+    order.status = 'REJECTED';
+    order.decidedAt = decidedAt;
+    order.note = cleanNote || 'Rejected by admin';
+    const auditTx = store.auditTransactions.find((t) => t.id === txId);
+    if (auditTx) {
+      auditTx.status = 'REJECTED';
+      auditTx.memberShareETB = 0;
+      auditTx.bankReserveETB = 0;
+      auditTx.developerShareETB = 0;
+    }
+    schedulePersist();
+    return { ok: true, order, transaction: auditTx };
+  }
+
+  const pkg = order.packageId ? AUTHORITATIVE_COIN_PACKAGES[order.packageId] : undefined;
+  const plan = order.vipTier ? AUTHORITATIVE_VIP_PLANS[order.vipTier] : undefined;
+  const creditRes = await repoApplyWalletTransaction({
+    userKey: order.userKey,
+    type: order.itemType === 'vip' ? 'subscribe_vip' : 'buy_coins',
+    amount: order.grossETB,
+    coinsOWC: pkg ? pkg.totalCoins : order.coinsOWC,
+    packageId: order.packageId,
+    vipTier: order.vipTier,
+    source: `Verified Direct P2P (${order.receiptRef}): ${pkg ? pkg.label : plan?.label || 'OWC Top-Up'}`,
+    gateway: order.gateway,
+    txId,
+    allowSettleProcessing: true
+  });
+  if (!creditRes.ok) {
+    return creditRes;
+  }
+  order.status = 'APPROVED';
+  order.decidedAt = decidedAt;
+  order.note = cleanNote || 'Approved by admin';
+  schedulePersist();
+  return { ok: true, order, transaction: creditRes.transaction, wallet: creditRes.wallet };
+}
+
+async function repoSettleGatewayOrder(params: {
+  orderId: string;
+  providerLabel: string;
+  fallbackUserKey?: string;
+  fallbackAmountETB?: number;
+}): Promise<{ settled: boolean; wallet?: WalletState; transaction?: StoredAuditTx }> {
+  const { orderId, providerLabel, fallbackUserKey, fallbackAmountETB } = params;
+  const pending = await repoGetPendingGatewayOrder(orderId);
+  if (pending) {
+    if (pending.status !== 'PENDING') {
+      return { settled: false };
+    }
+    const locked = await repoMarkGatewayOrderSettled(orderId);
+    if (!locked) {
+      return { settled: false };
+    }
+    const pkg = pending.packageId ? AUTHORITATIVE_COIN_PACKAGES[pending.packageId] : undefined;
+    const plan = pending.vipTier ? AUTHORITATIVE_VIP_PLANS[pending.vipTier] : undefined;
+    const txType: WalletTxType =
+      pending.itemType === 'vip' ? 'subscribe_vip' : pending.itemType === 'coins' ? 'buy_coins' : 'deposit';
+    const creditRes = await repoApplyWalletTransaction({
+      userKey: pending.userKey,
+      type: txType,
+      amount: pending.grossETB,
+      coinsOWC: pkg ? pkg.totalCoins : pending.coinsOWC,
+      packageId: pending.packageId,
+      vipTier: pending.vipTier,
+      source: `${providerLabel}: ${pkg ? pkg.label : plan?.label || 'Wallet Top-Up'}`,
+      gateway: providerLabel,
+      txId: orderId
+    });
+    if (creditRes.ok) {
+      return { settled: true, wallet: creditRes.wallet, transaction: creditRes.transaction };
+    }
+    return { settled: false };
+  }
+
+  if (fallbackUserKey && fallbackAmountETB && fallbackAmountETB > 0) {
+    const creditRes = await repoApplyWalletTransaction({
+      userKey: fallbackUserKey,
+      type: 'deposit',
+      amount: fallbackAmountETB,
+      source: `${providerLabel} Verified Payment`,
+      gateway: providerLabel,
+      txId: orderId
+    });
+    if (creditRes.ok) {
+      return { settled: true, wallet: creditRes.wallet, transaction: creditRes.transaction };
+    }
+  }
+  return { settled: false };
 }
 
 function hashPassword(password: string, salt?: string) {
@@ -3625,7 +4026,7 @@ app.post('/api/wallet/transaction', requireUserAuth, async (req: Request, res: R
   }
 });
 
-// Multi-Region Checkout Endpoint (Chapa / Lemon Squeezy / NOWPayments / Direct P2P + Simulated Test Mode)
+// Multi-Region Checkout Endpoint (Chapa / Lemon Squeezy / Stripe / PayPal / NOWPayments / Direct P2P)
 app.post('/api/wallet/checkout', requireUserAuth, async (req: Request, res: Response) => {
   try {
     const sess = (req as any).authSession;
@@ -3669,39 +4070,102 @@ app.post('/api/wallet/checkout', requireUserAuth, async (req: Request, res: Resp
       gateway === 'chapa'
         ? `Chapa (${String(subMethod).slice(0, 24)})`
         : gateway === 'lemonsqueezy'
-        ? `Lemon Squeezy / Stripe (${String(subMethod).slice(0, 24)})`
+        ? `International (${String(subMethod).slice(0, 24)})`
         : gateway === 'nowpayments'
         ? `NOWPayments Crypto (${String(subMethod).slice(0, 24)})`
         : `Direct P2P (${String(subMethod).slice(0, 24)}${cleanReceiptRef ? ` · Ref: ${cleanReceiptRef}` : ''})`;
 
-    // Check whether live server-side gateway secrets are configured
-    const chapaSecretKey = process.env.CHAPA_SECRET_KEY || '';
-    const isChapaConfigured = Boolean(
-      chapaSecretKey && !chapaSecretKey.includes('MY_') && !chapaSecretKey.includes('TEST_XXXX')
-    );
-    const isLemonConfigured = Boolean(
-      (process.env.LEMONSQUEEZY_WEBHOOK_SECRET && !process.env.LEMONSQUEEZY_WEBHOOK_SECRET.includes('MY_')) ||
-      (process.env.STRIPE_SECRET_KEY && !process.env.STRIPE_SECRET_KEY.includes('MY_'))
-    );
-    const isNowPaymentsConfigured = Boolean(
-      process.env.NOWPAYMENTS_API_KEY && !process.env.NOWPAYMENTS_API_KEY.includes('MY_')
-    );
-    const isGatewayConfigured =
-      (gateway === 'chapa' && isChapaConfigured) ||
-      (gateway === 'lemonsqueezy' && isLemonConfigured) ||
-      (gateway === 'nowpayments' && isNowPaymentsConfigured);
-
-    if (simulatedTest && isGatewayConfigured && process.env.NODE_ENV === 'production') {
+    if (simulatedTest && process.env.NODE_ENV === 'production') {
       return res.status(403).json({
-        error: 'Simulated test checkout is disabled in production while live payment keys are active.'
+        error: 'Simulated test checkout is disabled in production.'
       });
     }
 
-    // Real Chapa Initialize when configured and live mode requested
-    if (!simulatedTest && gateway === 'chapa' && isChapaConfigured) {
-      const appUrl = process.env.APP_URL || `http://localhost:${PORT}`;
+    if (gateway === 'direct_p2p') {
+      if (cleanReceiptRef.length < 3) {
+        return res.status(400).json({
+          error: 'Direct P2P payment requires a valid transaction receipt reference (receiptRef).'
+        });
+      }
+      const grossETB = pkg ? pkg.priceETB : plan!.priceETB;
+      const txId = `P2P-${Date.now().toString().slice(-6)}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+      const pendingTx: StoredAuditTx = {
+        id: txId,
+        timestamp: new Date().toISOString().replace('T', ' ').slice(0, 19),
+        source: `Direct P2P Pending Audit (${sess.userKey}): ${pkg ? pkg.label : plan!.label}`,
+        gateway: gatewayLabel,
+        grossETB,
+        memberShareETB: Math.round(grossETB * 0.70),
+        bankReserveETB: Math.round(grossETB * 0.15),
+        developerShareETB: Math.round(grossETB * 0.15),
+        status: 'PROCESSING'
+      };
+      const pendingOrder: StoredPendingP2pOrder = {
+        txId,
+        userKey: sess.userKey,
+        itemType,
+        packageId: pkg ? packageId : undefined,
+        vipTier: plan ? plan.vipTier : undefined,
+        coinsOWC: pkg ? pkg.totalCoins : 0,
+        grossETB,
+        gateway: gatewayLabel,
+        receiptRef: cleanReceiptRef,
+        status: 'PROCESSING',
+        createdAt: new Date().toISOString()
+      };
+      await Promise.all([
+        repoInsertAuditTransaction(pendingTx),
+        repoSavePendingP2pOrder(pendingOrder)
+      ]);
+      const wallet = await repoGetWallet(sess.userKey);
+      return res.status(202).json({
+        status: 'pending_verification',
+        message: 'Direct P2P payment receipt recorded as PROCESSING and is awaiting admin verification before OWC/VIP is credited.',
+        transaction: pendingTx,
+        wallet
+      });
+    }
+
+    if (simulatedTest) {
+      const result = await repoApplyWalletTransaction({
+        userKey: sess.userKey,
+        type: pkg ? 'buy_coins' : 'subscribe_vip',
+        amount: pkg ? pkg.priceETB : plan!.priceETB,
+        coinsOWC: pkg ? pkg.totalCoins : 0,
+        packageId: pkg ? packageId : undefined,
+        vipTier: plan ? plan.vipTier : undefined,
+        source: pkg ? `Coin Top-Up: ${pkg.label}` : `VIP Subscription: ${plan!.label}`,
+        gateway: `Test Checkout · ${gatewayLabel}`
+      });
+
+      if (!result.ok) {
+        return res.status(result.status).json({ error: result.error });
+      }
+      return res.json({
+        status: 'completed',
+        wallet: result.wallet,
+        transaction: result.transaction,
+        meta: result.meta
+      });
+    }
+
+    // Live payment initialization (never credits OWC/VIP until webhook/capture verification)
+    const appUrl = process.env.APP_URL || `http://localhost:${PORT}`;
+    const priceETB = pkg ? pkg.priceETB : plan!.priceETB;
+    const priceUSD = pkg ? pkg.priceUSD : plan!.priceUSD;
+    const coinsOWC = pkg ? pkg.totalCoins : 0;
+
+    if (gateway === 'chapa') {
+      const chapaSecretKey = (process.env.CHAPA_SECRET_KEY || '').trim();
+      const isChapaConfigured = Boolean(
+        chapaSecretKey && !chapaSecretKey.includes('MY_') && !chapaSecretKey.includes('TEST_XXXX')
+      );
+      if (!isChapaConfigured) {
+        return res.status(503).json({
+          error: 'Chapa live gateway is not configured on the server. Use Direct P2P or Test Mode in sandbox.'
+        });
+      }
       const reference = `ow-chapa-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
-      const priceETB = pkg ? pkg.priceETB : plan!.priceETB;
       const response = await fetch('https://api.chapa.co/v1/transaction/initialize', {
         method: 'POST',
         headers: {
@@ -3726,65 +4190,213 @@ app.post('/api/wallet/checkout', requireUserAuth, async (req: Request, res: Resp
       const chapaData = await response.json().catch(() => ({}));
       if (response.ok && chapaData?.data?.checkout_url) {
         store.pendingPaymentRefs[reference] = sess.userKey;
+        await repoSavePendingGatewayOrder({
+          orderId: reference,
+          provider: 'chapa',
+          userKey: sess.userKey,
+          itemType,
+          packageId: pkg ? packageId : undefined,
+          vipTier: plan ? plan.vipTier : undefined,
+          coinsOWC,
+          grossETB: priceETB,
+          grossUSD: priceUSD,
+          status: 'PENDING',
+          createdAt: new Date().toISOString()
+        });
         return res.json({ status: 'redirect', checkoutUrl: chapaData.data.checkout_url, reference });
       }
       return res.status(502).json({ error: 'Chapa checkout initialization failed. Please try again.' });
     }
 
-    if (gateway === 'direct_p2p') {
-      if (cleanReceiptRef.length < 3) {
-        return res.status(400).json({
-          error: 'Direct P2P payment requires a valid transaction receipt reference (receiptRef).'
+    if (gateway === 'lemonsqueezy') {
+      if (subMethod === 'paypal') {
+        const clientId = (process.env.PAYPAL_CLIENT_ID || '').trim();
+        const clientSecret = (process.env.PAYPAL_CLIENT_SECRET || '').trim();
+        if (!clientId || !clientSecret) {
+          return res.status(503).json({
+            error: 'PayPal credentials are not configured on the server.'
+          });
+        }
+        const auth = Buffer.from(`${clientId}:${clientSecret}`).toString('base64');
+        const base = process.env.NODE_ENV === 'production' ? 'https://api-m.paypal.com' : 'https://api-m.sandbox.paypal.com';
+        const tokenRes = await fetch(`${base}/v1/oauth2/token`, {
+          method: 'POST',
+          headers: {
+            Authorization: `Basic ${auth}`,
+            'Content-Type': 'application/x-www-form-urlencoded'
+          },
+          body: 'grant_type=client_credentials'
+        });
+        const tokenData: any = await tokenRes.json().catch(() => ({}));
+        if (!tokenData.access_token) {
+          return res.status(502).json({ error: 'PayPal authentication failed.' });
+        }
+        const orderRes = await fetch(`${base}/v2/checkout/orders`, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${tokenData.access_token}`,
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({
+            intent: 'CAPTURE',
+            purchase_units: [
+              {
+                description: pkg ? pkg.label : plan!.label,
+                amount: { currency_code: 'USD', value: priceUSD.toFixed(2) }
+              }
+            ],
+            application_context: {
+              return_url: `${appUrl}/?paypal=approved`,
+              cancel_url: `${appUrl}/?paypal=cancelled`
+            }
+          })
+        });
+        const orderData: any = await orderRes.json().catch(() => ({}));
+        if (!orderRes.ok || !orderData?.id) {
+          return res.status(502).json({ error: 'PayPal order initialization failed.' });
+        }
+        const approveLink = Array.isArray(orderData.links)
+          ? orderData.links.find((l: any) => l?.rel === 'approve')?.href
+          : undefined;
+        await repoSavePendingGatewayOrder({
+          orderId: String(orderData.id),
+          provider: 'paypal',
+          userKey: sess.userKey,
+          itemType,
+          packageId: pkg ? packageId : undefined,
+          vipTier: plan ? plan.vipTier : undefined,
+          coinsOWC,
+          grossETB: priceETB,
+          grossUSD: priceUSD,
+          status: 'PENDING',
+          createdAt: new Date().toISOString()
+        });
+        return res.json({
+          status: 'paypal_order',
+          orderId: String(orderData.id),
+          approveUrl: approveLink || null,
+          reference: String(orderData.id)
         });
       }
-      const grossETB = pkg ? pkg.priceETB : plan!.priceETB;
-      const pendingTx: StoredAuditTx = {
-        id: `P2P-${Date.now().toString().slice(-6)}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`,
-        timestamp: new Date().toISOString().replace('T', ' ').slice(0, 19),
-        source: `Direct P2P Pending Audit (${sess.userKey}): ${pkg ? pkg.label : plan!.label}`,
-        gateway: gatewayLabel,
-        grossETB,
-        memberShareETB: Math.round(grossETB * 0.70),
-        bankReserveETB: Math.round(grossETB * 0.15),
-        developerShareETB: Math.round(grossETB * 0.15),
-        status: 'PROCESSING'
-      };
-      await repoInsertAuditTransaction(pendingTx);
-      const wallet = await repoGetWallet(sess.userKey);
-      return res.status(202).json({
-        status: 'pending_verification',
-        message: 'Direct P2P payment receipt recorded as PROCESSING and is awaiting admin verification before OWC/VIP is credited.',
-        transaction: pendingTx,
-        wallet
+
+      const stripeKey = (process.env.STRIPE_SECRET_KEY || '').trim();
+      if (stripeKey && !stripeKey.includes('MY_')) {
+        const reference = `ow-stripe-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
+        const params = new URLSearchParams({
+          mode: 'payment',
+          success_url: `${appUrl}/?status=success&tx_ref=${reference}`,
+          cancel_url: `${appUrl}/?status=cancelled&tx_ref=${reference}`,
+          'line_items[0][quantity]': '1',
+          'line_items[0][price_data][currency]': 'usd',
+          'line_items[0][price_data][unit_amount]': String(Math.round(priceUSD * 100)),
+          'line_items[0][price_data][product_data][name]': pkg ? pkg.label : plan!.label,
+          'metadata[order_ref]': reference,
+          'metadata[user_key]': sess.userKey,
+          'metadata[item_type]': itemType,
+          ...(pkg ? { 'metadata[package_id]': packageId } : {}),
+          ...(plan ? { 'metadata[vip_tier]': plan.vipTier } : {})
+        });
+        const stripeRes = await fetch('https://api.stripe.com/v1/checkout/sessions', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${stripeKey}`,
+            'Content-Type': 'application/x-www-form-urlencoded'
+          },
+          body: params.toString()
+        });
+        const stripeData: any = await stripeRes.json().catch(() => ({}));
+        if (stripeRes.ok && stripeData?.url) {
+          await repoSavePendingGatewayOrder({
+            orderId: reference,
+            provider: 'stripe',
+            userKey: sess.userKey,
+            itemType,
+            packageId: pkg ? packageId : undefined,
+            vipTier: plan ? plan.vipTier : undefined,
+            coinsOWC,
+            grossETB: priceETB,
+            grossUSD: priceUSD,
+            status: 'PENDING',
+            createdAt: new Date().toISOString()
+          });
+          return res.json({ status: 'redirect', checkoutUrl: stripeData.url, reference });
+        }
+        return res.status(502).json({ error: 'Stripe checkout initialization failed.' });
+      }
+
+      const lemonStoreUrl = (process.env.VITE_LEMONSQUEEZY_STORE_URL || '').trim();
+      const lemonWebhookSecret = (process.env.LEMONSQUEEZY_WEBHOOK_SECRET || '').trim();
+      if (lemonWebhookSecret && !lemonWebhookSecret.includes('MY_') && /^https:\/\/[a-z0-9.-]+/i.test(lemonStoreUrl)) {
+        const reference = `ow-ls-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
+        await repoSavePendingGatewayOrder({
+          orderId: reference,
+          provider: 'lemonsqueezy',
+          userKey: sess.userKey,
+          itemType,
+          packageId: pkg ? packageId : undefined,
+          vipTier: plan ? plan.vipTier : undefined,
+          coinsOWC,
+          grossETB: priceETB,
+          grossUSD: priceUSD,
+          status: 'PENDING',
+          createdAt: new Date().toISOString()
+        });
+        const sep = lemonStoreUrl.includes('?') ? '&' : '?';
+        const checkoutUrl = `${lemonStoreUrl}${sep}checkout[custom][order_ref]=${encodeURIComponent(reference)}`;
+        return res.json({ status: 'redirect', checkoutUrl, reference });
+      }
+
+      return res.status(503).json({
+        error: 'International gateway keys (Stripe, PayPal, or Lemon Squeezy) are not configured on the server.'
       });
     }
 
-    if (!simulatedTest && isGatewayConfigured) {
-      return res.status(400).json({
-        error: 'Please complete live payment through the external gateway or switch to Test Mode.'
+    if (gateway === 'nowpayments') {
+      const npApiKey = (process.env.NOWPAYMENTS_API_KEY || '').trim();
+      if (!npApiKey || npApiKey.includes('MY_')) {
+        return res.status(503).json({
+          error: 'NOWPayments API key is not configured on the server.'
+        });
+      }
+      const reference = `ow-np-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
+      const npRes = await fetch('https://api.nowpayments.io/v1/invoice', {
+        method: 'POST',
+        headers: {
+          'x-api-key': npApiKey,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          price_amount: priceUSD,
+          price_currency: 'usd',
+          pay_currency: subMethod === 'btc' ? 'btc' : 'usdttrc20',
+          order_id: reference,
+          order_description: pkg ? pkg.label : plan!.label,
+          ipn_callback_url: `${appUrl}/api/payments/nowpayments/webhook`,
+          success_url: `${appUrl}/?status=success&tx_ref=${reference}`,
+          cancel_url: `${appUrl}/?status=cancelled&tx_ref=${reference}`
+        })
       });
+      const npData: any = await npRes.json().catch(() => ({}));
+      if (npRes.ok && npData?.invoice_url) {
+        await repoSavePendingGatewayOrder({
+          orderId: reference,
+          provider: 'nowpayments',
+          userKey: sess.userKey,
+          itemType,
+          packageId: pkg ? packageId : undefined,
+          vipTier: plan ? plan.vipTier : undefined,
+          coinsOWC,
+          grossETB: priceETB,
+          grossUSD: priceUSD,
+          status: 'PENDING',
+          createdAt: new Date().toISOString()
+        });
+        return res.json({ status: 'redirect', checkoutUrl: npData.invoice_url, reference });
+      }
+      return res.status(502).json({ error: 'NOWPayments invoice creation failed.' });
     }
 
-    const result = await repoApplyWalletTransaction({
-      userKey: sess.userKey,
-      type: pkg ? 'buy_coins' : 'subscribe_vip',
-      amount: pkg ? pkg.priceETB : plan!.priceETB,
-      coinsOWC: pkg ? pkg.totalCoins : 0,
-      packageId: pkg ? packageId : undefined,
-      vipTier: plan ? plan.vipTier : undefined,
-      source: pkg ? `Coin Top-Up: ${pkg.label}` : `VIP Subscription: ${plan!.label}`,
-      gateway: simulatedTest ? `Test Checkout · ${gatewayLabel}` : gatewayLabel
-    });
-
-    if (!result.ok) {
-      return res.status(result.status).json({ error: result.error });
-    }
-    return res.json({
-      status: 'completed',
-      wallet: result.wallet,
-      transaction: result.transaction,
-      meta: result.meta
-    });
+    return res.status(400).json({ error: 'Unable to initiate checkout.' });
   } catch (err: any) {
     console.error('[Wallet Checkout Error]', err?.message || err);
     return res.status(500).json({ error: 'Checkout processing failed.' });
@@ -4597,6 +5209,42 @@ app.post('/api/translate-batch', async (req: Request, res: Response) => {
   }
 });
 
+function wrapPcm16ToWav(pcmBuffer: Buffer, sampleRate = 24000, numChannels = 1, bitsPerSample = 16): Buffer {
+  const byteRate = sampleRate * numChannels * (bitsPerSample / 8);
+  const blockAlign = numChannels * (bitsPerSample / 8);
+  const header = Buffer.alloc(44);
+  header.write('RIFF', 0, 'ascii');
+  header.writeUInt32LE(36 + pcmBuffer.length, 4);
+  header.write('WAVE', 8, 'ascii');
+  header.write('fmt ', 12, 'ascii');
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(numChannels, 22);
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(byteRate, 28);
+  header.writeUInt16LE(blockAlign, 32);
+  header.writeUInt16LE(bitsPerSample, 34);
+  header.write('data', 36, 'ascii');
+  header.writeUInt32LE(pcmBuffer.length, 40);
+  return Buffer.concat([header, pcmBuffer]);
+}
+
+function ensureWavBase64(base64Data: string, mimeType = ''): string {
+  const buf = Buffer.from(base64Data, 'base64');
+  if (
+    buf.length >= 12 &&
+    buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    buf.subarray(8, 12).toString('ascii') === 'WAVE'
+  ) {
+    return base64Data;
+  }
+  const rateMatch = /rate=(\d+)/i.exec(mimeType || '');
+  const parsedRate = rateMatch ? Math.max(8000, Math.min(96000, parseInt(rateMatch[1], 10))) : 24000;
+  const channelsMatch = /channels=(\d+)/i.exec(mimeType || '');
+  const numChannels = channelsMatch ? Math.max(1, Math.min(2, parseInt(channelsMatch[1], 10))) : 1;
+  return wrapPcm16ToWav(buf, parsedRate, numChannels, 16).toString('base64');
+}
+
 // Server-side Gemini TTS (gemini-3.8-flash-lite-tts) for clear instant voice playback in ALL languages (including Amharic, Oromo, Tigrinya, Chinese)
 app.post('/api/tts', async (req: Request, res: Response) => {
   const { text, lang = 'am' } = req.body || {};
@@ -4607,7 +5255,8 @@ app.post('/api/tts', async (req: Request, res: Response) => {
   const cacheKey = `${lang}:${cleanText}`;
   const cachedAudio = await getDistributedTts(cacheKey);
   if (cachedAudio) {
-    return res.json({ audioBase64: cachedAudio, mimeType: 'audio/wav', cached: true });
+    const validCachedWav = ensureWavBase64(cachedAudio);
+    return res.json({ audioBase64: validCachedWav, mimeType: 'audio/wav', cached: true });
   }
 
   if (!geminiClient) {
@@ -4654,13 +5303,18 @@ app.post('/api/tts', async (req: Request, res: Response) => {
       }
     }
 
-    const base64Audio = response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+    const parts = response.candidates?.[0]?.content?.parts || [];
+    const audioPart = parts.find((p: any) => typeof p?.inlineData?.data === 'string' && p.inlineData.data.length > 0);
+    const base64Audio = audioPart?.inlineData?.data;
     if (!base64Audio) {
       return res.status(502).json({ error: 'No audio returned from TTS model' });
     }
 
-    void setDistributedTts(cacheKey, base64Audio);
-    return res.json({ audioBase64: base64Audio, mimeType: 'audio/wav', cached: false });
+    const rawMime = String(audioPart?.inlineData?.mimeType || '');
+    const wavBase64 = ensureWavBase64(base64Audio, rawMime);
+
+    void setDistributedTts(cacheKey, wavBase64);
+    return res.json({ audioBase64: wavBase64, mimeType: 'audio/wav', cached: false });
   } catch (err: any) {
     const errMsg = err?.message || String(err);
     const status = errMsg.includes('429') || errMsg.includes('RESOURCE_EXHAUSTED') ? 429 : 502;
@@ -4993,9 +5647,10 @@ app.get('/api/audit/summary', requireVaultAuth, async (_req: Request, res: Respo
     };
   }
 
-  const [registeredAccounts, transactions] = await Promise.all([
+  const [registeredAccounts, transactions, pendingP2pOrders] = await Promise.all([
     repoCountUsers().catch(() => Object.keys(store.users).length),
-    repoGetAuditTransactions(100).catch(() => store.auditTransactions.slice(0, 100))
+    repoGetAuditTransactions(100).catch(() => store.auditTransactions.slice(0, 100)),
+    repoGetPendingP2pOrders().catch(() => Object.values(store.pendingP2pOrders))
   ]);
 
   return res.json({
@@ -5006,6 +5661,7 @@ app.get('/api/audit/summary', requireVaultAuth, async (_req: Request, res: Respo
     redisConnected: redisReady,
     houseBreakdown,
     transactions,
+    pendingP2pOrders,
     turnConfigured: !!(process.env.TURN_URL && !process.env.TURN_URL.includes('turn.example.com')),
     sfuConfigured: !!(
       process.env.LIVEKIT_URL &&
@@ -5015,6 +5671,30 @@ app.get('/api/audit/summary', requireVaultAuth, async (_req: Request, res: Respo
     ),
     aiConfigured: !!geminiClient
   });
+});
+
+app.post('/api/audit/p2p/:txId/decision', requireVaultAuth, async (req: Request, res: Response) => {
+  try {
+    const txId = String(req.params.txId || '').trim();
+    const { decision, note } = req.body || {};
+    if (!txId || (decision !== 'approve' && decision !== 'reject')) {
+      return res.status(400).json({ error: 'Valid txId and decision (approve | reject) are required.' });
+    }
+    const result = await repoProcessP2pDecision(txId, decision, note);
+    if (!result.ok) {
+      return res.status(result.status).json({ error: result.error });
+    }
+    return res.json({
+      status: 'ok',
+      decision,
+      order: result.order,
+      transaction: result.transaction,
+      wallet: result.wallet
+    });
+  } catch (err: any) {
+    console.error('[P2P Decision Error]', err?.message || err);
+    return res.status(500).json({ error: 'Failed to process Direct P2P decision.' });
+  }
 });
 
 app.post('/api/wallet/disburse', requireVaultAuth, async (_req: Request, res: Response) => {
@@ -5099,12 +5779,45 @@ app.post('/api/audit/transaction', requireUserAuth, async (req: Request, res: Re
 });
 
 // ---------------------------------------------------------------------------
-// Production Payment Gateways (Real API Calls Only, PIN-Protected / HMAC-Verified)
+// Production Payment Gateways (Member-Authenticated Initiation & Signature-Verified Settlement)
 // ---------------------------------------------------------------------------
-app.post('/api/payments/chapa/initialize', requireVaultAuth, async (req: Request, res: Response) => {
-  const { amount, currency = 'ETB', email = 'member@oneworld.org', firstName = 'Oneworld', lastName = 'Member', txRef, userKey } = req.body || {};
-  const reference = txRef || `chapa-ow-${Date.now()}-${Math.floor(1000 + Math.random() * 9000)}`;
-  const chapaSecretKey = process.env.CHAPA_SECRET_KEY;
+function safeCompareStrings(a: string, b: string): boolean {
+  if (!a || !b) return false;
+  const bufA = Buffer.from(a, 'utf8');
+  const bufB = Buffer.from(b, 'utf8');
+  return bufA.length === bufB.length && crypto.timingSafeEqual(bufA, bufB);
+}
+
+function sortObjectKeys(val: any): any {
+  if (Array.isArray(val)) return val.map(sortObjectKeys);
+  if (val && typeof val === 'object') {
+    const out: Record<string, any> = {};
+    for (const key of Object.keys(val).sort()) {
+      out[key] = sortObjectKeys(val[key]);
+    }
+    return out;
+  }
+  return val;
+}
+
+app.post('/api/payments/chapa/initialize', requireUserAuth, async (req: Request, res: Response) => {
+  const sess = (req as any).authSession;
+  const { amount, packageId, vipTier, currency = 'ETB', email = 'member@oneworld.org', firstName, lastName, txRef } = req.body || {};
+  const pkg = typeof packageId === 'string' && Object.prototype.hasOwnProperty.call(AUTHORITATIVE_COIN_PACKAGES, packageId)
+    ? AUTHORITATIVE_COIN_PACKAGES[packageId]
+    : undefined;
+  const plan = vipTier === 'plus'
+    ? AUTHORITATIVE_VIP_PLANS.plus
+    : vipTier === 'vip'
+      ? AUTHORITATIVE_VIP_PLANS.vip
+      : undefined;
+  const authoritativeETB = pkg ? pkg.priceETB : plan ? plan.priceETB : Math.round(Number(amount) || 0);
+  if (!authoritativeETB || authoritativeETB <= 0 || authoritativeETB > 1_000_000) {
+    return res.status(400).json({ error: 'Valid positive amount or packageId/vipTier is required.' });
+  }
+
+  const reference = typeof txRef === 'string' && txRef.trim() ? txRef.trim().slice(0, 64) : `chapa-ow-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
+  const chapaSecretKey = (process.env.CHAPA_SECRET_KEY || '').trim();
   const appUrl = process.env.APP_URL || `http://localhost:${PORT}`;
 
   if (!chapaSecretKey || chapaSecretKey.includes('MY_') || chapaSecretKey.includes('TEST_XXXX')) {
@@ -5114,12 +5827,24 @@ app.post('/api/payments/chapa/initialize', requireVaultAuth, async (req: Request
     });
   }
 
-  if (typeof userKey === 'string' && userKey.trim()) {
-    store.pendingPaymentRefs[reference] = userKey.trim();
-    schedulePersist();
-  }
+  store.pendingPaymentRefs[reference] = sess.userKey;
+  await repoSavePendingGatewayOrder({
+    orderId: reference,
+    provider: 'chapa',
+    userKey: sess.userKey,
+    itemType: plan ? 'vip' : pkg ? 'coins' : 'deposit',
+    packageId: pkg ? packageId : undefined,
+    vipTier: plan ? plan.vipTier : undefined,
+    coinsOWC: pkg ? pkg.totalCoins : Math.round(authoritativeETB / 0.12),
+    grossETB: authoritativeETB,
+    grossUSD: pkg ? pkg.priceUSD : plan ? plan.priceUSD : Number((authoritativeETB / 120).toFixed(2)),
+    status: 'PENDING',
+    createdAt: new Date().toISOString()
+  });
 
   try {
+    const resolvedFirst = String(firstName || (sess.profile?.fullName || 'Oneworld').split(' ')[0] || 'Oneworld');
+    const resolvedLast = String(lastName || (sess.profile?.fullName || 'Member').split(' ').slice(1).join(' ') || 'Member');
     const response = await fetch('https://api.chapa.co/v1/transaction/initialize', {
       method: 'POST',
       headers: {
@@ -5127,17 +5852,17 @@ app.post('/api/payments/chapa/initialize', requireVaultAuth, async (req: Request
         'Content-Type': 'application/json'
       },
       body: JSON.stringify({
-        amount: String(amount),
+        amount: String(authoritativeETB),
         currency,
         email,
-        first_name: firstName,
-        last_name: lastName,
+        first_name: resolvedFirst,
+        last_name: resolvedLast,
         tx_ref: reference,
         callback_url: `${appUrl}/api/payments/chapa/webhook`,
         return_url: `${appUrl}/?status=success&tx_ref=${reference}`,
         customization: {
           title: 'Oneworld (Zebene Asfye)',
-          description: 'Oneworld Global Wallet & 70/30 Creator Platform'
+          description: pkg ? pkg.label : plan ? plan.label : 'Oneworld Global Wallet & 70/30 Creator Platform'
         }
       })
     });
@@ -5177,10 +5902,7 @@ app.post('/api/payments/chapa/webhook', async (req: Request, res: Response) => {
       .digest('hex')
       .toLowerCase();
 
-    const safeCompareHex = (a: string, b: string) =>
-      a.length === b.length && crypto.timingSafeEqual(Buffer.from(a, 'utf8'), Buffer.from(b, 'utf8'));
-
-    if (!safeCompareHex(sigHeader, expectedRawHmac) && !safeCompareHex(sigHeader, expectedJsonHmac)) {
+    if (!safeCompareStrings(sigHeader, expectedRawHmac) && !safeCompareStrings(sigHeader, expectedJsonHmac)) {
       return res.status(401).json({ error: 'Invalid Chapa webhook signature.' });
     }
 
@@ -5194,29 +5916,14 @@ app.post('/api/payments/chapa/webhook', async (req: Request, res: Response) => {
         (typeof payload?.mobile === 'string' && payload.mobile.replace(/[\s\-()]/g, '').toLowerCase()) ||
         store.pendingPaymentRefs[txRef];
 
-      if (targetUserKey && amount > 0) {
-        const creditRes = await repoApplyWalletTransaction({
-          userKey: targetUserKey,
-          type: 'deposit',
-          amount,
-          source: 'Chapa Live Payment Webhook',
-          gateway: 'Chapa',
-          txId: txRef
-        });
-        if (!creditRes.ok) {
-          await repoInsertAuditTransaction({
-            id: txRef,
-            timestamp: new Date().toISOString().replace('T', ' ').slice(0, 19),
-            source: 'Chapa Live Payment Webhook',
-            gateway: 'Chapa',
-            grossETB: amount,
-            memberShareETB: Math.round(amount * 0.70),
-            bankReserveETB: Math.round(amount * 0.15),
-            developerShareETB: Math.round(amount * 0.15),
-            status: 'SETTLED'
-          });
-        }
-      } else if (amount > 0) {
+      const settledOrder = await repoSettleGatewayOrder({
+        orderId: txRef,
+        providerLabel: 'Chapa',
+        fallbackUserKey: targetUserKey,
+        fallbackAmountETB: amount
+      });
+
+      if (!settledOrder.settled && amount > 0) {
         await repoInsertAuditTransaction({
           id: txRef,
           timestamp: new Date().toISOString().replace('T', ' ').slice(0, 19),
@@ -5246,17 +5953,37 @@ app.post('/api/payments/chapa/webhook', async (req: Request, res: Response) => {
   }
 });
 
-app.post('/api/payments/stripe/create-intent', requireVaultAuth, async (req: Request, res: Response) => {
-  const { amount, currency = 'usd' } = req.body || {};
-  const stripeKey = process.env.STRIPE_SECRET_KEY;
-  if (!stripeKey) {
+app.post('/api/payments/stripe/create-intent', requireUserAuth, async (req: Request, res: Response) => {
+  const sess = (req as any).authSession;
+  const { amount, packageId, vipTier, currency = 'usd' } = req.body || {};
+  const stripeKey = (process.env.STRIPE_SECRET_KEY || '').trim();
+  if (!stripeKey || stripeKey.includes('MY_')) {
     return res.status(503).json({ status: 'unconfigured', message: 'STRIPE_SECRET_KEY is not configured.' });
   }
 
+  const pkg = typeof packageId === 'string' && Object.prototype.hasOwnProperty.call(AUTHORITATIVE_COIN_PACKAGES, packageId)
+    ? AUTHORITATIVE_COIN_PACKAGES[packageId]
+    : undefined;
+  const plan = vipTier === 'plus'
+    ? AUTHORITATIVE_VIP_PLANS.plus
+    : vipTier === 'vip'
+      ? AUTHORITATIVE_VIP_PLANS.vip
+      : undefined;
+  const authoritativeUSD = pkg ? pkg.priceUSD : plan ? plan.priceUSD : Number(amount) || 0;
+  if (!authoritativeUSD || authoritativeUSD < 0.5 || authoritativeUSD > 10000) {
+    return res.status(400).json({ error: 'Valid packageId, vipTier, or bounded amount (>= 0.50 USD) is required.' });
+  }
+
+  const reference = `ow-stripe-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
   try {
     const params = new URLSearchParams({
-      amount: String(Math.round(Number(amount) * 100)),
-      currency: String(currency).toLowerCase()
+      amount: String(Math.round(authoritativeUSD * 100)),
+      currency: String(currency).toLowerCase(),
+      'metadata[order_ref]': reference,
+      'metadata[user_key]': sess.userKey,
+      'metadata[item_type]': plan ? 'vip' : pkg ? 'coins' : 'deposit',
+      ...(pkg ? { 'metadata[package_id]': packageId } : {}),
+      ...(plan ? { 'metadata[vip_tier]': plan.vipTier } : {})
     });
     const response = await fetch('https://api.stripe.com/v1/payment_intents', {
       method: 'POST',
@@ -5266,19 +5993,118 @@ app.post('/api/payments/stripe/create-intent', requireVaultAuth, async (req: Req
       },
       body: params.toString()
     });
-    const data = await response.json();
-    return res.status(response.ok ? 200 : 502).json(data);
+    const data: any = await response.json();
+    if (!response.ok) {
+      return res.status(502).json(data);
+    }
+    await repoSavePendingGatewayOrder({
+      orderId: reference,
+      provider: 'stripe',
+      userKey: sess.userKey,
+      itemType: plan ? 'vip' : pkg ? 'coins' : 'deposit',
+      packageId: pkg ? packageId : undefined,
+      vipTier: plan ? plan.vipTier : undefined,
+      coinsOWC: pkg ? pkg.totalCoins : Math.round(authoritativeUSD * 1000),
+      grossETB: pkg ? pkg.priceETB : plan ? plan.priceETB : Math.round(authoritativeUSD * 120),
+      grossUSD: authoritativeUSD,
+      status: 'PENDING',
+      createdAt: new Date().toISOString()
+    });
+    return res.status(200).json({ ...data, reference });
   } catch (err: any) {
     return res.status(502).json({ status: 'error', message: err?.message || 'Stripe API error' });
   }
 });
 
-app.post('/api/payments/paypal/create-order', requireVaultAuth, async (req: Request, res: Response) => {
-  const { amount, currency = 'USD' } = req.body || {};
-  const clientId = process.env.PAYPAL_CLIENT_ID;
-  const clientSecret = process.env.PAYPAL_CLIENT_SECRET;
+app.post('/api/payments/stripe/webhook', async (req: Request, res: Response) => {
+  try {
+    const webhookSecret = (process.env.STRIPE_WEBHOOK_SECRET || '').trim();
+    if (!webhookSecret || webhookSecret.includes('MY_')) {
+      return res.status(503).json({ error: 'STRIPE_WEBHOOK_SECRET is not configured on the server.' });
+    }
+    const sigHeader = String(req.headers['stripe-signature'] || '').trim();
+    if (!sigHeader) {
+      return res.status(401).json({ error: 'Missing Stripe-Signature header.' });
+    }
+
+    const parts = sigHeader.split(',');
+    let timestampStr = '';
+    const v1Sigs: string[] = [];
+    for (const part of parts) {
+      const [k, v] = part.split('=');
+      if (k === 't' && v) timestampStr = v.trim();
+      if (k === 'v1' && v) v1Sigs.push(v.trim().toLowerCase());
+    }
+    const tsSec = Number(timestampStr);
+    if (!timestampStr || !Number.isFinite(tsSec) || Math.abs(Math.floor(Date.now() / 1000) - tsSec) > 300 || v1Sigs.length === 0) {
+      return res.status(401).json({ error: 'Invalid or expired Stripe signature timestamp.' });
+    }
+
+    const rawStr = (req as any).rawBody instanceof Buffer
+      ? (req as any).rawBody.toString('utf8')
+      : JSON.stringify(req.body || {});
+    const expectedHmac = crypto
+      .createHmac('sha256', webhookSecret)
+      .update(`${timestampStr}.${rawStr}`)
+      .digest('hex')
+      .toLowerCase();
+
+    if (!v1Sigs.some((sig) => safeCompareStrings(sig, expectedHmac))) {
+      return res.status(401).json({ error: 'Invalid Stripe webhook signature.' });
+    }
+
+    const event = req.body || {};
+    const eventType = String(event?.type || '');
+    const obj = event?.data?.object || {};
+    const isPaid =
+      eventType === 'payment_intent.succeeded' ||
+      (eventType === 'checkout.session.completed' && String(obj?.payment_status || '').toLowerCase() === 'paid');
+
+    if (isPaid) {
+      const orderRef = String(obj?.metadata?.order_ref || obj?.id || '').trim();
+      const userKey = String(obj?.metadata?.user_key || '').trim();
+      const cents = Number(obj?.amount_received || obj?.amount_total || obj?.amount || 0);
+      const fallbackETB = Math.round((cents / 100) * 120);
+      if (orderRef) {
+        const pending = await repoGetPendingGatewayOrder(orderRef);
+        if (pending && cents < Math.round(pending.grossUSD * 100)) {
+          return res.status(400).json({ error: 'Stripe paid amount is below expected order total.' });
+        }
+        await repoSettleGatewayOrder({
+          orderId: orderRef,
+          providerLabel: 'Stripe',
+          fallbackUserKey: userKey || undefined,
+          fallbackAmountETB: fallbackETB
+        });
+      }
+    }
+    return res.status(200).json({ received: true });
+  } catch (err: any) {
+    console.error('[Stripe Webhook Error]', err?.message || err);
+    return res.status(500).json({ error: 'Stripe webhook processing failed.' });
+  }
+});
+
+app.post('/api/payments/paypal/create-order', requireUserAuth, async (req: Request, res: Response) => {
+  const sess = (req as any).authSession;
+  const { amount, packageId, vipTier, currency = 'USD' } = req.body || {};
+  const clientId = (process.env.PAYPAL_CLIENT_ID || '').trim();
+  const clientSecret = (process.env.PAYPAL_CLIENT_SECRET || '').trim();
   if (!clientId || !clientSecret) {
     return res.status(503).json({ status: 'unconfigured', message: 'PAYPAL_CLIENT_ID / PAYPAL_CLIENT_SECRET not configured.' });
+  }
+
+  const pkg = typeof packageId === 'string' && Object.prototype.hasOwnProperty.call(AUTHORITATIVE_COIN_PACKAGES, packageId)
+    ? AUTHORITATIVE_COIN_PACKAGES[packageId]
+    : undefined;
+  const plan = vipTier === 'plus'
+    ? AUTHORITATIVE_VIP_PLANS.plus
+    : vipTier === 'vip'
+      ? AUTHORITATIVE_VIP_PLANS.vip
+      : undefined;
+  const authoritativeUSD = pkg ? pkg.priceUSD : plan ? plan.priceUSD : Number(amount) || 0;
+  if (!authoritativeUSD || authoritativeUSD < 0.5 || authoritativeUSD > 10000) {
+    return res.status(400).json({ error: 'Valid packageId, vipTier, or bounded amount (>= 0.50 USD) is required.' });
   }
 
   try {
@@ -5304,13 +6130,170 @@ app.post('/api/payments/paypal/create-order', requireVaultAuth, async (req: Requ
       },
       body: JSON.stringify({
         intent: 'CAPTURE',
-        purchase_units: [{ amount: { currency_code: currency, value: String(amount) } }]
+        purchase_units: [{ amount: { currency_code: currency, value: authoritativeUSD.toFixed(2) } }]
       })
     });
-    const orderData = await orderRes.json();
-    return res.status(orderRes.ok ? 200 : 502).json(orderData);
+    const orderData: any = await orderRes.json();
+    if (!orderRes.ok || !orderData?.id) {
+      return res.status(502).json(orderData);
+    }
+    await repoSavePendingGatewayOrder({
+      orderId: String(orderData.id),
+      provider: 'paypal',
+      userKey: sess.userKey,
+      itemType: plan ? 'vip' : pkg ? 'coins' : 'deposit',
+      packageId: pkg ? packageId : undefined,
+      vipTier: plan ? plan.vipTier : undefined,
+      coinsOWC: pkg ? pkg.totalCoins : Math.round(authoritativeUSD * 1000),
+      grossETB: pkg ? pkg.priceETB : plan ? plan.priceETB : Math.round(authoritativeUSD * 120),
+      grossUSD: authoritativeUSD,
+      status: 'PENDING',
+      createdAt: new Date().toISOString()
+    });
+    const approveUrl = Array.isArray(orderData.links)
+      ? orderData.links.find((l: any) => l?.rel === 'approve')?.href
+      : undefined;
+    return res.status(200).json({ ...orderData, approveUrl });
   } catch (err: any) {
     return res.status(502).json({ status: 'error', message: err?.message || 'PayPal API error' });
+  }
+});
+
+app.post('/api/payments/paypal/capture-order', requireUserAuth, async (req: Request, res: Response) => {
+  const sess = (req as any).authSession;
+  const orderId = String(req.body?.orderId || '').trim();
+  if (!orderId) {
+    return res.status(400).json({ error: 'PayPal orderId is required.' });
+  }
+  const clientId = (process.env.PAYPAL_CLIENT_ID || '').trim();
+  const clientSecret = (process.env.PAYPAL_CLIENT_SECRET || '').trim();
+  if (!clientId || !clientSecret) {
+    return res.status(503).json({ status: 'unconfigured', message: 'PAYPAL_CLIENT_ID / PAYPAL_CLIENT_SECRET not configured.' });
+  }
+
+  const pending = await repoGetPendingGatewayOrder(orderId);
+  if (!pending || pending.provider !== 'paypal' || pending.userKey !== sess.userKey) {
+    return res.status(404).json({ error: 'PayPal order not found for your account.' });
+  }
+  if (pending.status === 'SETTLED') {
+    const wallet = await repoGetWallet(sess.userKey);
+    return res.json({ status: 'completed', wallet });
+  }
+
+  try {
+    const auth = Buffer.from(`${clientId}:${clientSecret}`).toString('base64');
+    const base = process.env.NODE_ENV === 'production' ? 'https://api-m.paypal.com' : 'https://api-m.sandbox.paypal.com';
+    const tokenRes = await fetch(`${base}/v1/oauth2/token`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Basic ${auth}`,
+        'Content-Type': 'application/x-www-form-urlencoded'
+      },
+      body: 'grant_type=client_credentials'
+    });
+    const tokenData: any = await tokenRes.json();
+    if (!tokenData.access_token) {
+      return res.status(502).json({ error: 'PayPal auth failed.' });
+    }
+    const capRes = await fetch(`${base}/v2/checkout/orders/${encodeURIComponent(orderId)}/capture`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${tokenData.access_token}`,
+        'Content-Type': 'application/json'
+      }
+    });
+    const capData: any = await capRes.json().catch(() => ({}));
+    if (!capRes.ok || String(capData?.status || '').toUpperCase() !== 'COMPLETED') {
+      return res.status(400).json({
+        error: capData?.message || 'PayPal payment has not been approved/completed yet.'
+      });
+    }
+    const capturedAmount = Number(
+      capData?.purchase_units?.[0]?.payments?.captures?.[0]?.amount?.value || pending.grossUSD
+    );
+    if (capturedAmount + 0.01 < pending.grossUSD) {
+      return res.status(400).json({ error: 'Captured PayPal amount is less than expected order total.' });
+    }
+    const settled = await repoSettleGatewayOrder({
+      orderId,
+      providerLabel: 'PayPal'
+    });
+    if (!settled.settled) {
+      const wallet = await repoGetWallet(sess.userKey);
+      return res.json({ status: 'completed', wallet });
+    }
+    return res.json({
+      status: 'completed',
+      wallet: settled.wallet,
+      transaction: settled.transaction
+    });
+  } catch (err: any) {
+    return res.status(502).json({ error: err?.message || 'PayPal capture failed.' });
+  }
+});
+
+app.post('/api/payments/lemonsqueezy/webhook', async (req: Request, res: Response) => {
+  try {
+    const secret = (process.env.LEMONSQUEEZY_WEBHOOK_SECRET || '').trim();
+    if (!secret || secret.includes('MY_')) {
+      return res.status(503).json({ error: 'LEMONSQUEEZY_WEBHOOK_SECRET is not configured.' });
+    }
+    const sigHeader = String(req.headers['x-signature'] || '').trim().toLowerCase();
+    if (!sigHeader) {
+      return res.status(401).json({ error: 'Missing X-Signature header.' });
+    }
+    const rawBuf = (req as any).rawBody instanceof Buffer
+      ? (req as any).rawBody
+      : Buffer.from(JSON.stringify(req.body || {}), 'utf8');
+    const expected = crypto.createHmac('sha256', secret).update(rawBuf).digest('hex').toLowerCase();
+    if (!safeCompareStrings(sigHeader, expected)) {
+      return res.status(401).json({ error: 'Invalid Lemon Squeezy signature.' });
+    }
+    const payload = req.body || {};
+    const eventName = String(payload?.meta?.event_name || '');
+    const orderStatus = String(payload?.data?.attributes?.status || '').toLowerCase();
+    const orderRef = String(payload?.meta?.custom_data?.order_ref || payload?.data?.id || '').trim();
+    if ((eventName === 'order_created' || eventName === 'subscription_payment_success') && orderStatus === 'paid' && orderRef) {
+      await repoSettleGatewayOrder({
+        orderId: orderRef,
+        providerLabel: 'Lemon Squeezy'
+      });
+    }
+    return res.status(200).json({ received: true });
+  } catch (err: any) {
+    console.error('[Lemon Squeezy Webhook Error]', err?.message || err);
+    return res.status(500).json({ error: 'Lemon Squeezy webhook failed.' });
+  }
+});
+
+app.post('/api/payments/nowpayments/webhook', async (req: Request, res: Response) => {
+  try {
+    const ipnSecret = (process.env.NOWPAYMENTS_IPN_SECRET || '').trim();
+    if (!ipnSecret || ipnSecret.includes('MY_')) {
+      return res.status(503).json({ error: 'NOWPAYMENTS_IPN_SECRET is not configured.' });
+    }
+    const sigHeader = String(req.headers['x-nowpayments-sig'] || '').trim().toLowerCase();
+    if (!sigHeader) {
+      return res.status(401).json({ error: 'Missing x-nowpayments-sig header.' });
+    }
+    const canonicalJson = JSON.stringify(sortObjectKeys(req.body || {}));
+    const expected = crypto.createHmac('sha512', ipnSecret).update(canonicalJson).digest('hex').toLowerCase();
+    if (!safeCompareStrings(sigHeader, expected)) {
+      return res.status(401).json({ error: 'Invalid NOWPayments IPN signature.' });
+    }
+    const payload = req.body || {};
+    const statusStr = String(payload?.payment_status || '').toLowerCase();
+    const orderId = String(payload?.order_id || '').trim();
+    if ((statusStr === 'finished' || statusStr === 'confirmed') && orderId) {
+      await repoSettleGatewayOrder({
+        orderId,
+        providerLabel: 'NOWPayments Crypto'
+      });
+    }
+    return res.status(200).json({ received: true });
+  } catch (err: any) {
+    console.error('[NOWPayments Webhook Error]', err?.message || err);
+    return res.status(500).json({ error: 'NOWPayments webhook failed.' });
   }
 });
 

@@ -17,21 +17,25 @@ import {
 interface CharitySectionProps {
   userBalanceETB: number;
   onDonate: (amount: number, campaignTitle: string) => boolean;
+  onShowToast?: (msg: string) => void;
 }
 
 export const CharitySection: React.FC<CharitySectionProps> = ({
   userBalanceETB,
-  onDonate
+  onDonate,
+  onShowToast
 }) => {
   const [projects, setProjects] = useState<CharityProject[]>(INITIAL_CHARITY_PROJECTS);
   const [selectedProject, setSelectedProject] = useState<CharityProject | null>(null);
   const [donateAmount, setDonateAmount] = useState<number>(500);
+  const [donationError, setDonationError] = useState<string | null>(null);
   const [isSuccessModalOpen, setIsSuccessModalOpen] = useState(false);
   const [lastDonationInfo, setLastDonationInfo] = useState<{ amount: number; project: string } | null>(null);
 
   const handleOpenDonateModal = (project: CharityProject) => {
     setSelectedProject(project);
     setDonateAmount(500);
+    setDonationError(null);
   };
 
   const handleConfirmDonation = (e: React.FormEvent) => {
@@ -39,9 +43,12 @@ export const CharitySection: React.FC<CharitySectionProps> = ({
     if (!selectedProject || donateAmount <= 0) return;
 
     if (userBalanceETB < donateAmount) {
-      alert(`ይቅርታ፣ በቂ ሂሳብ የለዎትም። የዋሌትዎ ሂሳብ፡ ${userBalanceETB.toLocaleString()} ብር ነው`);
+      const msg = `ይቅርታ፣ በቂ ሂሳብ የለዎትም። የዋሌትዎ ሂሳብ፡ ${userBalanceETB.toLocaleString()} ብር ነው`;
+      setDonationError(msg);
+      onShowToast?.(msg);
       return;
     }
+    setDonationError(null);
 
     const success = onDonate(donateAmount, `የበጎ አድራጎት ልገሳ (${selectedProject.titleAm})`);
     if (!success) return;
@@ -242,6 +249,12 @@ export const CharitySection: React.FC<CharitySectionProps> = ({
               <div className="p-3 bg-emerald-950/30 border border-emerald-900/50 rounded-xl text-[11px] text-emerald-200">
                 ልገሳዎ በቀጥታ ለተረጂዎች የሚደርስ ሲሆን ዲጂታል የምስክር ወረቀትና የክብር ሜዳሊያ ይሸለማሉ።
               </div>
+
+              {donationError && (
+                <div className="p-3 bg-rose-950/60 border border-rose-500/40 rounded-xl text-xs text-rose-200 font-semibold">
+                  {donationError}
+                </div>
+              )}
 
               <div className="flex items-center justify-end gap-2 pt-2">
                 <button

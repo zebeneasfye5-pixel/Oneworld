@@ -24,7 +24,23 @@ interface AuditTransaction {
   memberShareETB: number;
   bankReserveETB: number;
   developerShareETB: number;
-  status: 'SETTLED' | 'PROCESSING';
+  status: 'SETTLED' | 'PROCESSING' | 'REJECTED';
+}
+
+interface PendingP2pOrder {
+  txId: string;
+  userKey: string;
+  itemType: 'coins' | 'vip';
+  packageId?: string;
+  vipTier?: 'plus' | 'vip';
+  coinsOWC: number;
+  grossETB: number;
+  gateway: string;
+  receiptRef: string;
+  status: 'PROCESSING' | 'APPROVED' | 'REJECTED';
+  createdAt: string;
+  decidedAt?: string;
+  note?: string;
 }
 
 const HOUSE_NAMES = [
@@ -54,12 +70,15 @@ export const AdminAuditDashboard: React.FC<{ isOpen: boolean; onClose: () => voi
 
   const [activeTab, setActiveTab] = useState<'transactions' | 'houses' | 'servers'>('transactions');
   const [loading, setLoading] = useState(false);
+  const [decidingTxId, setDecidingTxId] = useState<string | null>(null);
+  const [decisionNotice, setDecisionNotice] = useState<string | null>(null);
   const [summary, setSummary] = useState<{
     connectedUsers: number;
     activeRooms: number;
     registeredAccounts: number;
     houseBreakdown: Record<string, { activeUsers: number; streamsActive: number }>;
     transactions: AuditTransaction[];
+    pendingP2pOrders?: PendingP2pOrder[];
     turnConfigured: boolean;
     sfuConfigured?: boolean;
     aiConfigured: boolean;
@@ -69,6 +88,7 @@ export const AdminAuditDashboard: React.FC<{ isOpen: boolean; onClose: () => voi
     registeredAccounts: 0,
     houseBreakdown: {},
     transactions: [],
+    pendingP2pOrders: [],
     turnConfigured: false,
     sfuConfigured: false,
     aiConfigured: false
@@ -129,10 +149,42 @@ export const AdminAuditDashboard: React.FC<{ isOpen: boolean; onClose: () => voi
     }
   };
 
+  const handleP2pDecision = async (txId: string, decision: 'approve' | 'reject') => {
+    if (!vaultToken || decidingTxId) return;
+    setDecidingTxId(txId);
+    setDecisionNotice(null);
+    try {
+      const res = await fetch(getApiUrl(`/api/audit/p2p/${encodeURIComponent(txId)}/decision`), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${vaultToken}`
+        },
+        body: JSON.stringify({ decision })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data?.status === 'ok') {
+        setDecisionNotice(
+          decision === 'approve'
+            ? `✅ የደረሰኝ ${txId} ጸድቋል — OWC / VIP ለተጠቃሚው ገብቷል።`
+            : `🚫 የደረሰኝ ${txId} ውድቅ ተደርጓል (Rejected)።`
+        );
+        await loadSummary(vaultToken);
+      } else {
+        setDecisionNotice(`⚠️ ${data?.error || 'Could not process P2P decision.'}`);
+      }
+    } catch {
+      setDecisionNotice('⚠️ ከሰርቨር ጋር መገናኘት አልተቻለም።');
+    } finally {
+      setDecidingTxId(null);
+    }
+  };
+
   const handleClose = () => {
     setVaultToken(null);
     setPinInput('');
     setPinError(null);
+    setDecisionNotice(null);
     onClose();
   };
 
@@ -318,6 +370,74 @@ export const AdminAuditDashboard: React.FC<{ isOpen: boolean; onClose: () => voi
                     </div>
                   </div>
 
+                  {(() => {
+                    const pendingP2p = (summary.pendingP2pOrders || []).filter((o) => o.status === 'PROCESSING');
+                    return (
+                      <>
+                        {decisionNotice && (
+                          <div className="p-3 rounded-xl bg-slate-900 border border-amber-500/40 text-xs font-bold text-amber-200">
+                            {decisionNotice}
+                          </div>
+                        )}
+                        {pendingP2p.length > 0 && (
+                          <div className="p-4 rounded-2xl bg-amber-950/25 border border-amber-500/40 space-y-3">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-black text-amber-300">
+                                ⏳ ማረጋገጫ የሚጠብቁ Direct P2P ደረሰኞች ({pendingP2p.length} Pending Receipts)
+                              </span>
+                              <span className="text-[11px] text-slate-400">
+                                ከማጽደቅዎ በፊት የባንክ / ቴሌብር Reference ያረጋግጡ
+                              </span>
+                            </div>
+                            <div className="space-y-2">
+                              {pendingP2p.map((order) => (
+                                <div
+                                  key={order.txId}
+                                  className="p-3 rounded-xl bg-slate-950/90 border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+                                >
+                                  <div className="space-y-0.5">
+                                    <div className="font-bold text-white flex flex-wrap items-center gap-2">
+                                      <span className="font-mono text-amber-300">{order.txId}</span>
+                                      <span>·</span>
+                                      <span>{order.userKey}</span>
+                                      <span className="px-2 py-0.5 rounded bg-slate-800 text-emerald-300 font-mono">
+                                        Ref: {order.receiptRef}
+                                      </span>
+                                    </div>
+                                    <div className="text-[11px] text-slate-400">
+                                      {order.gateway} · {order.grossETB.toLocaleString()} ETB ·{' '}
+                                      {order.itemType === 'vip'
+                                        ? `VIP (${order.vipTier?.toUpperCase()})`
+                                        : `+${order.coinsOWC.toLocaleString()} OWC`}
+                                    </div>
+                                  </div>
+                                  <div className="flex items-center gap-2 shrink-0">
+                                    <button
+                                      type="button"
+                                      disabled={decidingTxId === order.txId}
+                                      onClick={() => handleP2pDecision(order.txId, 'approve')}
+                                      className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 font-black text-[11px] cursor-pointer"
+                                    >
+                                      {decidingTxId === order.txId ? '...' : '✓ አጽድቅ (Approve & Credit)'}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={decidingTxId === order.txId}
+                                      onClick={() => handleP2pDecision(order.txId, 'reject')}
+                                      className="px-3 py-1.5 rounded-lg bg-rose-950 hover:bg-rose-900 disabled:opacity-50 text-rose-200 border border-rose-500/40 font-black text-[11px] cursor-pointer"
+                                    >
+                                      ✕ ውድቅ (Reject)
+                                    </button>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </>
+                    );
+                  })()}
+
                   <div className="flex items-center justify-between">
                     <h3 className="text-sm font-bold text-white flex items-center gap-2">
                       <DollarSign className="w-4 h-4 text-emerald-400" />
@@ -338,6 +458,7 @@ export const AdminAuditDashboard: React.FC<{ isOpen: boolean; onClose: () => voi
                             <th className="p-3">ሰዓት</th>
                             <th className="p-3">አገልግሎት</th>
                             <th className="p-3">መንገድ</th>
+                            <th className="p-3">ሁኔታ</th>
                             <th className="p-3 text-right">ጠቅላላ</th>
                             <th className="p-3 text-right text-emerald-400">70% ፈጣሪ/አባል</th>
                             <th className="p-3 text-right text-blue-400">15% ጌትዌይ/መጠባበቂያ (ከ30%)</th>
@@ -353,6 +474,19 @@ export const AdminAuditDashboard: React.FC<{ isOpen: boolean; onClose: () => voi
                               <td className="p-3">
                                 <span className="bg-slate-800 px-2 py-0.5 rounded text-[11px] text-amber-300 font-sans font-bold">
                                   {tx.gateway}
+                                </span>
+                              </td>
+                              <td className="p-3">
+                                <span
+                                  className={`px-2 py-0.5 rounded text-[10px] font-black ${
+                                    tx.status === 'SETTLED'
+                                      ? 'bg-emerald-950 text-emerald-300 border border-emerald-500/40'
+                                      : tx.status === 'PROCESSING'
+                                      ? 'bg-amber-950 text-amber-300 border border-amber-500/40'
+                                      : 'bg-rose-950 text-rose-300 border border-rose-500/40'
+                                  }`}
+                                >
+                                  {tx.status}
                                 </span>
                               </td>
                               <td className="p-3 text-right text-white font-bold">{tx.grossETB.toLocaleString()} ETB</td>

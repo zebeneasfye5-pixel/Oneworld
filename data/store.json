@@ -1,6 +1,62 @@
 {
-  "users": {},
-  "sessions": {},
+  "users": {
+    "+251998558649": {
+      "phoneNumber": "+251998558649",
+      "passwordSalt": "26a0bac2e2e57050f0cebe86340c6f23",
+      "passwordHash": "92b9b2855abfc32f2ecf4c34e7f93b6eaa9a814b857ad1b18017b56ca2bc9b0862e8686d6b48d0b5d69b7e8e50d32fca8263ea5fda0f3b9003e67d960c4120d9",
+      "profile": {
+        "phoneNumber": "+251998558649",
+        "fullName": "Test Smoke User",
+        "gender": "Male",
+        "age": 28,
+        "nationality": "ET",
+        "address": "Addis Ababa",
+        "idNumber": "USER-mxsii4fv-BE72EB",
+        "roleTitle": "የማህበረሰብ አባል",
+        "avatarUrl": "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=300&q=80",
+        "verifiedAt": "2026-12-18",
+        "preferredLang": "am",
+        "isGuest": false
+      },
+      "balanceETB": 0,
+      "balanceUSD": 0,
+      "royaltyPoints": 0,
+      "createdAt": "2026-12-18T04:52:38.783Z",
+      "balanceOWC": 0,
+      "earnedGiftOWC": 0,
+      "vipTier": "free",
+      "vipExpiresAt": null,
+      "referralCode": "OW-C19F84",
+      "referredBy": null,
+      "referralBoundAt": null,
+      "referralEarningsOWC": 0,
+      "referredUsersCount": 0,
+      "autoPayoutEnabled": false,
+      "autoPayoutMethod": "telebirr",
+      "autoPayoutAccount": ""
+    }
+  },
+  "sessions": {
+    "b55cc38ba84ecaf11bb55cf045dc5a6ffbce96e8aead1e3abdf7ed73dc56a185": {
+      "token": "b55cc38ba84ecaf11bb55cf045dc5a6ffbce96e8aead1e3abdf7ed73dc56a185",
+      "userKey": "+251998558649",
+      "profile": {
+        "phoneNumber": "+251998558649",
+        "fullName": "Test Smoke User",
+        "gender": "Male",
+        "age": 28,
+        "nationality": "ET",
+        "address": "Addis Ababa",
+        "idNumber": "USER-mxsii4fv-BE72EB",
+        "roleTitle": "የማህበረሰብ አባል",
+        "avatarUrl": "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=300&q=80",
+        "verifiedAt": "2026-12-18",
+        "preferredLang": "am",
+        "isGuest": false
+      },
+      "createdAt": "2026-12-18T04:52:38.784Z"
+    }
+  },
   "houseMemberships": {
     "h2": {}
   },
@@ -208,6 +264,8 @@
   },
   "customRooms": [],
   "auditTransactions": [],
+  "pendingP2pOrders": {},
+  "pendingGatewayOrders": {},
   "builderReserveETB": 180,
   "pendingPaymentRefs": {},
   "supportTickets": [],

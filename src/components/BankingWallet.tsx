@@ -272,10 +272,16 @@ export const BankingWallet: React.FC<BankingWalletProps> = ({
   const [directReceiptRef, setDirectReceiptRef] = useState<string>('');
   const [isTestMode, setIsTestMode] = useState<boolean>(true);
   const [isProcessingCheckout, setIsProcessingCheckout] = useState<boolean>(false);
+  const [externalCheckoutLink, setExternalCheckoutLink] = useState<{ url: string; label: string; reference: string } | null>(null);
+  const [pendingPaypalOrder, setPendingPaypalOrder] = useState<{ orderId: string; approveUrl: string | null } | null>(null);
 
   useEffect(() => {
+    setExternalCheckoutLink(null);
+    setPendingPaypalOrder(null);
     if (userRegion === 'ET') {
-      setSelectedGateway('chapa');
+      if (selectedGateway !== 'chapa' && selectedGateway !== 'direct_p2p') {
+        setSelectedGateway('chapa');
+      }
     } else if (selectedGateway === 'chapa' || selectedGateway === 'direct_p2p') {
       setSelectedGateway('lemonsqueezy');
     }
@@ -397,7 +403,29 @@ export const BankingWallet: React.FC<BankingWalletProps> = ({
         });
         const data = await res.json().catch(() => null);
         if (res.ok && data?.status === 'redirect' && typeof data.checkoutUrl === 'string' && /^https:\/\//i.test(data.checkoutUrl)) {
-          notify(`🌐 Redirecting to Chapa Secure Checkout (${data.reference})...`);
+          setExternalCheckoutLink({
+            url: data.checkoutUrl,
+            label: gatewayLabel,
+            reference: String(data.reference || '')
+          });
+          notify(
+            isAm
+              ? `🌐 የ${gatewayLabel} የክፍያ ገጽ ተዘጋጅቷል — ከታች ያለውን ሊንክ በመክፈት ክፍያውን ያጠናቅቁ (${data.reference})።`
+              : `🌐 ${gatewayLabel} checkout ready — open the secure payment link below (${data.reference}).`
+          );
+          setIsProcessingCheckout(false);
+          return;
+        }
+        if (res.ok && data?.status === 'paypal_order' && data?.orderId) {
+          setPendingPaypalOrder({
+            orderId: String(data.orderId),
+            approveUrl: typeof data.approveUrl === 'string' ? data.approveUrl : null
+          });
+          notify(
+            isAm
+              ? `🌐 የPayPal ትዕዛዝ (${data.orderId}) ተፈጥሯል። ከከፈሉ በኋላ "Verify & Capture PayPal" ይጫኑ።`
+              : `🌐 PayPal order created (${data.orderId}). Approve in PayPal then click Verify & Capture.`
+          );
           setIsProcessingCheckout(false);
           return;
         }
@@ -415,6 +443,7 @@ export const BankingWallet: React.FC<BankingWalletProps> = ({
             status: 'በሂደት ላይ (Processing)'
           };
           setTransactions((prev) => [pendingTx, ...prev]);
+          setDirectReceiptRef('');
           notify(
             isAm
               ? `⏳ የDirect P2P ደረሰኝ ቁጥር (${cleanRef}) ለአስተዳዳሪ ማረጋገጫ ተመዝግቧል። ከተረጋገጠ በኋላ OWC/VIP ይገባል።`
@@ -424,7 +453,7 @@ export const BankingWallet: React.FC<BankingWalletProps> = ({
           setIsProcessingCheckout(false);
           return;
         }
-        if (!res.ok && (res.status === 400 || res.status === 403 || res.status === 409 || res.status === 502 || (res.status === 401 && selectedGateway === 'direct_p2p'))) {
+        if (!res.ok) {
           notify(`⚠️ ${data?.error || (isAm ? 'ክፍያው አልተሳካም።' : 'Checkout could not be completed.')}`);
           setIsProcessingCheckout(false);
           return;
@@ -434,7 +463,20 @@ export const BankingWallet: React.FC<BankingWalletProps> = ({
           serverCompleted = true;
         }
       } catch {
-        // Fallback for guest/offline test mode handled cleanly below
+        if (!isTestMode || selectedGateway === 'direct_p2p') {
+          notify(
+            isAm
+              ? '⚠️ ከሰርቨር ጋር መገናኘት አልተቻለም። እውነተኛ ክፍያ ለማረጋገጥ ኢንተርኔት ያስፈልጋል።'
+              : '⚠️ Unable to reach payment server. Live verification requires network connectivity.'
+          );
+          setIsProcessingCheckout(false);
+          return;
+        }
+      }
+
+      if (!serverCompleted && (!isTestMode || selectedGateway === 'direct_p2p')) {
+        setIsProcessingCheckout(false);
+        return;
       }
 
       if (checkoutItem.kind === 'coins') {
@@ -486,6 +528,36 @@ export const BankingWallet: React.FC<BankingWalletProps> = ({
 
       confetti({ particleCount: 65, spread: 70, origin: { y: 0.6 } });
       setCheckoutItem(null);
+    } finally {
+      setIsProcessingCheckout(false);
+    }
+  };
+
+  const handleCapturePaypalOrder = async () => {
+    if (!pendingPaypalOrder?.orderId) return;
+    setIsProcessingCheckout(true);
+    try {
+      const token = getStoredSessionToken();
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (token) headers.Authorization = `Bearer ${token}`;
+      const res = await fetch(getApiUrl('/api/payments/paypal/capture-order'), {
+        method: 'POST',
+        credentials: 'include',
+        headers,
+        body: JSON.stringify({ orderId: pendingPaypalOrder.orderId })
+      });
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.wallet) {
+        onWalletSynced?.(data.wallet);
+        setPendingPaypalOrder(null);
+        setCheckoutItem(null);
+        confetti({ particleCount: 65, spread: 70, origin: { y: 0.6 } });
+        notify(isAm ? '🎉 የPayPal ክፍያዎ ተረጋግጦ ገብቷል!' : '🎉 PayPal payment captured and credited!');
+      } else {
+        notify(`⚠️ ${data?.error || 'PayPal capture pending approval.'}`);
+      }
+    } catch {
+      notify(isAm ? '⚠️ የPayPal ማረጋገጫ አልተሳካም።' : '⚠️ Unable to reach PayPal capture endpoint.');
     } finally {
       setIsProcessingCheckout(false);
     }
@@ -1797,10 +1869,14 @@ export const BankingWallet: React.FC<BankingWalletProps> = ({
 
               {userRegion === 'ET' ? (
                 <>
-                  {/* Ethiopia Region: Show Chapa (ETB) ONLY (Crypto & International gateways strictly hidden) */}
+                  {/* Ethiopia Region: Chapa (ETB) + Direct P2P (Personal Telebirr / CBE Account) */}
                   <div
                     onClick={() => setSelectedGateway('chapa')}
-                    className="p-4 rounded-2xl border cursor-pointer transition space-y-2.5 bg-emerald-950/35 border-emerald-400 shadow-md"
+                    className={`p-4 rounded-2xl border cursor-pointer transition space-y-2.5 ${
+                      selectedGateway === 'chapa'
+                        ? 'bg-emerald-950/35 border-emerald-400 shadow-md'
+                        : 'bg-slate-900/70 border-slate-800 hover:border-slate-600'
+                    }`}
                   >
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2.5">
@@ -1817,39 +1893,102 @@ export const BankingWallet: React.FC<BankingWalletProps> = ({
                       </span>
                     </div>
 
-                    <div className="flex flex-wrap gap-1.5 pt-1">
-                      {(
-                        [
-                          { id: 'telebirr', label: 'Telebirr' },
-                          { id: 'cbe_birr', label: 'CBE Birr' },
-                          { id: 'awash', label: 'Awash Bank' },
-                          { id: 'abyssinia', label: 'Bank of Abyssinia' },
-                          { id: 'amole', label: 'Amole' }
-                        ] as const
-                      ).map((m) => (
-                        <button
-                          key={m.id}
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setChapaChannel(m.id);
-                          }}
-                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
-                            chapaChannel === m.id
-                              ? 'bg-emerald-500 text-slate-950'
-                              : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-                          }`}
-                        >
-                          {m.label}
-                        </button>
-                      ))}
-                    </div>
+                    {selectedGateway === 'chapa' && (
+                      <div className="flex flex-wrap gap-1.5 pt-1">
+                        {(
+                          [
+                            { id: 'telebirr', label: 'Telebirr' },
+                            { id: 'cbe_birr', label: 'CBE Birr' },
+                            { id: 'awash', label: 'Awash Bank' },
+                            { id: 'abyssinia', label: 'Bank of Abyssinia' },
+                            { id: 'amole', label: 'Amole' }
+                          ] as const
+                        ).map((m) => (
+                          <button
+                            key={m.id}
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setChapaChannel(m.id);
+                            }}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                              chapaChannel === m.id
+                                ? 'bg-emerald-500 text-slate-950'
+                                : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                            }`}
+                          >
+                            {m.label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </div>
-                  <p className="text-[11px] text-slate-400 bg-slate-900/70 border border-slate-800 rounded-xl px-3 py-2">
-                    {isAm
-                      ? 'ℹ️ በኢትዮጵያ ውስጥ ለህጋዊ አሰራር የተፈቀዱ የብር (ETB) ክፍያዎች በChapa (ቴሌብር/ባንክ) ብቻ ይታያሉ።'
-                      : 'ℹ️ Ethiopia region displays licensed ETB local payment channels via Chapa only.'}
-                  </p>
+
+                  {/* Direct P2P (Personal CBE / Telebirr — Admin Audited) */}
+                  <div
+                    onClick={() => setSelectedGateway('direct_p2p')}
+                    className={`p-4 rounded-2xl border cursor-pointer transition space-y-2.5 ${
+                      selectedGateway === 'direct_p2p'
+                        ? 'bg-amber-950/35 border-amber-400 shadow-md'
+                        : 'bg-slate-900/70 border-slate-800 hover:border-slate-600'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2.5">
+                        <span className="text-lg">🏦</span>
+                        <div>
+                          <div className="text-xs font-black text-white">
+                            {isAm ? 'ቀጥተኛ የባንክ / ቴሌብር ዝውውር (Direct P2P)' : 'Direct P2P (Telebirr / CBE Transfer)'}
+                          </div>
+                          <div className="text-[10px] text-slate-400">
+                            CBE: {ENV_CONFIG.CBE_ACCOUNT_NUMBER} ({ENV_CONFIG.FOUNDER_NAME_AM}) · የSMS/FT Reference ያስገቡ
+                          </div>
+                        </div>
+                      </div>
+                      <span className="text-[10px] font-mono text-amber-300 bg-amber-950/70 px-2 py-0.5 rounded">
+                        Admin Audited
+                      </span>
+                    </div>
+
+                    {selectedGateway === 'direct_p2p' && (
+                      <div className="space-y-2 pt-1" onClick={(e) => e.stopPropagation()}>
+                        <div className="flex flex-wrap gap-1.5">
+                          {(
+                            [
+                              { id: 'telebirr_p2p', label: 'Telebirr P2P' },
+                              { id: 'cbe_p2p', label: `CBE (${ENV_CONFIG.CBE_ACCOUNT_NUMBER})` },
+                              { id: 'bank_p2p', label: 'Other Bank' }
+                            ] as const
+                          ).map((m) => (
+                            <button
+                              key={m.id}
+                              type="button"
+                              onClick={() => setDirectP2pChannel(m.id)}
+                              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                                directP2pChannel === m.id
+                                  ? 'bg-amber-400 text-slate-950'
+                                  : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                              }`}
+                            >
+                              {m.label}
+                            </button>
+                          ))}
+                        </div>
+                        <input
+                          type="text"
+                          value={directReceiptRef}
+                          onChange={(e) => setDirectReceiptRef(e.target.value)}
+                          placeholder={isAm ? 'የደረሰኝ / FT Reference ቁጥር (ምሳሌ: FT2412...)' : 'Enter SMS / FT Receipt Reference'}
+                          className="w-full bg-slate-950 border border-amber-500/40 rounded-xl px-3 py-2 text-xs font-mono text-white placeholder-slate-500 focus:outline-none focus:border-amber-400"
+                        />
+                        <p className="text-[10px] text-amber-200/80">
+                          {isAm
+                            ? '⏳ የደረሰኝ ቁጥሩን ካስገቡ በኋላ አስተዳዳሪው እንዳረጋገጠው OWC/VIP ወዲያውኑ ወደ መለያዎ ይገባል።'
+                            : '⏳ Admin verifies your receipt reference before OWC/VIP is credited.'}
+                        </p>
+                      </div>
+                    )}
+                  </div>
                 </>
               ) : (
                 <>
@@ -1980,30 +2119,81 @@ export const BankingWallet: React.FC<BankingWalletProps> = ({
               )}
             </div>
 
-            {/* Simulated Test-Checkout Mode Toggle */}
-            <div className="p-3.5 rounded-xl bg-slate-900 border border-slate-700/80 flex items-center justify-between gap-3">
-              <div>
-                <div className="text-xs font-black text-amber-300">
-                  {isAm ? '🧪 ፈጣን የሙከራ ክፍያ (Simulated Test-Checkout)' : '🧪 Simulated Test-Checkout Mode'}
-                </div>
-                <p className="text-[10px] text-slate-400 mt-0.5">
+            {/* External Gateway Link / PayPal Capture Controls */}
+            {externalCheckoutLink && (
+              <div className="p-3.5 rounded-xl bg-sky-950/40 border border-sky-500/40 space-y-2 text-xs">
+                <div className="font-bold text-sky-200">
                   {isAm
-                    ? 'ያለ እውነተኛ ካርድ ወይም ባንክ ወዲያው ሳንቲም ለመግዛትና ለመሞከር ይህን ይጠቀሙ'
-                    : 'Test buying coins & VIP upgrades instantly without live card charges'}
-                </p>
+                    ? `የክፍያ ገጽ (${externalCheckoutLink.label}) ዝግጁ ነው፡`
+                    : `Secure ${externalCheckoutLink.label} checkout ready:`}
+                </div>
+                <a
+                  href={externalCheckoutLink.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-black"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  <span>{isAm ? 'የክፍያ ገጹን ክፈት (Open Payment Page)' : 'Open Secure Payment Page'}</span>
+                </a>
               </div>
-              <button
-                type="button"
-                onClick={() => setIsTestMode((v) => !v)}
-                className={`px-3 py-1.5 rounded-lg text-[11px] font-black transition cursor-pointer shrink-0 ${
-                  isTestMode
-                    ? 'bg-emerald-500 text-slate-950'
-                    : 'bg-slate-800 text-slate-300 border border-slate-600'
-                }`}
-              >
-                {isTestMode ? 'ON (Test)' : 'OFF (Live)'}
-              </button>
-            </div>
+            )}
+
+            {pendingPaypalOrder && (
+              <div className="p-3.5 rounded-xl bg-sky-950/40 border border-sky-500/40 space-y-2 text-xs">
+                <div className="font-bold text-sky-200">
+                  PayPal Order ID: <span className="font-mono">{pendingPaypalOrder.orderId}</span>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {pendingPaypalOrder.approveUrl && (
+                    <a
+                      href={pendingPaypalOrder.approveUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-black"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      <span>{isAm ? '1. በPayPal ፍቀድ' : '1. Approve in PayPal'}</span>
+                    </a>
+                  )}
+                  <button
+                    type="button"
+                    disabled={isProcessingCheckout}
+                    onClick={handleCapturePaypalOrder}
+                    className="px-3 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 font-black cursor-pointer"
+                  >
+                    {isAm ? '2. ክፍያውን አረጋግጥ (Verify & Capture)' : '2. Verify & Capture PayPal'}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Simulated Test-Checkout Mode Toggle */}
+            {selectedGateway !== 'direct_p2p' && (
+              <div className="p-3.5 rounded-xl bg-slate-900 border border-slate-700/80 flex items-center justify-between gap-3">
+                <div>
+                  <div className="text-xs font-black text-amber-300">
+                    {isAm ? '🧪 ፈጣን የሙከራ ክፍያ (Simulated Test-Checkout)' : '🧪 Simulated Test-Checkout Mode'}
+                  </div>
+                  <p className="text-[10px] text-slate-400 mt-0.5">
+                    {isAm
+                      ? 'ያለ እውነተኛ ካርድ ወይም ባንክ ወዲያው ሳንቲም ለመግዛትና ለመሞከር ይህን ይጠቀሙ'
+                      : 'Test buying coins & VIP upgrades instantly without live card charges'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsTestMode((v) => !v)}
+                  className={`px-3 py-1.5 rounded-lg text-[11px] font-black transition cursor-pointer shrink-0 ${
+                    isTestMode
+                      ? 'bg-emerald-500 text-slate-950'
+                      : 'bg-slate-800 text-slate-300 border border-slate-600'
+                  }`}
+                >
+                  {isTestMode ? 'ON (Test)' : 'OFF (Live)'}
+                </button>
+              </div>
+            )}
 
             {/* Confirm Checkout Action */}
             <div className="flex items-center justify-end gap-2.5 pt-2">
@@ -2026,6 +2216,10 @@ export const BankingWallet: React.FC<BankingWalletProps> = ({
                     ? isAm
                       ? 'በማረጋገጥ ላይ...'
                       : 'Processing...'
+                    : selectedGateway === 'direct_p2p'
+                    ? isAm
+                      ? 'ደረሰኝ ላክ (Submit P2P Receipt)'
+                      : 'Submit P2P Receipt'
                     : isTestMode
                     ? isAm
                       ? 'የሙከራ ክፍያ ፈጽም (Instant Credit)'

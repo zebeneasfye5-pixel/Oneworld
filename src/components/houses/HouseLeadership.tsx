@@ -11,7 +11,11 @@ interface PolicyBrief {
   votesSupport: number;
 }
 
-export const HouseLeadership: React.FC = () => {
+interface HouseLeadershipProps {
+  onShowToast?: (msg: string) => void;
+}
+
+export const HouseLeadership: React.FC<HouseLeadershipProps> = ({ onShowToast }) => {
   const [briefs, setBriefs] = useState<PolicyBrief[]>([
     {
       id: 'p-1',
@@ -33,8 +37,20 @@ export const HouseLeadership: React.FC = () => {
     }
   ]);
 
-  const [activeTab, setActiveTab] = useState<'roundtable' | 'briefs'>('roundtable');
+  const [councilComments, setCouncilComments] = useState<Array<{ id: string; author: string; text: string }>>([
+    {
+      id: 'c-1',
+      author: 'የምክክሩ ሰብሳቢ (Council Chair)',
+      text: '"የቴክኖሎጂ እውቀትና የህዝብ አንድነት ለሀገራችን ዘላቂ ልማት መሰረት ናቸው።"'
+    },
+    {
+      id: 'c-2',
+      author: 'ኢንጂነር አብርሃም ገብረ',
+      text: '"በሁሉም ክልሎችና ወረዳዎች የዲጂታል መሰረተ ልማት ዝርጋታው ተጠናክሮ ቀጥሏል።"'
+    }
+  ]);
   const [commentInput, setCommentInput] = useState('');
+  const [submittedNotice, setSubmittedNotice] = useState<string | null>(null);
 
   return (
     <div className="max-w-7xl mx-auto px-4 lg:px-8 py-6 space-y-6 animate-fadeIn">
@@ -105,26 +121,50 @@ export const HouseLeadership: React.FC = () => {
             </h3>
 
             <div className="space-y-3 mt-3 text-xs">
-              <div className="p-3 bg-slate-900 border border-slate-800 rounded-xl space-y-1">
-                <span className="font-bold text-indigo-400">የምክክሩ ሰብሳቢ (Council Chair):</span>
-                <p className="text-slate-300">"የቴክኖሎጂ እውቀትና የህዝብ አንድነት ለሀገራችን ዘላቂ ልማት መሰረት ናቸው።"</p>
-              </div>
-              <div className="p-3 bg-slate-900 border border-slate-800 rounded-xl space-y-1">
-                <span className="font-bold text-amber-400">ኢንጂነር አብርሃም ገብረ:</span>
-                <p className="text-slate-300">"በሁሉም ክልሎችና ወረዳዎች የዲጂታል መሰረተ ልማት ዝርጋታው ተጠናክሮ ቀጥሏል።"</p>
-              </div>
+              {councilComments.map((c, idx) => (
+                <div key={c.id} className="p-3 bg-slate-900 border border-slate-800 rounded-xl space-y-1">
+                  <span className={`font-bold ${idx % 2 === 0 ? 'text-indigo-400' : 'text-amber-400'}`}>
+                    {c.author}:
+                  </span>
+                  <p className="text-slate-300">{c.text}</p>
+                </div>
+              ))}
             </div>
           </div>
 
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (!commentInput.trim()) return;
-              setCommentInput('');
-              alert('የቀረበው የመሪነት አስተያየት በሰነድ ተመዝግቧል!');
-            }}
-            className="flex items-center gap-2 pt-2 border-t border-slate-800"
-          >
+          <div className="space-y-2 pt-2 border-t border-slate-800">
+            {submittedNotice && (
+              <div className="flex items-center justify-between gap-2 px-3 py-2 bg-emerald-950/60 border border-emerald-500/40 rounded-xl text-[11px] text-emerald-200 font-semibold">
+                <span className="flex items-center gap-1.5">
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                  <span>{submittedNotice}</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setSubmittedNotice(null)}
+                  className="text-slate-400 hover:text-white cursor-pointer"
+                >
+                  ✕
+                </button>
+              </div>
+            )}
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const trimmed = commentInput.trim();
+                if (!trimmed) return;
+                setCouncilComments((prev) => [
+                  ...prev,
+                  { id: `c-${Date.now()}`, author: 'እርስዎ (Council Member)', text: trimmed }
+                ]);
+                setCommentInput('');
+                const msg = 'የቀረበው የመሪነት አስተያየት በሰነድ ተመዝግቧል!';
+                setSubmittedNotice(msg);
+                onShowToast?.(msg);
+              }}
+              className="flex items-center gap-2"
+            >
             <input
               type="text"
               placeholder="የፖሊሲ ሀሳብ ያቅርቡ..."
@@ -132,13 +172,14 @@ export const HouseLeadership: React.FC = () => {
               onChange={(e) => setCommentInput(e.target.value)}
               className="flex-1 bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500"
             />
-            <button
-              type="submit"
-              className="p-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl cursor-pointer"
-            >
-              <Send className="w-4 h-4" />
-            </button>
-          </form>
+              <button
+                type="submit"
+                className="p-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl cursor-pointer"
+              >
+                <Send className="w-4 h-4" />
+              </button>
+            </form>
+          </div>
         </div>
       </div>
     </div>

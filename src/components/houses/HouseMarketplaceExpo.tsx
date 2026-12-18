@@ -45,14 +45,17 @@ interface HouseMarketplaceExpoProps {
   userBalanceETB: number;
   onPurchase: (amount: number, productTitle: string) => boolean;
   isVipMember?: boolean;
+  onShowToast?: (msg: string) => void;
 }
 
 export const HouseMarketplaceExpo: React.FC<HouseMarketplaceExpoProps> = ({
   userBalanceETB,
   onPurchase,
-  isVipMember = false
+  isVipMember = false,
+  onShowToast
 }) => {
   const [activeTab, setActiveTab] = useState<'products' | 'classifieds'>('products');
+  const [noticeBanner, setNoticeBanner] = useState<{ type: 'error' | 'success'; message: string } | null>(null);
 
   // Video/Image Products
   const [products, setProducts] = useState<ProductItem[]>([
@@ -147,13 +150,18 @@ export const HouseMarketplaceExpo: React.FC<HouseMarketplaceExpoProps> = ({
 
   const handleBuyNow = (product: ProductItem) => {
     if (userBalanceETB < product.priceETB) {
-      alert(`ይቅርታ፣ በቂ ሂሳብ የለዎትም። የሚያስፈልገው፡ ${product.priceETB.toLocaleString()} ብር`);
+      const msg = `ይቅርታ፣ በቂ ሂሳብ የለዎትም። የሚያስፈልገው፡ ${product.priceETB.toLocaleString()} ብር`;
+      setNoticeBanner({ type: 'error', message: msg });
+      onShowToast?.(msg);
       return;
     }
 
     const success = onPurchase(product.priceETB, `የምርት ግዢ (${product.title})`);
     if (!success) return;
 
+    const okMsg = `"${product.title}" በተሳካ ሁኔታ ተገዝቷል!`;
+    setNoticeBanner({ type: 'success', message: okMsg });
+    onShowToast?.(okMsg);
     try {
       confetti({ particleCount: 80, spread: 70, origin: { y: 0.6 } });
     } catch {}
@@ -277,6 +285,26 @@ export const HouseMarketplaceExpo: React.FC<HouseMarketplaceExpoProps> = ({
           <span>የጽሑፍ ዝርዝር ማስታወቂያ ሰሌዳ ({classifieds.length})</span>
         </button>
       </div>
+
+      {/* Inline Feedback Banner */}
+      {noticeBanner && (
+        <div
+          className={`flex items-center justify-between gap-3 px-4 py-3 rounded-2xl border text-xs font-semibold ${
+            noticeBanner.type === 'error'
+              ? 'bg-rose-950/60 border-rose-500/40 text-rose-200'
+              : 'bg-emerald-950/60 border-emerald-500/40 text-emerald-200'
+          }`}
+        >
+          <span>{noticeBanner.message}</span>
+          <button
+            type="button"
+            onClick={() => setNoticeBanner(null)}
+            className="text-slate-300 hover:text-white p-1 rounded-lg bg-slate-900/60 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
 
       {/* 1. Products Grid View */}
       {activeTab === 'products' && (
