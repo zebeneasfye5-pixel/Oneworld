@@ -19,7 +19,8 @@ import {
   MessageSquareCode,
   ArrowLeft,
   RefreshCw,
-  Globe
+  Globe,
+  Trash2
 } from 'lucide-react';
 import { getApiUrl } from '../config/env';
 import { getStoredSessionToken } from '../services/authStorage';
@@ -39,12 +40,6 @@ export interface UserProfile {
   isGuest?: boolean;
 }
 
-interface StoredAccount {
-  phoneNumber: string;
-  passwordHash: string;
-  profile: UserProfile;
-}
-
 interface AuthModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -54,6 +49,7 @@ interface AuthModalProps {
   canDismiss?: boolean;
   currentLang?: AppLanguage;
   onSelectLang?: (lang: AppLanguage) => void;
+  onOpenLegalDoc?: (doc: 'terms' | 'privacy') => void;
 }
 
 const DEFAULT_AVATAR =
@@ -67,7 +63,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   onLogout,
   canDismiss = true,
   currentLang = 'am',
-  onSelectLang
+  onSelectLang,
+  onOpenLegalDoc
 }) => {
   const isLoggedInUser = !!(currentUser && !currentUser.isGuest);
 
@@ -98,6 +95,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [address, setAddress] = useState(currentUser?.address || 'አዲስ አበባ፣ ኢትዮጵያ');
   const [roleTitle, setRoleTitle] = useState(currentUser?.roleTitle || 'የማህበረሰብ አባል (Community Member)');
   const [avatarUrl, setAvatarUrl] = useState(currentUser?.avatarUrl || DEFAULT_AVATAR);
+  const [acceptedTerms, setAcceptedTerms] = useState(false);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [isDeletingAccount, setIsDeletingAccount] = useState(false);
 
   // Sync form state whenever modal opens or currentUser updates
   useEffect(() => {
@@ -122,7 +122,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     setConfirmPassword('');
     setShowPassword(false);
     setShowConfirmPassword(false);
+    setAcceptedTerms(false);
+    setConfirmDeleteOpen(false);
     setErrorMessage(null);
+    try {
+      localStorage.removeItem('oneworld_registered_accounts');
+    } catch {}
   }, [isOpen, currentUser, currentLang]);
 
   // 60-second resend countdown timer during OTP verification step
@@ -135,31 +140,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   }, [isOpen, signupStep, resendCooldown]);
 
   if (!isOpen) return null;
-
-  const getStoredAccounts = (): Record<string, StoredAccount> => {
-    try {
-      const data = localStorage.getItem('oneworld_registered_accounts');
-      return data ? JSON.parse(data) : {};
-    } catch {
-      return {};
-    }
-  };
-
-  const saveStoredAccount = (acc: StoredAccount, previousPhone?: string) => {
-    try {
-      const accounts = getStoredAccounts();
-      if (previousPhone) {
-        const prevKey = previousPhone.replace(/[\s\-()]/g, '').toLowerCase();
-        const prevLower = previousPhone.trim().toLowerCase();
-        const nextKey = acc.phoneNumber.replace(/[\s\-()]/g, '').toLowerCase();
-        if (prevKey !== nextKey) delete accounts[prevKey];
-        if (prevLower !== nextKey) delete accounts[prevLower];
-      }
-      const key = acc.phoneNumber.replace(/[\s\-()]/g, '').toLowerCase();
-      accounts[key] = acc;
-      localStorage.setItem('oneworld_registered_accounts', JSON.stringify(accounts));
-    } catch {}
-  };
 
   const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -184,9 +164,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       setErrorMessage('እባክዎ ትክክለኛ ስልክ ቁጥር ብቻ ያስገቡ! (ምሳሌ፡ 0911... ወይም +2519...)');
       return;
     }
-
-    const accounts = getStoredAccounts();
-    const accountKey = cleanPhone.replace(/[\s\-()]/g, '').toLowerCase();
 
     // 1. EDIT EXISTING PROFILE MODE
     if (authMode === 'edit' && currentUser) {
@@ -251,32 +228,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         }
 
         const savedProfile: UserProfile = data.profile || updatedFallback;
-        const oldKey = currentUser.phoneNumber.replace(/[\s\-()]/g, '').toLowerCase();
-        const existingLocal = accounts[oldKey] || accounts[currentUser.phoneNumber.toLowerCase()];
-        saveStoredAccount(
-          {
-            phoneNumber: cleanPhone,
-            passwordHash: password || existingLocal?.passwordHash || '',
-            profile: savedProfile
-          },
-          currentUser.phoneNumber
-        );
         onSaveProfile(savedProfile, data?.sessionToken);
         onClose();
       } catch {
-        // Offline resilience
-        const oldKey = currentUser.phoneNumber.replace(/[\s\-()]/g, '').toLowerCase();
-        const existingLocal = accounts[oldKey] || accounts[currentUser.phoneNumber.toLowerCase()];
-        saveStoredAccount(
-          {
-            phoneNumber: cleanPhone,
-            passwordHash: password || existingLocal?.passwordHash || '',
-            profile: updatedFallback
-          },
-          currentUser.phoneNumber
-        );
-        onSaveProfile(updatedFallback);
-        onClose();
+        setErrorMessage('ከሰርቨሩ ጋር መገናኘት አልተቻለም። እባክዎ ኢንተርኔትዎን አረጋግጠው እንደገና ይሞክሩ።');
       } finally {
         setIsSubmitting(false);
       }
@@ -327,6 +282,15 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       }
       if (!fullName.trim()) {
         setErrorMessage('እባክዎ ሙሉ ስምዎን ያስገቡ!');
+        return;
+      }
+      const parsedAge = Number(age);
+      if (!Number.isFinite(parsedAge) || parsedAge < 18 || parsedAge > 120) {
+        setErrorMessage('ይህን መድረክ ለመቀላቀል ቢያንስ 18 ዓመት መሙላት አለበት (18+ required).');
+        return;
+      }
+      if (!acceptedTerms) {
+        setErrorMessage('እባክዎ የአጠቃቀም ደንብ እና የግላዊነት ፖሊሲን ይቀበሉ (Please accept Terms & Privacy Policy).');
         return;
       }
 
@@ -381,7 +345,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             roleTitle: roleTitle.trim() || 'የማህበረሰብ አባል',
             avatarUrl,
             preferredLang: selectedLang,
-            otpToken: verifyData.otpToken
+            otpToken: verifyData.otpToken,
+            acceptedTerms: true
           })
         });
 
@@ -393,11 +358,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         }
 
         const profile: UserProfile = data.profile;
-        saveStoredAccount({
-          phoneNumber: cleanPhone,
-          passwordHash: '',
-          profile
-        });
         onSelectLang?.(selectedLang);
         onSaveProfile(profile, data?.sessionToken);
         onClose();
@@ -420,36 +380,47 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       });
       const data = await res.json().catch(() => ({}));
       if (res.ok && data?.profile) {
-        saveStoredAccount({ phoneNumber: cleanPhone, passwordHash: password, profile: data.profile });
         onSaveProfile({ ...data.profile, isGuest: false }, data?.sessionToken);
         onClose();
         setIsSubmitting(false);
         return;
       }
-      if (res.status === 401 || res.status === 404) {
-        setErrorMessage(data?.error || 'ስልክ ቁጥሩ ወይም የይለፍ ቃሉ የተሳሳተ ነው!');
-        setIsSubmitting(false);
-        return;
-      }
+      setErrorMessage(data?.error || 'ስልክ ቁጥሩ ወይም የይለፍ ቃሉ የተሳሳተ ነው!');
     } catch {
-      // Offline fallback check
+      setErrorMessage('ከሰርቨሩ ጋር መገናኘት አልተቻለም። እባክዎ ኢንተርኔትዎን አረጋግጠው እንደገና ይሞክሩ።');
     } finally {
       setIsSubmitting(false);
     }
+  };
 
-    const existing = accounts[accountKey] || accounts[cleanPhone.toLowerCase()];
-    if (!existing) {
-      setErrorMessage('ይህ ስልክ ቁጥር አልተመዘገበም! እባክዎ መጀመሪያ "አዲስ ምዝገባ (Sign Up)" የሚለውን ይምረጡ።');
-      return;
+  const handleDeleteAccount = async () => {
+    setIsDeletingAccount(true);
+    setErrorMessage(null);
+    try {
+      const token = getStoredSessionToken();
+      const headers: Record<string, string> = {};
+      if (token) headers.Authorization = `Bearer ${token}`;
+      const res = await fetch(getApiUrl('/api/auth/account'), {
+        method: 'DELETE',
+        credentials: 'include',
+        headers
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setErrorMessage(data?.error || 'መለያውን መሰረዝ አልተቻለም። እባክዎ እንደገና ይሞክሩ።');
+        return;
+      }
+      try {
+        localStorage.removeItem('oneworld_registered_accounts');
+        localStorage.removeItem('oneworld_blocked_users');
+      } catch {}
+      onLogout?.();
+      onClose();
+    } catch {
+      setErrorMessage('ከሰርቨሩ ጋር መገናኘት አልተቻለም። እባክዎ ኢንተርኔትዎን አረጋግጡ።');
+    } finally {
+      setIsDeletingAccount(false);
     }
-
-    if (existing.passwordHash !== password) {
-      setErrorMessage('የተሳሳተ የይለፍ ቃል ነው! እባክዎ ትክክለኛ የይለፍ ቃል ያስገቡ።');
-      return;
-    }
-
-    onSaveProfile({ ...existing.profile, isGuest: false });
-    onClose();
   };
 
   const handleResendOtp = async () => {
@@ -740,7 +711,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   </label>
                   <input
                     type="number"
-                    min={14}
+                    min={18}
                     max={120}
                     value={age}
                     onChange={(e) => setAge(Number(e.target.value))}
@@ -954,6 +925,44 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             </div>
           )}
 
+          {/* Required 18+ & Terms/Privacy Consent on Signup Step 1 */}
+          {authMode === 'signup' && signupStep === 1 && (
+            <label className="flex items-start gap-2.5 p-3 rounded-2xl bg-slate-900/60 border border-slate-800 cursor-pointer text-[11px] text-slate-300 leading-relaxed">
+              <input
+                type="checkbox"
+                checked={acceptedTerms}
+                onChange={(e) => setAcceptedTerms(e.target.checked)}
+                required
+                className="mt-0.5 w-4 h-4 accent-amber-500 rounded shrink-0 cursor-pointer"
+              />
+              <span>
+                እድሜዬ <strong>18 ዓመትና ከዚያ በላይ</strong> መሆኑን እና የመድረኩን{' '}
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    onOpenLegalDoc?.('terms');
+                  }}
+                  className="text-amber-400 underline hover:text-amber-300 cursor-pointer font-bold"
+                >
+                  የአጠቃቀም ደንብ (Terms)
+                </button>{' '}
+                እና{' '}
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    onOpenLegalDoc?.('privacy');
+                  }}
+                  className="text-amber-400 underline hover:text-amber-300 cursor-pointer font-bold"
+                >
+                  የግላዊነት ፖሊሲ (Privacy)
+                </button>{' '}
+                መቀበሌን አረጋግጣለሁ።
+              </span>
+            </label>
+          )}
+
           <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800">
             {currentUser && onLogout ? (
               <button
@@ -1007,6 +1016,53 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             </div>
           </div>
         </form>
+
+        {/* Self-Serve Account Deletion (Edit Profile Mode) */}
+        {authMode === 'edit' && isLoggedInUser && (
+          <div className="mt-5 pt-4 border-t border-rose-900/40">
+            {!confirmDeleteOpen ? (
+              <div className="flex items-center justify-between gap-3 flex-wrap">
+                <span className="text-[11px] text-slate-400">
+                  መለያዎንና የግል መረጃዎን በቋሚነት መሰረዝ ይፈልጋሉ?
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setConfirmDeleteOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-950/50 hover:bg-rose-900/70 border border-rose-700/60 text-rose-300 text-[11px] font-bold cursor-pointer transition"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>መለያ ሰርዝ (Delete Account)</span>
+                </button>
+              </div>
+            ) : (
+              <div className="p-3.5 rounded-2xl bg-rose-950/60 border border-rose-500/60 space-y-2.5 text-xs">
+                <div className="font-black text-rose-200 flex items-center gap-1.5">
+                  <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+                  <span>እርግጠኛ ነዎት? ይህ ተግባር መለያዎንና መረጃዎን በቋሚነት ይሰርዛል (Cannot be undone).</span>
+                </div>
+                <div className="flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteOpen(false)}
+                    disabled={isDeletingAccount}
+                    className="px-3 py-1.5 rounded-lg bg-slate-800 text-slate-200 font-bold cursor-pointer"
+                  >
+                    ተመለስ
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleDeleteAccount}
+                    disabled={isDeletingAccount}
+                    className="px-3.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 disabled:opacity-60 text-white font-black cursor-pointer inline-flex items-center gap-1.5"
+                  >
+                    {isDeletingAccount ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
+                    <span>አዎ፣ በቋሚነት ሰርዝ</span>
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

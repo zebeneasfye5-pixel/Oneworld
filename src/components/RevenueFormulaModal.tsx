@@ -144,24 +144,24 @@ export const RevenueFormulaModal: React.FC<RevenueFormulaModalProps> = ({
           <div className="p-3.5 rounded-2xl bg-slate-950 border border-slate-800 space-y-1.5">
             <h5 className="font-black text-amber-300 flex items-center gap-1.5">
               <Zap className="w-4 h-4 shrink-0" />
-              <span>{isAm ? '4. 24/7 ፈጣን ክፍያ እና Co-Host Split' : '4. 24/7 Anytime Instant Payout & Co-Host Split'}</span>
+              <span>{isAm ? '4. 24/7 ጥያቄ (በ24 ሰዓት የሚከፈል) እና Co-Host Split' : '4. 24/7 Request · Paid Within 24h & Co-Host Split'}</span>
             </h5>
             <p className="text-[11px] text-slate-300 leading-relaxed">
               {isAm
-                ? '10,000 OWC የሞሉ ፈጣሪዎች በፈለጉት ቀንና ሰዓት (24/7 · በ24 ሰዓት 1 ጊዜ · እስከ 500,000 OWC) ማውጣትና ለረዳት አወያይ/ተርጓሚ (ለምሳሌ 50%/20%) ማካፈል ይችላሉ።'
-                : 'Creators with ≥ 10,000 OWC can withdraw anytime 24/7 (max 1x / 24h, daily limit 500,000 OWC) and optionally split creator payouts with Co-Hosts or Translators.'}
+                ? '10,000 OWC የሞሉ ፈጣሪዎች በፈለጉት ሰዓት ጥያቄ ያቀርባሉ (በ24 ሰዓት 1 ጊዜ · እስከ 500,000 OWC)፤ ክፍያው በ24 ሰዓት ተረጋግጦ ይከፈላል። የቦነስ ሳንቲሞች ለስጦታ ያገለግላሉ፣ ነገር ግን ወደ ገንዘብ አይቀየሩም።'
+                : 'Creators with ≥ 10,000 OWC may request payout 24/7 (max 1x / 24h, up to 500,000 OWC/day). Requests are verified and paid within 24 hours. Bonus coins are giftable but non-withdrawable.'}
             </p>
           </div>
         </div>
 
         {/* Rate Reference */}
-        <div className="p-3 rounded-xl bg-slate-900/80 border border-slate-800 flex items-center justify-center gap-2 text-[11px] font-bold text-amber-300">
+        <div className="p-3 rounded-xl bg-slate-900/80 border border-slate-800 flex items-center justify-center gap-2 text-[11px] font-bold text-amber-300 text-center">
           <Coins className="w-4 h-4 text-amber-400 shrink-0" />
           <span>
-            1,000 OWC = $1.00 USD = 120 ETB ·{' '}
+            1,000 OWC = $1.00 USD ·{' '}
             {isAm
-              ? '24/7 ፈጣን ክፍያ · ቢያንስ 10,000 / ከፍተኛ 500,000 OWC በ24 ሰዓት'
-              : '24/7 Instant Payout · Min 10,000 / Max 500,000 OWC per 24h'}
+              ? 'ያልተገደበ የ9-ቋንቋ ትርጉም · በ24 ሰዓት የተረጋገጠ ክፍያ (10,000–500,000 OWC)'
+              : 'Unlimited 9-Language Translation · 24h Verified Payout (10,000–500,000 OWC)'}
           </span>
         </div>
 

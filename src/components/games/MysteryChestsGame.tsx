@@ -23,11 +23,11 @@ export const MysteryChestsGame: React.FC<MysteryChestsGameProps> = ({
   const [lastWon, setLastWon] = useState<ChestReward | null>(null);
 
   const possibleRewards: ChestReward[] = [
-    { label: '500 ብር የወርቅ ካዝና', amount: 500, icon: '👑', isJackpot: true },
-    { label: '200 ብር የአልማዝ ሽልማት', amount: 200, icon: '💎' },
-    { label: '100 ብር የብር ሳንቲም', amount: 100, icon: '🪙' },
-    { label: '50 ብር የነፃ እድል', amount: 50, icon: '✨' },
-    { label: '25 ብር ጉርሻ', amount: 25, icon: '🎁' },
+    { label: '500 XP የወርቅ ካዝና', amount: 500, icon: '👑', isJackpot: true },
+    { label: '200 XP የአልማዝ ነጥብ', amount: 200, icon: '💎' },
+    { label: '100 XP የብር ኮከብ', amount: 100, icon: '🪙' },
+    { label: '50 XP የነፃ እድል', amount: 50, icon: '✨' },
+    { label: '25 XP ጉርሻ', amount: 25, icon: '🎁' }
   ];
 
   const handleOpenChest = (index: number) => {
@@ -67,7 +67,7 @@ export const MysteryChestsGame: React.FC<MysteryChestsGameProps> = ({
             የጥንታዊ ወርቅ ሚስጥር ሳጥኖች (Ancient Mystery Treasure Chests)
           </h3>
           <p className="text-xs text-slate-400">
-            ከ5ቱ ሚስጥራዊ የወርቅ ሳጥኖች አንዱን ይምረጡ፤ እስከ 500 ብር ጃክፖት ያሸንፉ!
+            ከ5ቱ ሚስጥራዊ ሳጥኖች አንዱን ይምረጡ — እስከ 500 ነፃ XP የመዝናኛ ነጥብ ያግኙ (እውነተኛ ገንዘብ አይደለም)!
           </p>
         </div>
 
@@ -118,7 +118,7 @@ export const MysteryChestsGame: React.FC<MysteryChestsGameProps> = ({
               {isThisOpened && lastWon && (
                 <div className="text-center animate-fadeIn">
                   <span className="text-xs font-black text-emerald-400 block">
-                    +{lastWon.amount} ብር
+                    +{lastWon.amount} XP
                   </span>
                   <span className="text-[10px] text-slate-400">{lastWon.label}</span>
                 </div>
@@ -134,7 +134,7 @@ export const MysteryChestsGame: React.FC<MysteryChestsGameProps> = ({
             🎉 እንኳን ደስ አለዎት! {lastWon.label} አግኝተዋል!
           </span>
           <p className="text-[11px] text-slate-300">
-            የ{lastWon.amount} ብር ሽልማት በቀጥታ ወደ ዋና ሂሳብዎ ተጨምሯል።
+            +{lastWon.amount} ነፃ XP የመዝናኛ ነጥብ ተመዝግቧል (እውነተኛ ገንዘብ አይደለም)።
           </p>
         </div>
       )}

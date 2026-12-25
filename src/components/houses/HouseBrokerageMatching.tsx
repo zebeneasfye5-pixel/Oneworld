@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { Compass, Search, Phone, Plus, MapPin, CheckCircle2, ShieldCheck } from 'lucide-react';
+import { Compass, Search, Phone, Plus, MapPin, CheckCircle2, ShieldCheck, AlertTriangle, Flag } from 'lucide-react';
 import confetti from 'canvas-confetti';
+import { getApiUrl } from '../../config/env';
 
 interface BrokerListing {
   id: string;
@@ -27,21 +28,21 @@ export const HouseBrokerageMatching: React.FC<HouseBrokerageMatchingProps> = ({ 
       title: 'ዘመናዊ ባለ 3 መኝታ ቪላ ቤት (አዲስ አበባ ቦሌ)',
       location: 'ቦሌ ሚካኤል፣ አዲስ አበባ',
       price: '18,500,000 ብር',
-      brokerOrOwner: 'አቶ ዘበነ (ቀጥታ ባለቤት - No Broker Fee)',
-      contactPhone: '0911234567',
+      brokerOrOwner: 'ናሙና ማስታወቂያ (Demo Listing)',
+      contactPhone: 'በአካል ያረጋግጡ (Demo)',
       isDirectDeal: true,
-      description: 'ካርታ ያለው፣ የውሃ ቦቴና የሶላር ኃይል የተገጠመለት አዲስ ቪላ ቤት።'
+      description: 'ካርታ ያለው፣ የውሃ ቦቴና የሶላር ኃይል የተገጠመለት ናሙና ቪላ ቤት ማስታወቂያ።'
     },
     {
       id: 'br-2',
       category: 'ተሽከርካሪ (መኪና)',
-      title: 'ቶዮታ ራቭ 4 ሞዴል 2024 (Toyota RAV4 Hybrid)',
+      title: 'ቶዮታ ራቭ 4 ሞዴል 2024 (ናሙና ማስታወቂያ)',
       location: 'ሳርቤት፣ አዲስ አበባ',
       price: '8,200,000 ብር',
-      brokerOrOwner: 'ታማኝ ደላላ ካሌብ',
-      contactPhone: '0922345678',
+      brokerOrOwner: 'ናሙና ማስታወቂያ (Demo Listing)',
+      contactPhone: 'በአካል ያረጋግጡ (Demo)',
       isDirectDeal: false,
-      description: 'ከጉምሩክ ቀረጥ ነፃ የወጣ ኤሌክትሪክ/ሃይብሪድ መኪና፤ ምንም እንከን የሌለው።'
+      description: 'የናሙና የተሽከርካሪ ማስታወቂያ — ከክፍያ በፊት ሰነድና ንብረት በአካል ያረጋግጡ።'
     }
   ]);
 
@@ -67,7 +68,7 @@ export const HouseBrokerageMatching: React.FC<HouseBrokerageMatchingProps> = ({ 
       location: newLocation.trim() || 'አዲስ አበባ',
       price: newPrice.trim() || 'በስምምነት',
       brokerOrOwner: isDirect ? 'እርስዎ (ቀጥታ ባለቤት)' : 'እርስዎ (ደላላ)',
-      contactPhone: newPhone.trim() || '0911234567',
+      contactPhone: newPhone.trim() || 'በመድረክ ውስጥ ያነጋግሩ',
       isDirectDeal: isDirect,
       description: 'በድለላና ፈላጊ/ተፈላጊ ቤት የተለጠፈ ማስታወቂያ'
     };
@@ -102,6 +103,14 @@ export const HouseBrokerageMatching: React.FC<HouseBrokerageMatchingProps> = ({ 
           <Plus className="w-4 h-4" />
           <span>ማስታወቂያ ለጥፍ (Post Deal)</span>
         </button>
+      </div>
+
+      {/* Anti-Scam Physical Verification Banner */}
+      <div className="p-4 rounded-2xl bg-amber-950/35 border border-amber-500/40 flex items-start gap-3 text-xs text-amber-100">
+        <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
+        <p className="leading-relaxed">
+          <strong className="text-amber-300">የደህንነት ማሳሰቢያ፡</strong> ማንኛውንም ቅድመ-ክፍያ ከመፈጸምዎ በፊት ንብረቱንና ህጋዊ ሰነዶችን (ካርታ/ሊብሬ) በአካል ያረጋግጡ። አጠራጣሪ ማስታወቂያ ካጋጠመዎት «ሪፖርት አድርግ» የሚለውን ይጫኑ።
+        </p>
       </div>
 
       {/* Inline Direct Contact Banner */}
@@ -169,17 +178,42 @@ export const HouseBrokerageMatching: React.FC<HouseBrokerageMatchingProps> = ({ 
                 <strong className="text-sm font-black text-emerald-400">{l.price}</strong>
               </div>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectedContact(l);
-                  onShowToast?.(`ከ${l.brokerOrOwner} ጋር ለመገናኘት ስልክ፡ ${l.contactPhone} ይደውሉ!`);
-                }}
-                className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-white font-bold rounded-xl text-xs flex items-center gap-1.5 cursor-pointer border border-slate-700"
-              >
-                <Phone className="w-3.5 h-3.5 text-emerald-400" />
-                <span>ቀጥታ ተገናኝ ({l.contactPhone})</span>
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      await fetch(getApiUrl('/api/safety/report'), {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                          targetId: l.id,
+                          targetName: l.title,
+                          reason: 'scam_fraud',
+                          context: 'HouseBrokerageMatching'
+                        })
+                      });
+                    } catch {}
+                    onShowToast?.('🚩 ማስታወቂያው ለአስተዳደር ግምገማ ሪፖርት ተደርጓል።');
+                  }}
+                  className="px-3 py-2 bg-rose-950/60 hover:bg-rose-900/60 text-rose-300 border border-rose-500/30 font-bold rounded-xl text-[11px] flex items-center gap-1 cursor-pointer"
+                  title="ሪፖርት አድርግ"
+                >
+                  <Flag className="w-3.5 h-3.5" />
+                  <span>ሪፖርት</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedContact(l);
+                    onShowToast?.(`ከ${l.brokerOrOwner} ጋር ለመገናኘት፡ ${l.contactPhone}`);
+                  }}
+                  className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-white font-bold rounded-xl text-xs flex items-center gap-1.5 cursor-pointer border border-slate-700"
+                >
+                  <Phone className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>ቀጥታ ተገናኝ</span>
+                </button>
+              </div>
             </div>
           </div>
         ))}
@@ -242,7 +276,7 @@ export const HouseBrokerageMatching: React.FC<HouseBrokerageMatchingProps> = ({ 
                 <label className="block text-xs font-semibold text-slate-300 mb-1">የስልክ ቁጥር</label>
                 <input
                   type="text"
-                  placeholder="0911234567"
+                  placeholder="09XXXXXXXX"
                   value={newPhone}
                   onChange={(e) => setNewPhone(e.target.value)}
                   className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500 font-mono"

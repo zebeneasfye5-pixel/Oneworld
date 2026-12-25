@@ -194,6 +194,18 @@ app.use((req: Request, res: Response, next: NextFunction) => {
   next();
 });
 
+// Configurable FX rate (defaults to 120 ETB per 1 USD -> 0.12 ETB per 1 OWC)
+function getEtbPerUsd(): number {
+  const n = Number(process.env.EXCHANGE_RATE_ETB_PER_USD);
+  return Number.isFinite(n) && n >= 10 && n <= 1000 ? n : 120;
+}
+function getEtbPerOwc(): number {
+  return getEtbPerUsd() / 1000;
+}
+function getSupportEmail(): string {
+  return String(process.env.SUPPORT_EMAIL || process.env.VITE_SUPPORT_EMAIL || 'support@oneworld.org').trim();
+}
+
 // Enable CORS with credentials support for Vercel frontend, Render backend, Telegram/IMO WebViews, and mobile apps
 const configuredAllowedOrigins = String(process.env.ALLOWED_ORIGINS || '')
   .split(',')
@@ -201,18 +213,23 @@ const configuredAllowedOrigins = String(process.env.ALLOWED_ORIGINS || '')
   .filter(Boolean);
 
 function isOriginAllowed(origin: string): boolean {
-  if (configuredAllowedOrigins.length === 0) return true;
+  const isProd = String(process.env.NODE_ENV || '').toLowerCase() === 'production';
   if (configuredAllowedOrigins.includes('*') || configuredAllowedOrigins.includes(origin)) return true;
+  if (configuredAllowedOrigins.length === 0) return !isProd;
   try {
     const host = new URL(origin).hostname.toLowerCase();
-    if (
-      host.endsWith('.vercel.app') ||
-      host.endsWith('.onrender.com') ||
-      host.endsWith('.run.app') ||
-      host === 'localhost' ||
-      host === '127.0.0.1'
-    ) {
-      return true;
+    if (!isProd) {
+      if (
+        host === 'localhost' ||
+        host === '127.0.0.1' ||
+        host.endsWith('.vercel.app') ||
+        host.endsWith('.onrender.com') ||
+        host.endsWith('.run.app')
+      ) {
+        return true;
+      }
+    } else if (host === 'localhost' || host === '127.0.0.1') {
+      return false;
     }
   } catch {}
   return false;
@@ -236,7 +253,7 @@ app.use((req: Request, res: Response, next: NextFunction) => {
   next();
 });
 
-// Rate Limiting for Auth, Payments, Wallet, and AI endpoints
+// Rate Limiting for Auth, Payments, Wallet, AI, and Translation burst protection
 const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: 60,
@@ -261,10 +278,24 @@ const aiLimiter = rateLimit({
   message: { error: 'AI rate limit reached. Please slow down.' }
 });
 
+// Live 9-language translation remains 100% UNLIMITED (no login gate, no daily minute cap).
+// Generous burst limiter only protects against automated scraping floods.
+const translateLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 600,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many rapid translation requests. Please pause briefly and try again.' }
+});
+
 app.use('/api/auth', authLimiter);
 app.use('/api/payments', paymentsLimiter);
 app.use('/api/wallet', paymentsLimiter);
 app.use('/api/ai', aiLimiter);
+app.use('/api/translate', translateLimiter);
+app.use('/api/translate-batch', translateLimiter);
+app.use('/api/tts', translateLimiter);
+app.use('/api/transcribe', translateLimiter);
 
 // ---------------------------------------------------------------------------
 // PostgreSQL Persistence (Primary when DATABASE_URL is set) with JSON Fallback
@@ -305,6 +336,7 @@ interface StoredUser {
   balanceETB?: number;
   balanceUSD?: number;
   balanceOWC?: number;
+  bonusOWC?: number;
   earnedGiftOWC?: number;
   vipTier?: 'free' | 'plus' | 'vip';
   vipExpiresAt?: string | null;
@@ -379,6 +411,23 @@ interface StoredSupportTicket {
   createdAt: string;
 }
 
+interface StoredPendingPayout {
+  txId: string;
+  userKey: string;
+  coinsOWC: number;
+  grossETB: number;
+  creatorShareETB: number;
+  creatorPercent: number;
+  method: 'telebirr' | 'ethiopian_bank' | 'payoneer';
+  accountDetail: string;
+  currency: string;
+  status: 'PROCESSING' | 'APPROVED' | 'REJECTED';
+  createdAt: string;
+  decidedAt?: string;
+  payoutRef?: string;
+  note?: string;
+}
+
 interface StoredSafetyReport {
   id: string;
   targetId: string;
@@ -400,6 +449,8 @@ interface PersistentStore {
   auditTransactions: StoredAuditTx[];
   pendingP2pOrders: Record<string, StoredPendingP2pOrder>;
   pendingGatewayOrders: Record<string, StoredPendingGatewayOrder>;
+  pendingPayouts: Record<string, StoredPendingPayout>;
+  userBlocks: Record<string, string[]>;
   builderReserveETB: number;
   pendingPaymentRefs: Record<string, string>;
   supportTickets: StoredSupportTicket[];
@@ -416,6 +467,8 @@ function loadStore(): PersistentStore {
     auditTransactions: [],
     pendingP2pOrders: {},
     pendingGatewayOrders: {},
+    pendingPayouts: {},
+    userBlocks: {},
     builderReserveETB: 0,
     pendingPaymentRefs: {},
     supportTickets: [],
@@ -437,6 +490,8 @@ function loadStore(): PersistentStore {
         auditTransactions: Array.isArray(parsed.auditTransactions) ? parsed.auditTransactions : [],
         pendingP2pOrders: parsed.pendingP2pOrders || {},
         pendingGatewayOrders: parsed.pendingGatewayOrders || {},
+        pendingPayouts: parsed.pendingPayouts || {},
+        userBlocks: parsed.userBlocks || {},
         builderReserveETB: Number(parsed.builderReserveETB) || 0,
         pendingPaymentRefs: parsed.pendingPaymentRefs || {},
         supportTickets: Array.isArray(parsed.supportTickets) ? parsed.supportTickets : [],
@@ -491,6 +546,7 @@ async function initDatabase(): Promise<void> {
       );
     `);
     await dbPool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS balance_owc INTEGER NOT NULL DEFAULT 0;`);
+    await dbPool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS bonus_owc INTEGER NOT NULL DEFAULT 0;`);
     await dbPool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS earned_gift_owc INTEGER NOT NULL DEFAULT 0;`);
     await dbPool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS vip_tier TEXT NOT NULL DEFAULT 'free';`);
     await dbPool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS vip_expires_at TIMESTAMPTZ;`);
@@ -642,6 +698,32 @@ async function initDatabase(): Promise<void> {
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
     `);
+    await dbPool.query(`
+      CREATE TABLE IF NOT EXISTS pending_payouts (
+        tx_id TEXT PRIMARY KEY,
+        user_key TEXT NOT NULL,
+        coins_owc INTEGER NOT NULL,
+        gross_etb DOUBLE PRECISION NOT NULL,
+        creator_share_etb DOUBLE PRECISION NOT NULL,
+        creator_percent INTEGER NOT NULL DEFAULT 70,
+        method TEXT NOT NULL,
+        account_detail TEXT NOT NULL,
+        currency TEXT NOT NULL DEFAULT 'ETB',
+        status TEXT NOT NULL DEFAULT 'PROCESSING',
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        decided_at TIMESTAMPTZ,
+        payout_ref TEXT,
+        note TEXT
+      );
+    `);
+    await dbPool.query(`
+      CREATE TABLE IF NOT EXISTS user_blocks (
+        blocker_key TEXT NOT NULL,
+        blocked_id TEXT NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        PRIMARY KEY (blocker_key, blocked_id)
+      );
+    `);
     dbReady = true;
     console.log('[PostgreSQL] Connected with SSL and ensured all application tables exist.');
   } catch (err: any) {
@@ -666,6 +748,7 @@ interface WalletState {
   balanceETB: number;
   balanceUSD: number;
   balanceOWC: number;
+  bonusOWC: number;
   earnedGiftOWC: number;
   vipTier: 'free' | 'plus' | 'vip';
   vipExpiresAt: string | null;
@@ -1310,6 +1393,230 @@ async function repoGetPendingP2pOrders(): Promise<StoredPendingP2pOrder[]> {
     .slice(0, 100);
 }
 
+async function repoSavePendingPayout(payout: StoredPendingPayout): Promise<void> {
+  if (dbReady && dbPool) {
+    await dbPool.query(
+      `INSERT INTO pending_payouts (tx_id, user_key, coins_owc, gross_etb, creator_share_etb, creator_percent, method, account_detail, currency, status, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+       ON CONFLICT (tx_id) DO NOTHING`,
+      [
+        payout.txId,
+        payout.userKey,
+        payout.coinsOWC,
+        payout.grossETB,
+        payout.creatorShareETB,
+        payout.creatorPercent,
+        payout.method,
+        payout.accountDetail,
+        payout.currency,
+        payout.status,
+        payout.createdAt
+      ]
+    );
+    return;
+  }
+  store.pendingPayouts[payout.txId] = payout;
+  schedulePersist();
+}
+
+async function repoGetPendingPayouts(): Promise<StoredPendingPayout[]> {
+  if (dbReady && dbPool) {
+    const res = await dbPool.query(
+      `SELECT tx_id AS "txId", user_key AS "userKey", coins_owc AS "coinsOWC",
+              gross_etb AS "grossETB", creator_share_etb AS "creatorShareETB",
+              creator_percent AS "creatorPercent", method, account_detail AS "accountDetail",
+              currency, status, created_at AS "createdAt", decided_at AS "decidedAt",
+              payout_ref AS "payoutRef", note
+       FROM pending_payouts
+       ORDER BY created_at DESC
+       LIMIT 100`
+    );
+    return res.rows.map((r) => ({
+      ...r,
+      createdAt: r.createdAt ? new Date(r.createdAt).toISOString() : new Date().toISOString(),
+      decidedAt: r.decidedAt ? new Date(r.decidedAt).toISOString() : undefined
+    })) as StoredPendingPayout[];
+  }
+  return Object.values(store.pendingPayouts)
+    .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''))
+    .slice(0, 100);
+}
+
+async function repoProcessPayoutDecision(
+  txId: string,
+  decision: 'approve' | 'reject',
+  payoutRef?: string,
+  note?: string
+): Promise<{ ok: true; payout: StoredPendingPayout } | { ok: false; status: number; error: string }> {
+  const cleanRef = payoutRef ? String(payoutRef).trim().slice(0, 80) : undefined;
+  const cleanNote = note ? String(note).trim().slice(0, 200) : undefined;
+  const decidedAt = new Date().toISOString();
+
+  if (dbReady && dbPool) {
+    const client = await dbPool.connect();
+    try {
+      await client.query('BEGIN');
+      const pRes = await client.query(
+        `SELECT tx_id AS "txId", user_key AS "userKey", coins_owc AS "coinsOWC",
+                gross_etb AS "grossETB", creator_share_etb AS "creatorShareETB",
+                creator_percent AS "creatorPercent", method, account_detail AS "accountDetail",
+                currency, status, created_at AS "createdAt"
+         FROM pending_payouts WHERE tx_id = $1 FOR UPDATE`,
+        [txId]
+      );
+      if (pRes.rows.length === 0) {
+        await client.query('ROLLBACK');
+        return { ok: false, status: 404, error: 'Payout request not found.' };
+      }
+      const p = pRes.rows[0] as StoredPendingPayout;
+      if (p.status !== 'PROCESSING') {
+        await client.query('ROLLBACK');
+        return { ok: false, status: 409, error: 'Payout request has already been processed.' };
+      }
+      const nextStatus = decision === 'approve' ? 'APPROVED' : 'REJECTED';
+      await client.query(
+        `UPDATE pending_payouts SET status = $1, decided_at = $2, payout_ref = $3, note = $4 WHERE tx_id = $5`,
+        [nextStatus, decidedAt, cleanRef || null, cleanNote || null, txId]
+      );
+      await client.query(
+        `UPDATE audit_transactions SET status = $1 WHERE id = $2`,
+        [decision === 'approve' ? 'SETTLED' : 'REJECTED', txId]
+      );
+      if (decision === 'reject') {
+        await client.query(
+          `UPDATE users SET earned_gift_owc = earned_gift_owc + $1 WHERE phone_number = $2`,
+          [p.coinsOWC, p.userKey]
+        );
+        await client.query(`DELETE FROM creator_withdrawals WHERE id = $1`, [txId]);
+      }
+      await client.query('COMMIT');
+      return {
+        ok: true,
+        payout: { ...p, status: nextStatus, decidedAt, payoutRef: cleanRef, note: cleanNote }
+      };
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  const p = store.pendingPayouts[txId];
+  if (!p) return { ok: false, status: 404, error: 'Payout request not found.' };
+  if (p.status !== 'PROCESSING') {
+    return { ok: false, status: 409, error: 'Payout request has already been processed.' };
+  }
+  p.status = decision === 'approve' ? 'APPROVED' : 'REJECTED';
+  p.decidedAt = decidedAt;
+  if (cleanRef) p.payoutRef = cleanRef;
+  if (cleanNote) p.note = cleanNote;
+  const tx = store.auditTransactions.find((t) => t.id === txId);
+  if (tx) tx.status = decision === 'approve' ? 'SETTLED' : 'REJECTED';
+  if (decision === 'reject') {
+    const u = store.users[p.userKey];
+    if (u) {
+      u.earnedGiftOWC = (Number(u.earnedGiftOWC) || 0) + p.coinsOWC;
+      u.creatorWithdrawals = (u.creatorWithdrawals || []).filter((w) => w.id !== txId);
+    }
+  }
+  schedulePersist();
+  return { ok: true, payout: p };
+}
+
+async function repoGetSafetyReports(limit = 100): Promise<StoredSafetyReport[]> {
+  if (dbReady && dbPool) {
+    const res = await dbPool.query(
+      `SELECT id, target_id AS "targetId", target_name AS "targetName", reason, details, context, room_id AS "roomId", reporter_id AS "reporterId", created_at AS "createdAt"
+       FROM safety_reports ORDER BY created_at DESC LIMIT $1`,
+      [limit]
+    );
+    return res.rows.map((r) => ({
+      ...r,
+      createdAt: r.createdAt ? new Date(r.createdAt).toISOString() : new Date().toISOString()
+    })) as StoredSafetyReport[];
+  }
+  return store.safetyReports.slice(0, limit);
+}
+
+async function repoGetSupportTickets(limit = 100): Promise<StoredSupportTicket[]> {
+  if (dbReady && dbPool) {
+    const res = await dbPool.query(
+      `SELECT id, category, contact, user_name AS "userName", message, created_at AS "createdAt"
+       FROM support_tickets ORDER BY created_at DESC LIMIT $1`,
+      [limit]
+    );
+    return res.rows.map((r) => ({
+      ...r,
+      createdAt: r.createdAt ? new Date(r.createdAt).toISOString() : new Date().toISOString()
+    })) as StoredSupportTicket[];
+  }
+  return store.supportTickets.slice(0, limit);
+}
+
+async function repoGetUserBlocks(userKey: string): Promise<string[]> {
+  if (dbReady && dbPool) {
+    const res = await dbPool.query(`SELECT blocked_id FROM user_blocks WHERE blocker_key = $1 ORDER BY created_at DESC`, [userKey]);
+    return res.rows.map((r) => String(r.blocked_id));
+  }
+  return store.userBlocks[userKey] ? [...store.userBlocks[userKey]] : [];
+}
+
+async function repoAddUserBlock(userKey: string, blockedId: string): Promise<string[]> {
+  const clean = String(blockedId || '').trim().slice(0, 120);
+  if (!clean) return repoGetUserBlocks(userKey);
+  if (dbReady && dbPool) {
+    await dbPool.query(
+      `INSERT INTO user_blocks (blocker_key, blocked_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
+      [userKey, clean]
+    );
+    return repoGetUserBlocks(userKey);
+  }
+  const cur = new Set(store.userBlocks[userKey] || []);
+  cur.add(clean);
+  store.userBlocks[userKey] = Array.from(cur).slice(0, 200);
+  schedulePersist();
+  return [...store.userBlocks[userKey]];
+}
+
+async function repoRemoveUserBlock(userKey: string, blockedId: string): Promise<string[]> {
+  const clean = String(blockedId || '').trim().slice(0, 120);
+  if (dbReady && dbPool) {
+    await dbPool.query(`DELETE FROM user_blocks WHERE blocker_key = $1 AND blocked_id = $2`, [userKey, clean]);
+    return repoGetUserBlocks(userKey);
+  }
+  store.userBlocks[userKey] = (store.userBlocks[userKey] || []).filter((id) => id !== clean);
+  schedulePersist();
+  return [...store.userBlocks[userKey]];
+}
+
+async function repoDeleteUserAccount(userKey: string): Promise<boolean> {
+  if (dbReady && dbPool) {
+    const client = await dbPool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query(`DELETE FROM sessions WHERE user_key = $1`, [userKey]);
+      await client.query(`DELETE FROM user_blocks WHERE blocker_key = $1`, [userKey]);
+      const del = await client.query(`DELETE FROM users WHERE phone_number = $1`, [userKey]);
+      await client.query('COMMIT');
+      return (del.rowCount || 0) > 0;
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+  const existed = Boolean(store.users[userKey]);
+  delete store.users[userKey];
+  delete store.userBlocks[userKey];
+  for (const [tok, sess] of Object.entries(store.sessions)) {
+    if (sess.userKey === userKey) delete store.sessions[tok];
+  }
+  schedulePersist();
+  return existed;
+}
+
 async function repoSavePendingGatewayOrder(order: StoredPendingGatewayOrder): Promise<void> {
   if (dbReady && dbPool) {
     await dbPool.query(
@@ -1371,10 +1678,11 @@ async function repoMarkGatewayOrderSettled(orderId: string): Promise<boolean> {
 }
 
 async function repoGetWallet(userKey: string): Promise<WalletState> {
+  const etbPerOwc = getEtbPerOwc();
   if (dbReady && dbPool) {
     const [uRes, tRes] = await Promise.all([
       dbPool.query(
-        `SELECT profile_json, balance_etb, balance_usd, balance_owc, earned_gift_owc, vip_tier, vip_expires_at, royalty_points, referral_code, referred_by, referral_bound_at, referral_earnings_owc, referred_users_count, auto_payout_enabled, auto_payout_method, auto_payout_account FROM users WHERE phone_number = $1 LIMIT 1`,
+        `SELECT profile_json, balance_etb, balance_usd, balance_owc, bonus_owc, earned_gift_owc, vip_tier, vip_expires_at, royalty_points, referral_code, referred_by, referral_bound_at, referral_earnings_owc, referred_users_count, auto_payout_enabled, auto_payout_method, auto_payout_account FROM users WHERE phone_number = $1 LIMIT 1`,
         [userKey]
       ),
       dbPool.query(`SELECT builder_reserve_etb FROM platform_treasury WHERE id = 'sovereign' LIMIT 1`)
@@ -1385,13 +1693,15 @@ async function repoGetWallet(userKey: string): Promise<WalletState> {
     const balanceOWC =
       typeof uRow.balance_owc === 'number' && (uRow.balance_owc > 0 || balanceETB === 0)
         ? uRow.balance_owc
-        : Math.round(balanceETB / 0.12);
+        : Math.round(balanceETB / etbPerOwc);
+    const bonusOWC = Math.max(0, Math.min(balanceOWC, Number(uRow.bonus_owc) || 0));
     const earnedGiftOWC = Number(uRow.earned_gift_owc) || 0;
     const vipTier = (uRow.vip_tier as 'free' | 'plus' | 'vip') || 'free';
     return {
       balanceETB,
       balanceUSD: Number(uRow.balance_usd) || Number((balanceOWC / 1000).toFixed(2)),
       balanceOWC,
+      bonusOWC,
       earnedGiftOWC,
       vipTier,
       vipExpiresAt: uRow.vip_expires_at ? new Date(uRow.vip_expires_at).toISOString() : null,
@@ -1418,13 +1728,15 @@ async function repoGetWallet(userKey: string): Promise<WalletState> {
   const balanceOWC =
     typeof u?.balanceOWC === 'number'
       ? u.balanceOWC
-      : Math.round(balanceETB / 0.12);
+      : Math.round(balanceETB / etbPerOwc);
+  const bonusOWC = Math.max(0, Math.min(balanceOWC, Number(u?.bonusOWC) || 0));
   const earnedGiftOWC = Number(u?.earnedGiftOWC) || 0;
   const vipTier = u?.vipTier || 'free';
   return {
     balanceETB,
     balanceUSD: Number(u?.balanceUSD) || Number((balanceOWC / 1000).toFixed(2)),
     balanceOWC,
+    bonusOWC,
     earnedGiftOWC,
     vipTier,
     vipExpiresAt: u?.vipExpiresAt || null,
@@ -1460,11 +1772,12 @@ type WalletTxType =
   | 'add_royalty'
   | 'convert_royalties';
 
-const AUTHORITATIVE_COIN_PACKAGES: Record<string, { totalCoins: number; priceETB: number; priceUSD: number; label: string }> = {
-  starter: { totalCoins: 1000, priceETB: 120, priceUSD: 1.0, label: 'Starter (1,000 OWC)' },
-  popular: { totalCoins: 5500, priceETB: 600, priceUSD: 5.0, label: 'Popular (5,500 OWC +500 Bonus)' },
-  pro: { totalCoins: 12000, priceETB: 1200, priceUSD: 10.0, label: 'Pro (12,000 OWC +2,000 Bonus)' },
-  royal: { totalCoins: 65000, priceETB: 6000, priceUSD: 50.0, label: 'Royal (65,000 OWC +15,000 Bonus)' }
+// Bonus coins are tracked separately and are strictly non-withdrawable when gifted (eliminates cashout arbitrage).
+const AUTHORITATIVE_COIN_PACKAGES: Record<string, { baseCoins: number; bonusCoins: number; totalCoins: number; priceETB: number; priceUSD: number; label: string }> = {
+  starter: { baseCoins: 1000, bonusCoins: 0, totalCoins: 1000, priceETB: 120, priceUSD: 1.0, label: 'Starter (1,000 OWC)' },
+  popular: { baseCoins: 5000, bonusCoins: 500, totalCoins: 5500, priceETB: 600, priceUSD: 5.0, label: 'Popular (5,000 OWC +500 Bonus)' },
+  pro: { baseCoins: 10000, bonusCoins: 2000, totalCoins: 12000, priceETB: 1200, priceUSD: 10.0, label: 'Pro (10,000 OWC +2,000 Bonus)' },
+  royal: { baseCoins: 50000, bonusCoins: 15000, totalCoins: 65000, priceETB: 6000, priceUSD: 50.0, label: 'Royal (50,000 OWC +15,000 Bonus)' }
 };
 
 const AUTHORITATIVE_VIP_PLANS: Record<'plus' | 'vip', { vipTier: 'plus' | 'vip'; priceETB: number; priceUSD: number; label: string }> = {
@@ -1513,7 +1826,7 @@ async function repoApplyWalletTransaction(params: {
     try {
       await client.query('BEGIN');
       const uRes = await client.query(
-        `SELECT profile_json, balance_etb, balance_usd, balance_owc, earned_gift_owc, vip_tier, vip_expires_at, royalty_points, referral_code, referred_by, referral_bound_at, referral_earnings_owc, referred_users_count, auto_payout_enabled, auto_payout_method, auto_payout_account FROM users WHERE phone_number = $1 FOR UPDATE`,
+        `SELECT profile_json, balance_etb, balance_usd, balance_owc, bonus_owc, earned_gift_owc, vip_tier, vip_expires_at, royalty_points, referral_code, referred_by, referral_bound_at, referral_earnings_owc, referred_users_count, auto_payout_enabled, auto_payout_method, auto_payout_account FROM users WHERE phone_number = $1 FOR UPDATE`,
         [userKey]
       );
       if (uRes.rows.length === 0) {
@@ -1538,11 +1851,13 @@ async function repoApplyWalletTransaction(params: {
       }
 
       const row = uRes.rows[0];
+      const etbPerOwc = getEtbPerOwc();
       let balanceETB = Number(row.balance_etb) || 0;
       let balanceOWC =
         typeof row.balance_owc === 'number' && (row.balance_owc > 0 || balanceETB === 0)
           ? Number(row.balance_owc)
-          : Math.round(balanceETB / 0.12);
+          : Math.round(balanceETB / etbPerOwc);
+      let bonusOWC = Math.max(0, Math.min(balanceOWC, Number(row.bonus_owc) || 0));
       let balanceUSD = Number((balanceOWC / 1000).toFixed(2));
       let earnedGiftOWC = Number(row.earned_gift_owc) || 0;
       let vipTier: 'free' | 'plus' | 'vip' = (row.vip_tier as any) || 'free';
@@ -1613,13 +1928,15 @@ async function repoApplyWalletTransaction(params: {
         case 'buy_coins': {
           const pkg = params.packageId ? AUTHORITATIVE_COIN_PACKAGES[params.packageId] : undefined;
           const addedCoins = pkg ? pkg.totalCoins : coinsReq;
-          const paidETB = pkg ? pkg.priceETB : Math.round(addedCoins * 0.12);
+          const addedBonus = pkg ? pkg.bonusCoins : 0;
+          const paidETB = pkg ? pkg.priceETB : Math.round(addedCoins * etbPerOwc);
           if (addedCoins <= 0 || addedCoins > 10_000_000) {
             await client.query('ROLLBACK');
             return { ok: false, status: 400, error: 'Invalid coin package.' };
           }
           balanceOWC += addedCoins;
-          balanceETB = Math.round(balanceOWC * 0.12);
+          bonusOWC += addedBonus;
+          balanceETB = Math.round(balanceOWC * etbPerOwc);
           balanceUSD = Number((balanceOWC / 1000).toFixed(2));
           auditGross = paidETB;
           memberShareETB = Math.round(paidETB * 0.70);
@@ -1745,8 +2062,10 @@ async function repoApplyWalletTransaction(params: {
             await client.query('ROLLBACK');
             return { ok: false, status: 409, error: 'በቂ OWC ሳንቲም የለዎትም (Insufficient OWC balance).' };
           }
+          const bonusSpent = Math.min(bonusOWC, owcCost);
+          bonusOWC -= bonusSpent;
           balanceOWC = Math.max(0, balanceOWC - owcCost);
-          balanceETB = Math.round(balanceOWC * 0.12);
+          balanceETB = Math.round(balanceOWC * etbPerOwc);
           balanceUSD = Number((balanceOWC / 1000).toFixed(2));
           if (type === 'gift') {
             auditGross = Math.max(1, Math.round(owcCost * 0.12));
@@ -1811,8 +2130,8 @@ async function repoApplyWalletTransaction(params: {
       }
 
       await client.query(
-        `UPDATE users SET balance_etb = $1, balance_usd = $2, balance_owc = $3, earned_gift_owc = $4, vip_tier = $5, vip_expires_at = $6, royalty_points = $7 WHERE phone_number = $8`,
-        [balanceETB, balanceUSD, balanceOWC, earnedGiftOWC, vipTier, vipExpiresAt, royaltyPoints, userKey]
+        `UPDATE users SET balance_etb = $1, balance_usd = $2, balance_owc = $3, bonus_owc = $4, earned_gift_owc = $5, vip_tier = $6, vip_expires_at = $7, royalty_points = $8 WHERE phone_number = $9`,
+        [balanceETB, balanceUSD, balanceOWC, bonusOWC, earnedGiftOWC, vipTier, vipExpiresAt, royaltyPoints, userKey]
       );
 
       let builderReserveETB = 0;
@@ -1843,7 +2162,7 @@ async function repoApplyWalletTransaction(params: {
           memberShareETB,
           bankReserveETB,
           developerShareETB,
-          status: 'SETTLED'
+          status: type === 'creator_withdraw' ? 'PROCESSING' : 'SETTLED'
         };
         if (params.allowSettleProcessing) {
           await client.query(
@@ -1896,6 +2215,7 @@ async function repoApplyWalletTransaction(params: {
           balanceETB,
           balanceUSD,
           balanceOWC,
+          bonusOWC,
           earnedGiftOWC,
           vipTier,
           vipExpiresAt,
@@ -1947,11 +2267,13 @@ async function repoApplyWalletTransaction(params: {
     }
   }
 
+  const etbPerOwc = getEtbPerOwc();
   let balanceETB = Number(u.balanceETB) || 0;
   let balanceOWC =
     typeof u.balanceOWC === 'number'
       ? Number(u.balanceOWC)
-      : Math.round(balanceETB / 0.12);
+      : Math.round(balanceETB / etbPerOwc);
+  let bonusOWC = Math.max(0, Math.min(balanceOWC, Number(u.bonusOWC) || 0));
   let balanceUSD = Number((balanceOWC / 1000).toFixed(2));
   let earnedGiftOWC = Number(u.earnedGiftOWC) || 0;
   let vipTier: 'free' | 'plus' | 'vip' = u.vipTier || 'free';
@@ -1979,10 +2301,10 @@ async function repoApplyWalletTransaction(params: {
     const refUser = store.users[refKey];
     if (!refUser) return;
     const refBonusETB = Math.round(paidETB * 0.05);
-    const refBonusOWC = Math.max(1, Math.round(refBonusETB / 0.12));
+    const refBonusOWC = Math.max(1, Math.round(refBonusETB / etbPerOwc));
     const nextRefOWC = (Number(refUser.balanceOWC) || 0) + refBonusOWC;
     refUser.balanceOWC = nextRefOWC;
-    refUser.balanceETB = Math.round(nextRefOWC * 0.12);
+    refUser.balanceETB = Math.round(nextRefOWC * etbPerOwc);
     refUser.balanceUSD = Number((nextRefOWC / 1000).toFixed(2));
     refUser.referralEarningsOWC = (Number(refUser.referralEarningsOWC) || 0) + refBonusOWC;
     if (developerShareETB >= refBonusETB) {
@@ -1998,21 +2320,23 @@ async function repoApplyWalletTransaction(params: {
   switch (type) {
     case 'deposit': {
       if (gross <= 0) return { ok: false, status: 400, error: 'Deposit amount must be positive.' };
-      const addedOWC = coinsReq > 0 ? coinsReq : Math.round(gross / 0.12);
+      const addedOWC = coinsReq > 0 ? coinsReq : Math.round(gross / etbPerOwc);
       balanceOWC += addedOWC;
-      balanceETB = Math.round(balanceOWC * 0.12);
+      balanceETB = Math.round(balanceOWC * etbPerOwc);
       balanceUSD = Number((balanceOWC / 1000).toFixed(2));
       break;
     }
     case 'buy_coins': {
       const pkg = params.packageId ? AUTHORITATIVE_COIN_PACKAGES[params.packageId] : undefined;
       const addedCoins = pkg ? pkg.totalCoins : coinsReq;
-      const paidETB = pkg ? pkg.priceETB : Math.round(addedCoins * 0.12);
+      const addedBonus = pkg ? pkg.bonusCoins : 0;
+      const paidETB = pkg ? pkg.priceETB : Math.round(addedCoins * etbPerOwc);
       if (addedCoins <= 0 || addedCoins > 10_000_000) {
         return { ok: false, status: 400, error: 'Invalid coin package.' };
       }
       balanceOWC += addedCoins;
-      balanceETB = Math.round(balanceOWC * 0.12);
+      bonusOWC += addedBonus;
+      balanceETB = Math.round(balanceOWC * etbPerOwc);
       balanceUSD = Number((balanceOWC / 1000).toFixed(2));
       auditGross = paidETB;
       memberShareETB = Math.round(paidETB * 0.70);
@@ -2119,11 +2443,13 @@ async function repoApplyWalletTransaction(params: {
       if (balanceOWC < owcCost && balanceETB < gross) {
         return { ok: false, status: 409, error: 'በቂ OWC ሳንቲም የለዎትም (Insufficient OWC balance).' };
       }
+      const bonusSpentJson = Math.min(bonusOWC, owcCost);
+      bonusOWC -= bonusSpentJson;
       balanceOWC = Math.max(0, balanceOWC - owcCost);
-      balanceETB = Math.round(balanceOWC * 0.12);
+      balanceETB = Math.round(balanceOWC * etbPerOwc);
       balanceUSD = Number((balanceOWC / 1000).toFixed(2));
       if (type === 'gift') {
-        auditGross = Math.max(1, Math.round(owcCost * 0.12));
+        auditGross = Math.max(1, Math.round(owcCost * etbPerOwc));
         memberShareETB = Math.round(auditGross * 0.70);
         bankReserveETB = Math.round(auditGross * 0.15);
         developerShareETB = Math.round(auditGross * 0.15);
@@ -2132,24 +2458,25 @@ async function repoApplyWalletTransaction(params: {
     }
     case 'credit_split': {
       if (gross <= 0) return { ok: false, status: 400, error: 'Credit amount must be positive.' };
-      const addedCoins = Math.round(memberShareETB / 0.12);
+      const addedCoins = Math.round(memberShareETB / etbPerOwc);
       balanceOWC += addedCoins;
-      balanceETB = Math.round(balanceOWC * 0.12);
+      balanceETB = Math.round(balanceOWC * etbPerOwc);
       balanceUSD = Number((balanceOWC / 1000).toFixed(2));
       break;
     }
     case 'add_royalty': {
       if (pts <= 0 || pts > 10000) return { ok: false, status: 400, error: 'Invalid royalty points amount.' };
-      const bonusOWC = Math.round(pts * 0.70);
+      const bonusOWCAdd = Math.round(pts * 0.70);
       royaltyPoints += pts;
-      balanceOWC += bonusOWC;
-      balanceETB = Math.round(balanceOWC * 0.12);
+      balanceOWC += bonusOWCAdd;
+      bonusOWC += bonusOWCAdd;
+      balanceETB = Math.round(balanceOWC * etbPerOwc);
       balanceUSD = Number((balanceOWC / 1000).toFixed(2));
       auditGross = pts;
-      memberShareETB = bonusOWC;
+      memberShareETB = bonusOWCAdd;
       bankReserveETB = Math.round(pts * 0.15);
       developerShareETB = Math.round(pts * 0.15);
-      createAudit = bonusOWC > 0;
+      createAudit = bonusOWCAdd > 0;
       break;
     }
     case 'convert_royalties':
@@ -2157,7 +2484,8 @@ async function repoApplyWalletTransaction(params: {
       if (royaltyPoints < pts) return { ok: false, status: 409, error: 'በቂ የሮያሊቲ ነጥብ የለዎትም።' };
       royaltyPoints -= pts;
       balanceOWC += pts;
-      balanceETB = Math.round(balanceOWC * 0.12);
+      bonusOWC += pts;
+      balanceETB = Math.round(balanceOWC * etbPerOwc);
       balanceUSD = Number((balanceOWC / 1000).toFixed(2));
       createAudit = false;
       developerShareETB = 0;
@@ -2169,6 +2497,7 @@ async function repoApplyWalletTransaction(params: {
   u.balanceETB = balanceETB;
   u.balanceUSD = balanceUSD;
   u.balanceOWC = balanceOWC;
+  u.bonusOWC = bonusOWC;
   u.earnedGiftOWC = earnedGiftOWC;
   u.vipTier = vipTier;
   u.vipExpiresAt = vipExpiresAt;
@@ -2188,7 +2517,7 @@ async function repoApplyWalletTransaction(params: {
       memberShareETB,
       bankReserveETB,
       developerShareETB,
-      status: 'SETTLED'
+      status: type === 'creator_withdraw' ? 'PROCESSING' : 'SETTLED'
     };
     if (existingJsonTx && params.allowSettleProcessing) {
       Object.assign(existingJsonTx, transaction);
@@ -2203,6 +2532,7 @@ async function repoApplyWalletTransaction(params: {
       balanceETB,
       balanceUSD,
       balanceOWC,
+      bonusOWC,
       earnedGiftOWC,
       vipTier,
       vipExpiresAt,
@@ -3597,15 +3927,18 @@ app.post('/api/auth/send-otp', async (req: Request, res: Response) => {
     }
 
     const isProd = String(process.env.NODE_ENV || '').toLowerCase() === 'production';
-    if (!smsResult.configured || !isProd) {
+    if (!isProd && !smsResult.configured) {
       return res.json({
         ok: true,
         devOtp: code,
         provider: 'dev',
         expiresInSeconds: Math.round(OTP_TTL_MS / 1000),
-        notice: smsResult.configured
-          ? 'Development fallback OTP active.'
-          : 'SMS API not configured; using test OTP mode.'
+        notice: 'Development test OTP active.'
+      });
+    }
+    if (isProd && !smsResult.configured) {
+      return res.status(503).json({
+        error: 'የSMS ማረጋገጫ አገልግሎት ገና አልተዋቀረም። እባክዎ አስተዳዳሪውን ያነጋግሩ።'
       });
     }
 
@@ -3689,7 +4022,8 @@ app.post('/api/auth/register', async (req: Request, res: Response) => {
       roleTitle,
       avatarUrl,
       otpToken,
-      preferredLang
+      preferredLang,
+      acceptedTerms
     } = req.body || {};
 
     const { cleanPhone, digitsOnly, accountKey, otpKey } = normalizeOtpPhone(String(phoneNumber || ''));
@@ -3702,6 +4036,13 @@ app.post('/api/auth/register', async (req: Request, res: Response) => {
     }
     if (!fullName || !String(fullName).trim()) {
       return res.status(400).json({ error: 'እባክዎ ሙሉ ስምዎን ያስገቡ!' });
+    }
+    const parsedAge = Number(age);
+    if (!Number.isFinite(parsedAge) || parsedAge < 18 || parsedAge > 120) {
+      return res.status(400).json({ error: 'ይህን መድረክ ለመቀላቀል ቢያንስ 18 ዓመት መሙላት አለበት (18+ required).' });
+    }
+    if (acceptedTerms !== true) {
+      return res.status(400).json({ error: 'እባክዎ የአጠቃቀም ደንብ እና የግላዊነት ፖሊሲን ይቀበሉ (Please accept Terms & Privacy Policy).' });
     }
 
     const cleanOtpToken = typeof otpToken === 'string' ? otpToken.trim() : '';
@@ -3946,7 +4287,7 @@ app.put('/api/auth/profile', requireUserAuth, async (req: Request, res: Response
 
 // ---------------------------------------------------------------------------
 // Server-Verified Financial Wallet Endpoints (/api/wallet*)
-// Enforces 70% Creator/Member Share / 30% Platform, Gateway & Architect Reserve (CBE 1000167413618)
+// Enforces 70% Creator/Member Share / 30% Platform, Gateway & Architect Reserve (configured via P2P_CBE_ACCOUNT)
 // ---------------------------------------------------------------------------
 app.get('/api/wallet', requireUserAuth, async (req: Request, res: Response) => {
   try {
@@ -3957,6 +4298,200 @@ app.get('/api/wallet', requireUserAuth, async (req: Request, res: Response) => {
     console.error('[Wallet Get Error]', err?.message || err);
     return res.status(500).json({ error: 'Failed to load authoritative wallet state.' });
   }
+});
+
+// Self-Serve Account Deletion (GDPR / Play Store / App Store Compliance)
+app.delete('/api/auth/account', requireUserAuth, async (req: Request, res: Response) => {
+  try {
+    const sess = (req as any).authSession;
+    await repoDeleteUserAccount(sess.userKey);
+    res.clearCookie('ow_session', { path: '/' });
+    return res.json({ status: 'deleted' });
+  } catch (err: any) {
+    console.error('[Account Delete Error]', err?.message || err);
+    return res.status(500).json({ error: 'Failed to delete account.' });
+  }
+});
+
+// Public Non-Sensitive Config (dynamic FX rate, support email, unlimited translation confirmation)
+app.get('/api/config/public', (_req: Request, res: Response) => {
+  return res.json({
+    etbPerUsd: getEtbPerUsd(),
+    owcPerUsd: 1000,
+    etbPerOwc: getEtbPerOwc(),
+    supportEmail: getSupportEmail(),
+    unlimitedTranslation: true
+  });
+});
+
+// Authenticated Direct P2P Payment Instructions (prevents hardcoding personal banking info in client JS)
+app.get('/api/wallet/p2p-instructions', requireUserAuth, (_req: Request, res: Response) => {
+  const cbeAccount = String(process.env.P2P_CBE_ACCOUNT || '').trim();
+  const cbeName = String(process.env.P2P_CBE_NAME || 'Oneworld Platform').trim();
+  const telebirrPhone = String(process.env.P2P_TELEBIRR_PHONE || '').trim();
+  const telebirrName = String(process.env.P2P_TELEBIRR_NAME || 'Oneworld Platform').trim();
+  return res.json({
+    configured: Boolean(cbeAccount || telebirrPhone),
+    cbeAccount,
+    cbeName,
+    telebirrPhone,
+    telebirrName,
+    supportEmail: getSupportEmail()
+  });
+});
+
+// Atomic Gift Transfer (bonus coins consumed first & never convert into withdrawable creator cash!)
+app.post('/api/gifts/send', requireUserAuth, async (req: Request, res: Response) => {
+  try {
+    const sess = (req as any).authSession;
+    const { recipientId, coinsOWC, giftName = 'Gift' } = req.body || {};
+    const cost = Math.round(Number(coinsOWC) || 0);
+    if (!Number.isFinite(cost) || cost < 1 || cost > 1_000_000) {
+      return res.status(400).json({ error: 'Invalid gift amount.' });
+    }
+    const cleanRecipient = String(recipientId || '').trim();
+    const etbPerOwc = getEtbPerOwc();
+
+    if (dbReady && dbPool) {
+      const client = await dbPool.connect();
+      try {
+        await client.query('BEGIN');
+        const senderRes = await client.query(
+          `SELECT balance_owc, bonus_owc, balance_etb FROM users WHERE phone_number = $1 FOR UPDATE`,
+          [sess.userKey]
+        );
+        if (senderRes.rows.length === 0) {
+          await client.query('ROLLBACK');
+          return res.status(404).json({ error: 'Sender account not found.' });
+        }
+        const curBal = Number(senderRes.rows[0].balance_owc) || 0;
+        const curBonus = Math.max(0, Math.min(curBal, Number(senderRes.rows[0].bonus_owc) || 0));
+        if (curBal < cost) {
+          await client.query('ROLLBACK');
+          return res.status(409).json({ error: 'በቂ OWC ሳንቲም የለዎትም (Insufficient OWC balance).' });
+        }
+        const bonusUsed = Math.min(curBonus, cost);
+        const paidUsed = cost - bonusUsed;
+        const nextBal = curBal - cost;
+        const nextBonus = curBonus - bonusUsed;
+        await client.query(
+          `UPDATE users SET balance_owc = $1, bonus_owc = $2, balance_etb = $3, balance_usd = $4 WHERE phone_number = $5`,
+          [nextBal, nextBonus, Math.round(nextBal * etbPerOwc), Number((nextBal / 1000).toFixed(2)), sess.userKey]
+        );
+        if (cleanRecipient && paidUsed > 0) {
+          const recRes = await client.query(
+            `SELECT phone_number FROM users
+             WHERE phone_number = $1 OR UPPER(COALESCE(profile_json->>'idNumber', '')) = $2 OR UPPER(COALESCE(referral_code, '')) = $2
+             LIMIT 1 FOR UPDATE`,
+            [cleanRecipient.replace(/[\s\-()]/g, '').toLowerCase(), cleanRecipient.toUpperCase()]
+          );
+          if (recRes.rows.length > 0 && recRes.rows[0].phone_number !== sess.userKey) {
+            await client.query(
+              `UPDATE users SET earned_gift_owc = earned_gift_owc + $1 WHERE phone_number = $2`,
+              [paidUsed, recRes.rows[0].phone_number]
+            );
+          }
+        }
+        const auditGross = Math.max(1, Math.round(paidUsed * etbPerOwc));
+        if (paidUsed > 0) {
+          const txId = `GFT-${Date.now().toString().slice(-6)}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+          await client.query(
+            `INSERT INTO audit_transactions (id, timestamp, source, gateway, gross_etb, member_share_etb, bank_reserve_etb, developer_share_etb, status)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'SETTLED')`,
+            [
+              txId,
+              new Date().toISOString().replace('T', ' ').slice(0, 19),
+              `Gift: ${String(giftName).slice(0, 60)}`,
+              'Oneworld Gift Engine',
+              auditGross,
+              Math.round(auditGross * 0.70),
+              Math.round(auditGross * 0.15),
+              Math.round(auditGross * 0.15)
+            ]
+          );
+        }
+        await client.query('COMMIT');
+        const wallet = await repoGetWallet(sess.userKey);
+        return res.json({ status: 'ok', wallet, paidCoinsSent: paidUsed, bonusCoinsSent: bonusUsed });
+      } catch (err) {
+        await client.query('ROLLBACK').catch(() => {});
+        throw err;
+      } finally {
+        client.release();
+      }
+    }
+
+    const sender = store.users[sess.userKey];
+    if (!sender) return res.status(404).json({ error: 'Sender account not found.' });
+    const curBal = Number(sender.balanceOWC) || 0;
+    const curBonus = Math.max(0, Math.min(curBal, Number(sender.bonusOWC) || 0));
+    if (curBal < cost) {
+      return res.status(409).json({ error: 'በቂ OWC ሳንቲም የለዎትም (Insufficient OWC balance).' });
+    }
+    const bonusUsed = Math.min(curBonus, cost);
+    const paidUsed = cost - bonusUsed;
+    sender.balanceOWC = curBal - cost;
+    sender.bonusOWC = curBonus - bonusUsed;
+    sender.balanceETB = Math.round(sender.balanceOWC * etbPerOwc);
+    sender.balanceUSD = Number((sender.balanceOWC / 1000).toFixed(2));
+    if (cleanRecipient && paidUsed > 0) {
+      const upper = cleanRecipient.toUpperCase();
+      const normPhone = cleanRecipient.replace(/[\s\-()]/g, '').toLowerCase();
+      for (const [k, cand] of Object.entries(store.users)) {
+        if (k === sess.userKey) continue;
+        const candId = String(cand.profile?.idNumber || '').toUpperCase();
+        const candRef = String(cand.referralCode || '').toUpperCase();
+        if (k.toLowerCase() === normPhone || candId === upper || candRef === upper) {
+          cand.earnedGiftOWC = (Number(cand.earnedGiftOWC) || 0) + paidUsed;
+          break;
+        }
+      }
+    }
+    if (paidUsed > 0) {
+      const auditGross = Math.max(1, Math.round(paidUsed * etbPerOwc));
+      store.auditTransactions = [
+        {
+          id: `GFT-${Date.now().toString().slice(-6)}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`,
+          timestamp: new Date().toISOString().replace('T', ' ').slice(0, 19),
+          source: `Gift: ${String(giftName).slice(0, 60)}`,
+          gateway: 'Oneworld Gift Engine',
+          grossETB: auditGross,
+          memberShareETB: Math.round(auditGross * 0.70),
+          bankReserveETB: Math.round(auditGross * 0.15),
+          developerShareETB: Math.round(auditGross * 0.15),
+          status: 'SETTLED' as const
+        },
+        ...store.auditTransactions
+      ].slice(0, 200);
+    }
+    schedulePersist();
+    const wallet = await repoGetWallet(sess.userKey);
+    return res.json({ status: 'ok', wallet, paidCoinsSent: paidUsed, bonusCoinsSent: bonusUsed });
+  } catch (err: any) {
+    console.error('[Gift Send Error]', err?.message || err);
+    return res.status(500).json({ error: 'Gift transfer failed.' });
+  }
+});
+
+// Server-Side Safety Blocklist Sync
+app.get('/api/safety/blocks', requireUserAuth, async (req: Request, res: Response) => {
+  const sess = (req as any).authSession;
+  const blockedIds = await repoGetUserBlocks(sess.userKey);
+  return res.json({ status: 'ok', blockedIds });
+});
+
+app.post('/api/safety/blocks', requireUserAuth, async (req: Request, res: Response) => {
+  const sess = (req as any).authSession;
+  const targetId = String(req.body?.targetId || '').trim();
+  if (!targetId) return res.status(400).json({ error: 'targetId is required.' });
+  const blockedIds = await repoAddUserBlock(sess.userKey, targetId);
+  return res.json({ status: 'ok', blockedIds });
+});
+
+app.delete('/api/safety/blocks/:targetId', requireUserAuth, async (req: Request, res: Response) => {
+  const sess = (req as any).authSession;
+  const blockedIds = await repoRemoveUserBlock(sess.userKey, String(req.params.targetId || ''));
+  return res.json({ status: 'ok', blockedIds });
 });
 
 app.post('/api/wallet/transaction', requireUserAuth, async (req: Request, res: Response) => {
@@ -3976,19 +4511,19 @@ app.post('/api/wallet/transaction', requireUserAuth, async (req: Request, res: R
     if (typeof type !== 'string') {
       return res.status(400).json({ error: 'Transaction type is required.' });
     }
-    const anyLiveGatewayConfigured = Boolean(
-      (process.env.CHAPA_SECRET_KEY && !process.env.CHAPA_SECRET_KEY.includes('MY_') && !process.env.CHAPA_SECRET_KEY.includes('TEST_XXXX')) ||
-      (process.env.LEMONSQUEEZY_WEBHOOK_SECRET && !process.env.LEMONSQUEEZY_WEBHOOK_SECRET.includes('MY_')) ||
-      (process.env.STRIPE_SECRET_KEY && !process.env.STRIPE_SECRET_KEY.includes('MY_')) ||
-      (process.env.NOWPAYMENTS_API_KEY && !process.env.NOWPAYMENTS_API_KEY.includes('MY_'))
-    );
-    if (
-      process.env.NODE_ENV === 'production' &&
-      anyLiveGatewayConfigured &&
-      (type === 'deposit' || type === 'buy_coins' || type === 'subscribe_vip')
-    ) {
+    // Strictly prohibit clients from minting coins, VIP, gifts, royalties, or splits directly.
+    const privilegedTypes = new Set([
+      'deposit',
+      'buy_coins',
+      'subscribe_vip',
+      'earn_gift',
+      'add_royalty',
+      'credit_split',
+      'creator_withdraw'
+    ]);
+    if (privilegedTypes.has(type)) {
       return res.status(403).json({
-        error: 'Direct purchase credits require verified checkout or webhook confirmation in production.'
+        error: 'Direct client credits are disabled. Use verified checkout, /api/gifts/send, or /api/wallet/creator-withdraw.'
       });
     }
     const numAmount = Number(amount);
@@ -4440,7 +4975,7 @@ app.post('/api/wallet/creator-withdraw', requireUserAuth, async (req: Request, r
     const result = await repoApplyWalletTransaction({
       userKey: sess.userKey,
       type: 'creator_withdraw',
-      amount: Math.round(numCoins * 0.12),
+      amount: Math.round(numCoins * getEtbPerOwc()),
       coinsOWC: numCoins,
       coHostAccount: cleanCoHost || undefined,
       coHostPercent: numCoHostPct || undefined,
@@ -4451,8 +4986,24 @@ app.post('/api/wallet/creator-withdraw', requireUserAuth, async (req: Request, r
     if (!result.ok) {
       return res.status(result.status).json({ error: result.error });
     }
+    if (result.transaction) {
+      await repoSavePendingPayout({
+        txId: result.transaction.id,
+        userKey: sess.userKey,
+        coinsOWC: numCoins,
+        grossETB: result.transaction.grossETB,
+        creatorShareETB: result.transaction.memberShareETB,
+        creatorPercent: result.meta?.creatorPercent || 70,
+        method,
+        accountDetail: cleanAccount,
+        currency: String(currency).slice(0, 12),
+        status: 'PROCESSING',
+        createdAt: new Date().toISOString()
+      });
+    }
     return res.json({
-      status: 'ok',
+      status: 'pending_review',
+      message: 'Withdrawal request queued for admin verification and payout within 24 hours.',
       wallet: result.wallet,
       transaction: result.transaction,
       meta: result.meta
@@ -5647,10 +6198,13 @@ app.get('/api/audit/summary', requireVaultAuth, async (_req: Request, res: Respo
     };
   }
 
-  const [registeredAccounts, transactions, pendingP2pOrders] = await Promise.all([
+  const [registeredAccounts, transactions, pendingP2pOrders, pendingPayouts, safetyReports, supportTickets] = await Promise.all([
     repoCountUsers().catch(() => Object.keys(store.users).length),
     repoGetAuditTransactions(100).catch(() => store.auditTransactions.slice(0, 100)),
-    repoGetPendingP2pOrders().catch(() => Object.values(store.pendingP2pOrders))
+    repoGetPendingP2pOrders().catch(() => Object.values(store.pendingP2pOrders)),
+    repoGetPendingPayouts().catch(() => Object.values(store.pendingPayouts)),
+    repoGetSafetyReports(100).catch(() => store.safetyReports.slice(0, 100)),
+    repoGetSupportTickets(100).catch(() => store.supportTickets.slice(0, 100))
   ]);
 
   return res.json({
@@ -5662,6 +6216,9 @@ app.get('/api/audit/summary', requireVaultAuth, async (_req: Request, res: Respo
     houseBreakdown,
     transactions,
     pendingP2pOrders,
+    pendingPayouts,
+    safetyReports,
+    supportTickets,
     turnConfigured: !!(process.env.TURN_URL && !process.env.TURN_URL.includes('turn.example.com')),
     sfuConfigured: !!(
       process.env.LIVEKIT_URL &&
@@ -5671,6 +6228,24 @@ app.get('/api/audit/summary', requireVaultAuth, async (_req: Request, res: Respo
     ),
     aiConfigured: !!geminiClient
   });
+});
+
+app.post('/api/audit/payouts/:txId/decision', requireVaultAuth, async (req: Request, res: Response) => {
+  try {
+    const txId = String(req.params.txId || '').trim();
+    const { decision, payoutRef, note } = req.body || {};
+    if (!txId || (decision !== 'approve' && decision !== 'reject')) {
+      return res.status(400).json({ error: 'Valid txId and decision (approve | reject) are required.' });
+    }
+    const result = await repoProcessPayoutDecision(txId, decision, payoutRef, note);
+    if (!result.ok) {
+      return res.status(result.status).json({ error: result.error });
+    }
+    return res.json({ status: 'ok', decision, payout: result.payout });
+  } catch (err: any) {
+    console.error('[Payout Decision Error]', err?.message || err);
+    return res.status(500).json({ error: 'Failed to process payout decision.' });
+  }
 });
 
 app.post('/api/audit/p2p/:txId/decision', requireVaultAuth, async (req: Request, res: Response) => {
@@ -5718,7 +6293,7 @@ app.post('/api/wallet/disburse', requireVaultAuth, async (_req: Request, res: Re
           await client.query(
             `INSERT INTO audit_transactions (id, timestamp, source, gateway, gross_etb, member_share_etb, bank_reserve_etb, developer_share_etb, status)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-            [txId, timestamp, 'Founder CBE 1000167413618 Disbursement', 'CBE Sovereign Vault', disbursedAmount, 0, 0, disbursedAmount, 'SETTLED']
+            [txId, timestamp, `Founder Disbursement (${process.env.P2P_CBE_ACCOUNT ? `CBE ${process.env.P2P_CBE_ACCOUNT}` : 'Configured Vault'})`, 'CBE Sovereign Vault', disbursedAmount, 0, 0, disbursedAmount, 'SETTLED']
           );
         }
         await client.query('COMMIT');
@@ -5736,7 +6311,7 @@ app.post('/api/wallet/disburse', requireVaultAuth, async (_req: Request, res: Re
           {
             id: txId,
             timestamp,
-            source: 'Founder CBE 1000167413618 Disbursement',
+            source: `Founder Disbursement (${process.env.P2P_CBE_ACCOUNT ? `CBE ${process.env.P2P_CBE_ACCOUNT}` : 'Configured Vault'})`,
             gateway: 'CBE Sovereign Vault',
             grossETB: disbursedAmount,
             memberShareETB: 0,
@@ -5757,7 +6332,7 @@ app.post('/api/wallet/disburse', requireVaultAuth, async (_req: Request, res: Re
   }
 });
 
-app.post('/api/audit/transaction', requireUserAuth, async (req: Request, res: Response) => {
+app.post('/api/audit/transaction', requireVaultAuth, async (req: Request, res: Response) => {
   const { source, gateway = 'Oneworld Ledger', grossETB } = req.body || {};
   const amount = Number(grossETB);
   if (!source || !amount || amount <= 0) {

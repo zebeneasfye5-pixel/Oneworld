@@ -34,11 +34,11 @@ export const LuckyCoinFlipGame: React.FC<LuckyCoinFlipGameProps> = ({ onEarnPriz
         const multiplier = nextStreak === 1 ? 1.8 : nextStreak === 2 ? 2.5 : nextStreak === 3 ? 4.0 : 8.0;
         const prize = Math.round(betAmount * multiplier);
         setLastWonAmount(prize);
-        setStatusMessage(`🎉 እንኳን ደስ አለዎት! ${landedSide === 'heads' ? 'ራስ (Heads)' : 'ጎፈር (Tails)'} ወጥቷል! (${prize} ብር አሸነፉ)`);
+        setStatusMessage(`🎉 እንኳን ደስ አለዎት! ${landedSide === 'heads' ? 'ራስ (Heads)' : 'ጎፈር (Tails)'} ወጥቷል! (+${prize} ነፃ XP ነጥብ)`);
         try {
           confetti({ particleCount: 70, spread: 70, origin: { y: 0.6 } });
         } catch {}
-        onEarnPrize(prize, `የዕድል ሳንቲም ወርወራ (${landedSide === 'heads' ? 'ራስ' : 'ጎፈር'} - ${nextStreak} ተከታታይ ድል)`);
+        onEarnPrize(prize, `የሳንቲም መዝናኛ (${landedSide === 'heads' ? 'ራስ' : 'ጎፈር'} - ${nextStreak}x XP)`);
       } else {
         setWinningStreak(0);
         setStatusMessage(`የወጣው ${landedSide === 'heads' ? 'ራስ' : 'ጎፈር'} ነው፤ የእርስዎ ምርጫ ${selectedSide === 'heads' ? 'ራስ' : 'ጎፈር'} ነበር። እንደገና ይሞክሩ!`);
@@ -55,10 +55,10 @@ export const LuckyCoinFlipGame: React.FC<LuckyCoinFlipGameProps> = ({ onEarnPriz
           </div>
           <div>
             <h3 className="text-lg md:text-xl font-black text-amber-400">
-              የዕድል ሳንቲም ወርወራ (Lucky Coin Flip - ራስ ወይስ ጎፈር)
+              የሳንቲም መዝናኛ ጨዋታ (Free Coin Flip · XP Only)
             </h3>
             <p className="text-xs text-white">
-              ራስ ወይስ ጎፈር ይምረጡ፤ ተከታታይ ድል ሲያገኙ ሽልማቱ እስከ 8 እጥፍ ያድጋል!
+              ራስ ወይስ ጎፈር ይምረጡ — 100% ነፃ የመዝናኛ ነጥብ (XP) ብቻ፣ ምንም እውነተኛ ገንዘብ ወይም ውርርድ የለም!
             </p>
           </div>
         </div>
@@ -123,9 +123,9 @@ export const LuckyCoinFlipGame: React.FC<LuckyCoinFlipGameProps> = ({ onEarnPriz
         </button>
       </div>
 
-      {/* Amount Selector */}
+      {/* XP Multiplier Selector */}
       <div className="flex items-center justify-between gap-2 p-3 bg-slate-950 rounded-2xl border border-slate-800">
-        <span className="text-xs text-white font-bold ml-2">የውርርድ መጠን፦</span>
+        <span className="text-xs text-white font-bold ml-2">የነፃ XP ነጥብ ደረጃ፦</span>
         <div className="flex items-center gap-1.5">
           {[25, 50, 100, 250].map((amt) => (
             <button
@@ -137,7 +137,7 @@ export const LuckyCoinFlipGame: React.FC<LuckyCoinFlipGameProps> = ({ onEarnPriz
                   : 'bg-slate-900 text-white hover:bg-slate-800'
               }`}
             >
-              {amt} ብር
+              {amt} XP
             </button>
           ))}
         </div>
@@ -150,7 +150,7 @@ export const LuckyCoinFlipGame: React.FC<LuckyCoinFlipGameProps> = ({ onEarnPriz
         className="w-full py-4 bg-gradient-to-r from-amber-500 via-amber-400 to-amber-600 hover:from-amber-400 text-slate-950 font-black rounded-2xl text-base shadow-xl shadow-amber-950/40 cursor-pointer flex items-center justify-center gap-2 transition transform hover:scale-[1.02]"
       >
         <Sparkles className="w-5 h-5 text-slate-950" />
-        <span>{isFlipping ? 'ሳንቲሟ እየተወረወረች ነው...' : `🪙 ሳንቲሟን ወርውር (${betAmount} ብር)`}</span>
+        <span>{isFlipping ? 'ሳንቲሟ እየተወረወረች ነው...' : `🪙 በነፃ ወርውር (+${betAmount} XP)`}</span>
       </button>
     </div>
   );

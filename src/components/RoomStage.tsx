@@ -1251,6 +1251,9 @@ export const RoomStage: React.FC<RoomStageProps> = ({
               </button>
             )}
           </div>
+          <div className="px-4 py-1.5 bg-slate-950/70 border-b border-slate-800/70 text-[10px] text-slate-400 flex items-center justify-between gap-2">
+            <span>∞ ያልተገደበ የ9-ቋንቋ AI ትርጉም · በራስ-ሰር የተተረጎመ (Automated AI — not certified legal/medical interpretation)</span>
+          </div>
 
           {/* Messages list */}
           <div ref={messagesContainerRef} className="flex-1 p-4 overflow-y-auto space-y-3.5">

@@ -13,6 +13,8 @@ services:
         value: production
       - key: PORT
         value: 10000
+      - key: APP_URL
+        sync: false
       - key: GEMINI_API_KEY
         sync: false
       - key: DATABASE_URL
@@ -20,6 +22,10 @@ services:
       - key: REDIS_URL
         sync: false
       - key: ALLOWED_ORIGINS
+        sync: false
+      - key: EXCHANGE_RATE_ETB_PER_USD
+        value: "120"
+      - key: SUPPORT_EMAIL
         sync: false
       - key: TURN_URL
         sync: false
@@ -38,6 +44,44 @@ services:
       - key: LIVEKIT_API_SECRET
         sync: false
       - key: CHAPA_SECRET_KEY
+        sync: false
+      - key: CHAPA_WEBHOOK_SECRET
+        sync: false
+      - key: STRIPE_SECRET_KEY
+        sync: false
+      - key: STRIPE_WEBHOOK_SECRET
+        sync: false
+      - key: PAYPAL_CLIENT_ID
+        sync: false
+      - key: PAYPAL_CLIENT_SECRET
+        sync: false
+      - key: LEMONSQUEEZY_WEBHOOK_SECRET
+        sync: false
+      - key: VITE_LEMONSQUEEZY_STORE_URL
+        sync: false
+      - key: NOWPAYMENTS_API_KEY
+        sync: false
+      - key: NOWPAYMENTS_IPN_SECRET
+        sync: false
+      - key: P2P_CBE_ACCOUNT
+        sync: false
+      - key: P2P_CBE_NAME
+        sync: false
+      - key: P2P_TELEBIRR_PHONE
+        sync: false
+      - key: P2P_TELEBIRR_NAME
+        sync: false
+      - key: AFROMESSAGE_API_KEY
+        sync: false
+      - key: AFROMESSAGE_SENDER_ID
+        sync: false
+      - key: AFROMESSAGE_IDENTIFIER_ID
+        sync: false
+      - key: TWILIO_ACCOUNT_SID
+        sync: false
+      - key: TWILIO_AUTH_TOKEN
+        sync: false
+      - key: TWILIO_PHONE_NUMBER
         sync: false
       - key: VAULT_PIN
         sync: false

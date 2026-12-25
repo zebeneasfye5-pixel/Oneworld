@@ -13,7 +13,7 @@ import {
   KeyRound,
   Loader2
 } from 'lucide-react';
-import { getApiUrl } from '../config/env';
+import { ENV_CONFIG, getApiUrl } from '../config/env';
 
 interface AuditTransaction {
   id: string;
@@ -43,6 +43,44 @@ interface PendingP2pOrder {
   note?: string;
 }
 
+interface PendingPayout {
+  txId: string;
+  userKey: string;
+  coinsOWC: number;
+  grossETB: number;
+  creatorShareETB: number;
+  creatorPercent: number;
+  method: string;
+  accountDetail: string;
+  currency: string;
+  status: 'PROCESSING' | 'APPROVED' | 'REJECTED';
+  createdAt: string;
+  decidedAt?: string;
+  payoutRef?: string;
+  note?: string;
+}
+
+interface SafetyReport {
+  id: string;
+  targetId: string;
+  targetName: string;
+  reason: string;
+  details?: string;
+  context?: string;
+  roomId?: string;
+  reporterId?: string;
+  createdAt: string;
+}
+
+interface SupportTicket {
+  id: string;
+  category: string;
+  contact: string;
+  userName?: string;
+  message: string;
+  createdAt: string;
+}
+
 const HOUSE_NAMES = [
   'የሁሉም የጋራ ቤት',
   'የስጋ ዘመድ ቤት',
@@ -68,9 +106,10 @@ export const AdminAuditDashboard: React.FC<{ isOpen: boolean; onClose: () => voi
   const [pinError, setPinError] = useState<string | null>(null);
   const [verifyingPin, setVerifyingPin] = useState(false);
 
-  const [activeTab, setActiveTab] = useState<'transactions' | 'houses' | 'servers'>('transactions');
+  const [activeTab, setActiveTab] = useState<'transactions' | 'payouts' | 'reports' | 'support' | 'houses' | 'servers'>('transactions');
   const [loading, setLoading] = useState(false);
   const [decidingTxId, setDecidingTxId] = useState<string | null>(null);
+  const [payoutRefMap, setPayoutRefMap] = useState<Record<string, string>>({});
   const [decisionNotice, setDecisionNotice] = useState<string | null>(null);
   const [summary, setSummary] = useState<{
     connectedUsers: number;
@@ -79,6 +118,9 @@ export const AdminAuditDashboard: React.FC<{ isOpen: boolean; onClose: () => voi
     houseBreakdown: Record<string, { activeUsers: number; streamsActive: number }>;
     transactions: AuditTransaction[];
     pendingP2pOrders?: PendingP2pOrder[];
+    pendingPayouts?: PendingPayout[];
+    safetyReports?: SafetyReport[];
+    supportTickets?: SupportTicket[];
     turnConfigured: boolean;
     sfuConfigured?: boolean;
     aiConfigured: boolean;
@@ -89,6 +131,9 @@ export const AdminAuditDashboard: React.FC<{ isOpen: boolean; onClose: () => voi
     houseBreakdown: {},
     transactions: [],
     pendingP2pOrders: [],
+    pendingPayouts: [],
+    safetyReports: [],
+    supportTickets: [],
     turnConfigured: false,
     sfuConfigured: false,
     aiConfigured: false
@@ -180,6 +225,37 @@ export const AdminAuditDashboard: React.FC<{ isOpen: boolean; onClose: () => voi
     }
   };
 
+  const handlePayoutDecision = async (txId: string, decision: 'approve' | 'reject') => {
+    if (!vaultToken || decidingTxId) return;
+    setDecidingTxId(txId);
+    setDecisionNotice(null);
+    try {
+      const res = await fetch(getApiUrl(`/api/audit/payouts/${encodeURIComponent(txId)}/decision`), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${vaultToken}`
+        },
+        body: JSON.stringify({ decision, payoutRef: payoutRefMap[txId] || undefined })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data?.status === 'ok') {
+        setDecisionNotice(
+          decision === 'approve'
+            ? `✅ የፈጣሪ ክፍያ ${txId} ተላልፏል ተብሎ ጸድቋል።`
+            : `↩️ የክፍያ ጥያቄ ${txId} ውድቅ ተደርጎ OWC ወደ ፈጣሪው ተመልሷል።`
+        );
+        await loadSummary(vaultToken);
+      } else {
+        setDecisionNotice(`⚠️ ${data?.error || 'Could not process payout decision.'}`);
+      }
+    } catch {
+      setDecisionNotice('⚠️ ከሰርቨር ጋር መገናኘት አልተቻለም።');
+    } finally {
+      setDecidingTxId(null);
+    }
+  };
+
   const handleClose = () => {
     setVaultToken(null);
     setPinInput('');
@@ -201,7 +277,7 @@ export const AdminAuditDashboard: React.FC<{ isOpen: boolean; onClose: () => voi
                 የኦዲትና የስርአት አስተዳደር ማዕከል (Oneworld Live Audit)
               </h2>
               <p className="text-xs text-amber-400 font-medium">
-                መስራች፡ <strong>ዘበነ አስፍዬ (Zebene Asfye)</strong> · CBE 1000167413618
+                መስራች፡ <strong>ዘበነ አስፍዬ (Zebene Asfye)</strong>{ENV_CONFIG.CBE_ACCOUNT_NUMBER ? ` · CBE ${ENV_CONFIG.CBE_ACCOUNT_NUMBER}` : ''}
               </p>
             </div>
           </div>
@@ -289,36 +365,66 @@ export const AdminAuditDashboard: React.FC<{ isOpen: boolean; onClose: () => voi
               </div>
             </div>
 
-            <div className="flex items-center gap-2 px-6 pt-4 border-b border-slate-800 bg-slate-950/40">
+            <div className="flex items-center gap-2 px-6 pt-4 border-b border-slate-800 bg-slate-950/40 overflow-x-auto">
               <button
                 onClick={() => setActiveTab('transactions')}
-                className={`px-4 py-2.5 text-xs font-black rounded-t-xl border-t border-x cursor-pointer transition-all ${
+                className={`px-3.5 py-2.5 text-xs font-black whitespace-nowrap rounded-t-xl border-t border-x cursor-pointer transition-all ${
                   activeTab === 'transactions'
                     ? 'bg-[#0b0e17] border-slate-700 text-amber-400 border-b-2 border-b-[#0b0e17]'
                     : 'border-transparent text-slate-400 hover:text-slate-200'
                 }`}
               >
-                የግብይት ኦዲት መዝገብ ({summary.transactions.length})
+                ግብይቶች ({summary.transactions.length})
+              </button>
+              <button
+                onClick={() => setActiveTab('payouts')}
+                className={`px-3.5 py-2.5 text-xs font-black whitespace-nowrap rounded-t-xl border-t border-x cursor-pointer transition-all ${
+                  activeTab === 'payouts'
+                    ? 'bg-[#0b0e17] border-slate-700 text-amber-400 border-b-2 border-b-[#0b0e17]'
+                    : 'border-transparent text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                ክፍያ ማውጣት ({(summary.pendingPayouts || []).filter((p) => p.status === 'PROCESSING').length})
+              </button>
+              <button
+                onClick={() => setActiveTab('reports')}
+                className={`px-3.5 py-2.5 text-xs font-black whitespace-nowrap rounded-t-xl border-t border-x cursor-pointer transition-all ${
+                  activeTab === 'reports'
+                    ? 'bg-[#0b0e17] border-slate-700 text-amber-400 border-b-2 border-b-[#0b0e17]'
+                    : 'border-transparent text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                ሪፖርቶች ({(summary.safetyReports || []).length})
+              </button>
+              <button
+                onClick={() => setActiveTab('support')}
+                className={`px-3.5 py-2.5 text-xs font-black whitespace-nowrap rounded-t-xl border-t border-x cursor-pointer transition-all ${
+                  activeTab === 'support'
+                    ? 'bg-[#0b0e17] border-slate-700 text-amber-400 border-b-2 border-b-[#0b0e17]'
+                    : 'border-transparent text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                ድጋፍ ({(summary.supportTickets || []).length})
               </button>
               <button
                 onClick={() => setActiveTab('houses')}
-                className={`px-4 py-2.5 text-xs font-black rounded-t-xl border-t border-x cursor-pointer transition-all ${
+                className={`px-3.5 py-2.5 text-xs font-black whitespace-nowrap rounded-t-xl border-t border-x cursor-pointer transition-all ${
                   activeTab === 'houses'
                     ? 'bg-[#0b0e17] border-slate-700 text-amber-400 border-b-2 border-b-[#0b0e17]'
                     : 'border-transparent text-slate-400 hover:text-slate-200'
                 }`}
               >
-                የ16ቱ ቤቶች የቀጥታ ሁኔታ
+                16ቱ ቤቶች
               </button>
               <button
                 onClick={() => setActiveTab('servers')}
-                className={`px-4 py-2.5 text-xs font-black rounded-t-xl border-t border-x cursor-pointer transition-all ${
+                className={`px-3.5 py-2.5 text-xs font-black whitespace-nowrap rounded-t-xl border-t border-x cursor-pointer transition-all ${
                   activeTab === 'servers'
                     ? 'bg-[#0b0e17] border-slate-700 text-amber-400 border-b-2 border-b-[#0b0e17]'
                     : 'border-transparent text-slate-400 hover:text-slate-200'
                 }`}
               >
-                የሰርቨርና LiveKit SFU ጤና
+                ሰርቨርና AI
               </button>
             </div>
 
@@ -503,6 +609,130 @@ export const AdminAuditDashboard: React.FC<{ isOpen: boolean; onClose: () => voi
                 );
               })()}
 
+              {activeTab === 'payouts' && (
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-sm font-bold text-white">
+                      የፈጣሪዎች ክፍያ ማውጣት ጥያቄዎች (24h Verified Payout Queue)
+                    </h3>
+                  </div>
+                  {decisionNotice && (
+                    <div className="p-3 rounded-xl bg-slate-900 border border-amber-500/40 text-xs font-bold text-amber-200">
+                      {decisionNotice}
+                    </div>
+                  )}
+                  {(summary.pendingPayouts || []).length === 0 ? (
+                    <div className="p-8 rounded-2xl border border-slate-800 bg-slate-950/60 text-center text-xs text-slate-400">
+                      እስካሁን የቀረበ የክፍያ ማውጣት ጥያቄ የለም።
+                    </div>
+                  ) : (
+                    <div className="space-y-2.5">
+                      {(summary.pendingPayouts || []).map((p) => (
+                        <div key={p.txId} className="p-4 rounded-2xl bg-slate-950/80 border border-slate-800 flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs">
+                          <div className="space-y-1">
+                            <div className="font-bold text-white flex flex-wrap items-center gap-2">
+                              <span className="font-mono text-amber-300">{p.txId}</span>
+                              <span>·</span>
+                              <span>{p.userKey}</span>
+                              <span className={`px-2 py-0.5 rounded text-[10px] font-black ${
+                                p.status === 'APPROVED'
+                                  ? 'bg-emerald-950 text-emerald-300 border border-emerald-500/40'
+                                  : p.status === 'REJECTED'
+                                  ? 'bg-rose-950 text-rose-300 border border-rose-500/40'
+                                  : 'bg-amber-950 text-amber-300 border border-amber-500/40'
+                              }`}>
+                                {p.status}
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-slate-300">
+                              {p.coinsOWC.toLocaleString()} OWC · {p.creatorPercent}% ድርሻ = <strong className="text-emerald-400">{p.creatorShareETB.toLocaleString()} ETB</strong> · {p.method} ({p.accountDetail})
+                            </div>
+                            {p.payoutRef && (
+                              <div className="text-[10px] text-emerald-400 font-mono">Transfer Ref: {p.payoutRef}</div>
+                            )}
+                          </div>
+                          {p.status === 'PROCESSING' && (
+                            <div className="flex flex-wrap items-center gap-2 shrink-0">
+                              <input
+                                type="text"
+                                placeholder="Bank/Telebirr Ref (optional)"
+                                value={payoutRefMap[p.txId] || ''}
+                                onChange={(e) => setPayoutRefMap((prev) => ({ ...prev, [p.txId]: e.target.value }))}
+                                className="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-[11px] text-white font-mono w-44"
+                              />
+                              <button
+                                type="button"
+                                disabled={decidingTxId === p.txId}
+                                onClick={() => handlePayoutDecision(p.txId, 'approve')}
+                                className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 font-black text-[11px] cursor-pointer"
+                              >
+                                ✓ ተከፍሏል (Mark Paid)
+                              </button>
+                              <button
+                                type="button"
+                                disabled={decidingTxId === p.txId}
+                                onClick={() => handlePayoutDecision(p.txId, 'reject')}
+                                className="px-3 py-1.5 rounded-lg bg-rose-950 hover:bg-rose-900 disabled:opacity-50 text-rose-200 border border-rose-500/40 font-black text-[11px] cursor-pointer"
+                              >
+                                ↩ ውድቅና መልስ (Refund)
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {activeTab === 'reports' && (
+                <div className="space-y-3">
+                  <h3 className="text-sm font-bold text-white">የደህንነትና ማጭበርበር ሪፖርቶች (Safety Reports)</h3>
+                  {(summary.safetyReports || []).length === 0 ? (
+                    <div className="p-8 rounded-2xl border border-slate-800 bg-slate-950/60 text-center text-xs text-slate-400">
+                      ምንም የደህንነት ሪፖርት አልቀረበም።
+                    </div>
+                  ) : (
+                    <div className="space-y-2.5">
+                      {(summary.safetyReports || []).map((r) => (
+                        <div key={r.id} className="p-4 rounded-2xl bg-slate-950/80 border border-rose-500/25 text-xs space-y-1">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="font-bold text-white">{r.targetName} <span className="font-mono text-slate-400">({r.targetId})</span></span>
+                            <span className="px-2 py-0.5 rounded bg-rose-950 text-rose-300 border border-rose-500/30 font-mono text-[10px]">{r.reason}</span>
+                          </div>
+                          {r.details && <p className="text-slate-300">{r.details}</p>}
+                          <p className="text-[10px] text-slate-500 font-mono">{r.id} · {r.createdAt} {r.roomId ? `· Room: ${r.roomId}` : ''}</p>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {activeTab === 'support' && (
+                <div className="space-y-3">
+                  <h3 className="text-sm font-bold text-white">የተጠቃሚ ድጋፍ ጥያቄዎች (Support Tickets)</h3>
+                  {(summary.supportTickets || []).length === 0 ? (
+                    <div className="p-8 rounded-2xl border border-slate-800 bg-slate-950/60 text-center text-xs text-slate-400">
+                      ምንም የድጋፍ ጥያቄ የለም።
+                    </div>
+                  ) : (
+                    <div className="space-y-2.5">
+                      {(summary.supportTickets || []).map((t) => (
+                        <div key={t.id} className="p-4 rounded-2xl bg-slate-950/80 border border-slate-800 text-xs space-y-1">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="font-bold text-amber-300">{t.contact} {t.userName ? `(${t.userName})` : ''}</span>
+                            <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 font-mono text-[10px] uppercase">{t.category}</span>
+                          </div>
+                          <p className="text-slate-200">{t.message}</p>
+                          <p className="text-[10px] text-slate-500 font-mono">{t.id} · {t.createdAt}</p>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
               {activeTab === 'houses' && (
                 <div className="space-y-4">
                   <div className="flex items-center justify-between">
@@ -574,7 +804,9 @@ export const AdminAuditDashboard: React.FC<{ isOpen: boolean; onClose: () => voi
                       <span>Founder Sovereign Reserve</span>
                       <Server className="w-4 h-4 text-amber-400" />
                     </div>
-                    <div className="text-base font-black text-white">CBE 1000167413618</div>
+                    <div className="text-base font-black text-white">
+                      {ENV_CONFIG.CBE_ACCOUNT_NUMBER ? `CBE ${ENV_CONFIG.CBE_ACCOUNT_NUMBER}` : 'Configured via P2P_CBE_ACCOUNT'}
+                    </div>
                     <p className="text-[11px] text-slate-400">ባለቤት፡ ዘበነ አስፍዬ (Zebene Asfye)</p>
                   </div>
                 </div>

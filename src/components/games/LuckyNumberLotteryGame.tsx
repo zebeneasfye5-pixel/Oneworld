@@ -46,28 +46,28 @@ export const LuckyNumberLotteryGame: React.FC<LuckyNumberLotteryGameProps> = ({ 
       let msg = '';
 
       if (matchCount === 3) {
-        prize = 1500;
-        msg = '🎉 ጃክፖት! 3ቱም ቁጥሮች በትክክል ተገጥመዋል! (1,500 ብር አሸነፉ)!';
+        prize = 500;
+        msg = '🎉 ድንቅ! 3ቱም ቁጥሮች በትክክል ተገጥመዋል! (+500 ነፃ XP)!';
         try {
           confetti({ particleCount: 150, spread: 100, origin: { y: 0.5 } });
         } catch {}
       } else if (matchCount === 2) {
-        prize = 350;
-        msg = '✨ ድንቅ ውጤት! 2 ቁጥሮች ተገጥመዋል (350 ብር አሸነፉ)!';
+        prize = 200;
+        msg = '✨ ድንቅ ውጤት! 2 ቁጥሮች ተገጥመዋል (+200 ነፃ XP)!';
         try {
           confetti({ particleCount: 70, spread: 70, origin: { y: 0.6 } });
         } catch {}
       } else if (matchCount === 1) {
-        prize = 60;
-        msg = '👍 1 ቁጥር ተገጥሟል (60 ብር አሸነፉ)!';
+        prize = 50;
+        msg = '👍 1 ቁጥር ተገጥሟል (+50 ነፃ XP)!';
       } else {
-        msg = 'ምንም አልተገጠመም፤ ቁጥሮቹን ቀይረው እንደገና ይሞክሩ!';
+        msg = 'ምንም አልተገጠመም፤ ቁጥሮቹን ቀይረው በነፃ እንደገና ይሞክሩ!';
       }
 
       setLastWinMessage(msg);
       if (prize > 0) {
         setTotalWon((prev) => prev + prize);
-        onEarnPrize(prize, `የማህበረሰብ ቁጥር ሽልማት (${prize} ብር)`);
+        onEarnPrize(prize, `የቁጥር ግምት መዝናኛ (+${prize} XP)`);
       }
     }, 1100);
   };
@@ -77,20 +77,20 @@ export const LuckyNumberLotteryGame: React.FC<LuckyNumberLotteryGameProps> = ({ 
       <div className="flex items-center justify-between pb-4 border-b border-slate-800">
         <div className="flex items-center gap-3">
           <div className="w-12 h-12 rounded-2xl bg-amber-500/20 border border-amber-500/50 flex items-center justify-center text-amber-400 text-2xl shadow-lg">
-            🎟️
+            🎲
           </div>
           <div>
             <h3 className="text-lg md:text-xl font-black text-amber-400">
-              የማህበረሰብ የ3 ቁጥር ሽልማት (Community 3-Digit Rewards)
+              ነፃ የ3 ቁጥር ግምት መዝናኛ (Free Number Pick · XP Only)
             </h3>
             <p className="text-xs text-white">
-              3 ቁጥሮችን ይምረጡ፤ 3ቱም ሲገጣጠሙ የ1,500 ብር የማህበረሰብ ሽልማት ያግኙ!
+              3 ቁጥሮችን ይምረጡና በነፃ ይገምቱ — ለመዝናኛ XP ነጥብ ብቻ (ምንም ገንዘብ ወይም ሎተሪ የለም)!
             </p>
           </div>
         </div>
         <div className="text-right">
-          <span className="text-xs text-white font-medium">የተጠራቀመ ድል</span>
-          <p className="text-base font-black text-amber-400">{totalWon.toLocaleString()} ብር</p>
+          <span className="text-xs text-white font-medium">የተጠራቀመ XP</span>
+          <p className="text-base font-black text-amber-400">{totalWon.toLocaleString()} XP</p>
         </div>
       </div>
 
@@ -170,7 +170,7 @@ export const LuckyNumberLotteryGame: React.FC<LuckyNumberLotteryGameProps> = ({ 
         className="w-full py-4 bg-gradient-to-r from-amber-500 via-emerald-600 to-indigo-600 hover:opacity-95 text-slate-950 font-black rounded-2xl text-base shadow-xl cursor-pointer flex items-center justify-center gap-2"
       >
         <Ticket className="w-5 h-5" />
-        <span>{isDrawing ? 'እጣው እየወጣ ነው...' : '🎟️ የዕድል እጣ አውጣ (Draw Winning Numbers)'}</span>
+        <span>{isDrawing ? 'ቁጥሮቹ እየወጡ ነው...' : '🎲 በነፃ ሞክር (Draw Free XP)'}</span>
       </button>
 
       {/* Message */}

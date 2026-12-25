@@ -44,8 +44,8 @@ export const LegalTrustFooter: React.FC<LegalTrustFooterProps> = ({
             </div>
             <p className="text-[11px] text-slate-400 font-medium leading-relaxed pt-0.5">
               {isAm
-                ? 'Oneworld Coins (OWC) የመድረኩ ምናባዊ ክሬዲቶች እንጂ የባንክ ተቀማጭ ወይም ሕጋዊ ገንዘብ አይደሉም። የቀጥታ ድምፅና ቪዲዮ ስርጭቶች ለትርጉም ብቻ በቀጥታ ይሰራሉ።'
-                : 'Oneworld Coins (OWC) are virtual platform credits—not a bank deposit or legal tender currency. Live audio and video streams are processed in real time for translation and not permanently recorded.'}
+                ? '18+ · ያልተገደበ የ9-ቋንቋ ቀጥታ AI ትርጉም · ጨዋታዎች በነጻ XP ብቻ። Oneworld Coins (OWC) የመድረኩ ምናባዊ ክሬዲቶች እንጂ የባንክ ተቀማጭ ወይም ሕጋዊ ገንዘብ አይደሉም።'
+                : '18+ · Unlimited live 9-language AI translation · Games use free XP only. Oneworld Coins (OWC) are virtual platform credits—not a bank deposit or legal tender currency.'}
             </p>
           </div>
 
@@ -107,8 +107,8 @@ export const LegalTrustFooter: React.FC<LegalTrustFooterProps> = ({
             <span>🌍 Lemon Squeezy / Crypto (USD)</span>
             <span className="text-amber-300/90">
               {isAm
-                ? '70% ለፈጣሪ / 30% ለመድረክ · ዝቅተኛው 10,000 OWC'
-                : '70% Creator / 30% Platform · 10,000 OWC Min Payout'}
+                ? '70% ለፈጣሪ / 30% ለመድረክ · በ24 ሰዓት የተረጋገጠ ክፍያ · ዝቅተኛው 10,000 OWC'
+                : '70% Creator / 30% Platform · 24h Verified Payouts · 10,000 OWC Min'}
             </span>
           </div>
         </div>

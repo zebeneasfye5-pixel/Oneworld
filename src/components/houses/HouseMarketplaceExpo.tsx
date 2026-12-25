@@ -13,9 +13,13 @@ import {
   Phone, 
   Calendar,
   Search,
-  Filter
+  Filter,
+  Flag,
+  AlertTriangle
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
+import { getApiUrl } from '../../config/env';
+import { getStoredSessionToken } from '../../services/authStorage';
 
 interface ProductItem {
   id: string;
@@ -100,8 +104,8 @@ export const HouseMarketplaceExpo: React.FC<HouseMarketplaceExpoProps> = ({
       id: 'not-1',
       title: 'የሙሉ ሰዓት ከፍተኛ የሶፍትዌር መሃንዲስ (Senior Fullstack Developer) ይፈለጋል',
       category: 'ስራ',
-      posterName: 'አለም አንድ ቴክኖሎጂስ',
-      phone: '0911223344',
+      posterName: 'አለም አንድ ቴክኖሎጂስ (ናሙና)',
+      phone: 'በመድረክ ውስጥ ያነጋግሩ (Demo)',
       location: 'አዲስ አበባ / Remote',
       date: 'ዛሬ',
       description: 'በReact፣ Node.js እና WebSockets ልምድ ያለው ባለሙያ በአስቸኳይ ይፈለጋል። ደመወዝ በስምምነት።',
@@ -109,10 +113,10 @@ export const HouseMarketplaceExpo: React.FC<HouseMarketplaceExpoProps> = ({
     },
     {
       id: 'not-2',
-      title: 'በቦሌ መድሃኒያለም 3 መኝታ ቪላ ቤት የሚከራይ',
+      title: 'በቦሌ መድሃኒያለም 3 መኝታ ቪላ ቤት የሚከራይ (ናሙና)',
       category: 'ቤትና ንብረት',
-      posterName: 'አማካሪ ዳዊት',
-      phone: '0922334455',
+      posterName: 'የንብረት ማስታወቂያ (ናሙና)',
+      phone: 'በመድረክ ውስጥ ያነጋግሩ (Demo)',
       location: 'ቦሌ፣ አዲስ አበባ',
       date: 'ትላንት',
       description: 'ዘመናዊ ጥራት ያለው፣ የጥበቃ ካሜራና የውሃ ታንከር ያለው ሰፊ ቪላ ቤት ለረጅም ጊዜ ውል።',
@@ -120,10 +124,10 @@ export const HouseMarketplaceExpo: React.FC<HouseMarketplaceExpoProps> = ({
     },
     {
       id: 'not-3',
-      title: 'የህግና የውል ማርቀቅ ሙያዊ አማካሪ ድጋፍ',
+      title: 'የህግና የውል ማርቀቅ ሙያዊ አማካሪ ድጋፍ (ናሙና)',
       category: 'ሙያዊ አገልግሎት',
-      posterName: 'ጠበቃ ዮናስ ተክሌ',
-      phone: '0933445566',
+      posterName: 'የህግ አገልግሎት ማስታወቂያ (ናሙና)',
+      phone: 'በመድረክ ውስጥ ያነጋግሩ (Demo)',
       location: 'አዲስ አበባ',
       date: 'ከ2 ቀን በፊት',
       description: 'ለንግድ ድርጅቶች፣ ለሰርግ ውል እና ለንብረት ሽያጭ ህጋዊ ሰነዶችን በታማኝነት እናዘጋጃለን።',
@@ -167,6 +171,29 @@ export const HouseMarketplaceExpo: React.FC<HouseMarketplaceExpoProps> = ({
     } catch {}
   };
 
+  const handleReportListing = async (targetId: string, targetName: string) => {
+    try {
+      const token = getStoredSessionToken();
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (token) headers.Authorization = `Bearer ${token}`;
+      await fetch(getApiUrl('/api/safety/report'), {
+        method: 'POST',
+        credentials: 'include',
+        headers,
+        body: JSON.stringify({
+          targetUserId: targetId,
+          targetName,
+          reason: 'marketplace_scam_or_spam',
+          details: 'Reported from House 9 Marketplace Expo',
+          roomId: 'h9'
+        })
+      });
+    } catch {}
+    const msg = `🚩 "${targetName}" ለደህንነት ቡድናችን ሪፖርት ተደርጓል።`;
+    setNoticeBanner({ type: 'success', message: msg });
+    onShowToast?.(msg);
+  };
+
   const handleCreateProduct = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newTitle.trim()) return;
@@ -199,7 +226,7 @@ export const HouseMarketplaceExpo: React.FC<HouseMarketplaceExpoProps> = ({
       title: noticeTitle.trim(),
       category: noticeCategory,
       posterName: 'እርስዎ (Verified Member)',
-      phone: noticePhone.trim() || '0911234567',
+      phone: noticePhone.trim() || 'በመድረክ ውስጥ ያነጋግሩ',
       location: noticeLocation.trim() || 'አዲስ አበባ',
       date: 'ዛሬ',
       description: noticeDesc.trim(),
@@ -257,6 +284,14 @@ export const HouseMarketplaceExpo: React.FC<HouseMarketplaceExpoProps> = ({
             </button>
           )}
         </div>
+      </div>
+
+      {/* Anti-Scam Safety Banner */}
+      <div className="p-3.5 rounded-2xl bg-amber-950/35 border border-amber-500/35 text-xs text-amber-200 flex items-start gap-2.5">
+        <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+        <p className="leading-relaxed">
+          <strong>የደህንነት ማሳሰቢያ፡</strong> ማንኛውንም ምርት ወይም ንብረት ከመግዛትዎ በፊት በአካል አረጋግጠው ብቻ ክፍያ ይፈጽሙ። ቅድሚያ ገንዘብ የሚጠይቁ አጠራጣሪ ማስታወቂያዎችን በ<strong>«ሪፖርት»</strong> ቁልፍ ያሳውቁን።
+        </p>
       </div>
 
       {/* Tabs: Video Showcase vs Classified Text Notices */}
@@ -354,13 +389,24 @@ export const HouseMarketplaceExpo: React.FC<HouseMarketplaceExpoProps> = ({
                   </span>
                 </div>
 
-                <button
-                  onClick={() => handleBuyNow(p)}
-                  className="px-4 py-2 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 text-slate-950 font-black rounded-xl text-xs flex items-center gap-1.5 shadow-md cursor-pointer"
-                >
-                  <ShoppingBag className="w-3.5 h-3.5" />
-                  <span>አሁን ግዛ</span>
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleReportListing(p.id, p.title)}
+                    className="p-2 rounded-xl bg-slate-900 hover:bg-rose-950/60 border border-slate-700 hover:border-rose-500/40 text-slate-400 hover:text-rose-300 cursor-pointer"
+                    title="ሪፖርት አድርግ (Report Listing)"
+                    aria-label="ሪፖርት አድርግ"
+                  >
+                    <Flag className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    onClick={() => handleBuyNow(p)}
+                    className="px-4 py-2 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 text-slate-950 font-black rounded-xl text-xs flex items-center gap-1.5 shadow-md cursor-pointer"
+                  >
+                    <ShoppingBag className="w-3.5 h-3.5" />
+                    <span>አሁን ግዛ</span>
+                  </button>
+                </div>
               </div>
             </div>
           ))}
@@ -400,15 +446,26 @@ export const HouseMarketplaceExpo: React.FC<HouseMarketplaceExpoProps> = ({
                     </div>
                   )}
 
-                  <div className="flex items-center justify-between text-slate-400 text-[11px]">
-                    <span>{n.posterName} · {n.location}</span>
-                    <a
-                      href={`tel:${n.phone}`}
-                      className="flex items-center gap-1 text-amber-400 hover:underline font-bold"
-                    >
-                      <Phone className="w-3 h-3" />
-                      <span>{n.phone}</span>
-                    </a>
+                  <div className="flex items-center justify-between gap-2 text-slate-400 text-[11px]">
+                    <span className="truncate">{n.posterName} · {n.location}</span>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <a
+                        href={/^[\d+\s()-]+$/.test(n.phone) ? `tel:${n.phone}` : undefined}
+                        className="flex items-center gap-1 text-amber-400 hover:underline font-bold"
+                      >
+                        <Phone className="w-3 h-3" />
+                        <span>{n.phone}</span>
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => handleReportListing(n.id, n.title)}
+                        className="text-slate-400 hover:text-rose-400 cursor-pointer flex items-center gap-0.5 font-bold"
+                        title="ሪፖርት አድርግ"
+                      >
+                        <Flag className="w-3 h-3" />
+                        <span>ሪፖርት</span>
+                      </button>
+                    </div>
                   </div>
                 </div>
               </div>

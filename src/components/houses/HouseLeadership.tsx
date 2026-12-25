@@ -19,34 +19,29 @@ export const HouseLeadership: React.FC<HouseLeadershipProps> = ({ onShowToast })
   const [briefs, setBriefs] = useState<PolicyBrief[]>([
     {
       id: 'p-1',
-      title: 'የአፍሪካ ቀንድ የዲጂታል ሉዓላዊነትና የሳይበር ደህንነት ስምምነት',
-      category: 'የሀገር ደህንነትና ዲፕሎማሲ',
-      proposer: 'ክቡር የደህንነት ሚኒስትር',
-      status: 'የፀደቀ',
-      summary: 'የመንግስታት የመረጃ ሉዓላዊነትን የሚያረጋግጥና የድንበር ተሻጋሪ ዲጂታል ወረራዎችን የሚከላከል ህጋዊ መመሪያ።',
-      votesSupport: 89
+      title: 'የዲጂታል ንቃተ ህሊና እና የማህበረሰብ ደህንነት ውይይት',
+      category: 'የማህበረሰብ ሃሳብ',
+      proposer: 'የውይይት አስተባባሪ (ናሙና ሃሳብ)',
+      status: 'በውይይት ላይ',
+      summary: 'በኦንላይን መድረኮች ላይ መከባበርን፣ ግላዊነትንና ደህንነቱ የተጠበቀ የመረጃ ልውውጥን ለማጠናከር የቀረበ የህዝብ ውይይት።',
+      votesSupport: 12
     },
     {
       id: 'p-2',
-      title: 'የአረንጓዴ አሻራና የፈጣን የኃይል ማመንጫዎች ቀጣናዊ ትስስር',
-      category: 'የሀገር ሁለንተናዊ ልማት',
-      proposer: 'የውሃና ኢነርጂ ሚኒስቴር',
+      title: 'የወጣቶች ቴክኖሎጂ ስልጠና እና የአካባቢ ልማት ትብብር',
+      category: 'ማህበረሰብና ልማት',
+      proposer: 'የበጎ ፈቃድ ቡድን (ናሙና ሃሳብ)',
       status: 'በውይይት ላይ',
-      summary: 'ከህዳሴው ግድብ የሚመነጨውን ኃይል ለቀጠናዊ የኢኮኖሚ ውህደትና ለገጠር ማህበረሰብ ማዳረስ።',
-      votesSupport: 114
+      summary: 'የሀገር ውስጥ ወጣቶችን በዘመናዊ ዲጂታል ክህሎት ለማገዝ እና የማህበረሰብ ትብብርን ለማጠናከር የቀረበ ሃሳብ።',
+      votesSupport: 19
     }
   ]);
 
   const [councilComments, setCouncilComments] = useState<Array<{ id: string; author: string; text: string }>>([
     {
       id: 'c-1',
-      author: 'የምክክሩ ሰብሳቢ (Council Chair)',
-      text: '"የቴክኖሎጂ እውቀትና የህዝብ አንድነት ለሀገራችን ዘላቂ ልማት መሰረት ናቸው።"'
-    },
-    {
-      id: 'c-2',
-      author: 'ኢንጂነር አብርሃም ገብረ',
-      text: '"በሁሉም ክልሎችና ወረዳዎች የዲጂታል መሰረተ ልማት ዝርጋታው ተጠናክሮ ቀጥሏል።"'
+      author: 'የውይይት አስተባባሪ',
+      text: '"የቴክኖሎጂ እውቀትና የህዝብ አንድነት ለማህበረሰባችን ዘላቂ ልማት መሰረት ናቸው።"'
     }
   ]);
   const [commentInput, setCommentInput] = useState('');
@@ -62,17 +57,17 @@ export const HouseLeadership: React.FC<HouseLeadershipProps> = ({ onShowToast })
           </div>
           <div>
             <h2 className="text-lg font-black text-white flex items-center gap-2">
-              የባለስልጣን ቤት (Statesmanship & Sovereign Leadership Hall)
+              የማህበረሰብ መሪነት እና የህዝብ ውይይት ቤት (Community Leadership & Civic Dialogue)
             </h2>
             <p className="text-xs text-slate-400 mt-0.5">
-              መሪዎችና ባለስልጣናት ተሰባስበው ስለ ሀገር ልማት፣ የዜጎች ደህንነትና አለም አቀፍ ስትራቴጂካዊ ግንኙነት የሚመካከሩበት ከፍተኛ አዳራሽ
+              የማህበረሰብ አባላት ስለ ልማት፣ ስራ ፈጠራና ሰላማዊ ትብብር በነፃነት የሚመካከሩበት ገለልተኛ የውይይት አዳራሽ
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2 bg-slate-900/80 border border-slate-800 px-3 py-1.5 rounded-xl text-xs text-amber-400 font-bold">
-          <Lock className="w-4 h-4 text-amber-400" />
-          <span>የተጠበቀ የመሪዎች ምክክር (Classified High Council)</span>
+        <div className="flex items-center gap-2 bg-slate-900/80 border border-amber-500/30 px-3 py-1.5 rounded-xl text-xs text-amber-300 font-bold">
+          <ShieldAlert className="w-4 h-4 text-amber-400" />
+          <span>ኦፊሴላዊ የመንግስት አዳራሽ አይደለም</span>
         </div>
       </div>
 

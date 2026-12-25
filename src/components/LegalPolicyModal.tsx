@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 import type { AppLanguage } from '../i18n/translations';
 import type { LegalDocType } from './LegalTrustFooter';
-import { getApiUrl } from '../config/env';
+import { ENV_CONFIG, getApiUrl } from '../config/env';
 
 interface LegalPolicyModalProps {
   isOpen: boolean;
@@ -68,9 +68,10 @@ export const LegalPolicyModal: React.FC<LegalPolicyModalProps> = ({
   const showEn = readingMode === 'bilingual' || readingMode === 'en';
 
   const handleCopySupportEmail = () => {
-    navigator.clipboard?.writeText('support@oneworld.org').catch(() => {});
+    const email = ENV_CONFIG.SUPPORT_EMAIL;
+    navigator.clipboard?.writeText(email).catch(() => {});
     setCopiedEmail(true);
-    onShowToast?.(isAppAm ? '📧 support@oneworld.org ተቀድቷል!' : '📧 support@oneworld.org copied!');
+    onShowToast?.(isAppAm ? `📧 ${email} ተቀድቷል!` : `📧 ${email} copied!`);
     setTimeout(() => setCopiedEmail(false), 2500);
   };
 
@@ -99,7 +100,7 @@ export const LegalPolicyModal: React.FC<LegalPolicyModalProps> = ({
       });
       const data = await res.json().catch(() => null);
       if (!res.ok) {
-        onShowToast?.(`⚠️ ${data?.error || 'Could not submit inquiry. Please use support@oneworld.org.'}`);
+        onShowToast?.(`⚠️ ${data?.error || `Could not submit inquiry. Please use ${ENV_CONFIG.SUPPORT_EMAIL}.`}`);
         return;
       }
       setTicketRef(data?.ticketId || `SUP-${Date.now().toString(36).toUpperCase()}`);
@@ -113,8 +114,8 @@ export const LegalPolicyModal: React.FC<LegalPolicyModalProps> = ({
     } catch {
       onShowToast?.(
         isAppAm
-          ? '⚠️ ኔትወርክ የለም — በኢሜይል support@oneworld.org ይላኩልን።'
-          : '⚠️ Network unavailable — please email us directly at support@oneworld.org.'
+          ? `⚠️ ኔትወርክ የለም — በኢሜይል ${ENV_CONFIG.SUPPORT_EMAIL} ይላኩልን።`
+          : `⚠️ Network unavailable — please email us directly at ${ENV_CONFIG.SUPPORT_EMAIL}.`
       );
     } finally {
       setIsSubmittingSupport(false);
@@ -297,6 +298,28 @@ export const LegalPolicyModal: React.FC<LegalPolicyModalProps> = ({
                   </p>
                 )}
               </section>
+
+              {/* Section 1.4: 18+ Eligibility, Free XP Games & AI Translation */}
+              <section className="p-4 sm:p-5 rounded-2xl bg-[#141a2b] border border-slate-800 space-y-2.5">
+                <h3 className="text-sm font-black text-sky-300 flex items-center gap-2">
+                  <ShieldCheck className="w-4 h-4 shrink-0" />
+                  <span>4. 18+ Eligibility, Unlimited AI Translation & Free-XP Games</span>
+                </h3>
+                {showEn && (
+                  <ul className="list-disc pl-5 space-y-1.5 text-slate-200 font-medium">
+                    <li><strong>18+ Accounts:</strong> Registration requires users to be at least 18 years old and agree to these Terms and our Privacy Policy.</li>
+                    <li><strong>Unlimited 9-Language AI Translation:</strong> Real-time translation across all 9 supported languages is provided free and unlimited for all users. Because translations are AI-generated, automated text/voice output may contain occasional inaccuracies and is not certified legal, medical, or financial interpretation.</li>
+                    <li><strong>Entertainment & Community Games:</strong> All games, lucky spins, and community circles use 100% free entertainment XP points only—no real-money gambling, wagering, or cash jackpots.</li>
+                  </ul>
+                )}
+                {showAm && (
+                  <ul className="list-disc pl-5 space-y-1.5 text-slate-300 font-medium border-t border-slate-800/80 pt-2">
+                    <li><strong>ዕድሜ 18+:</strong> መለያ ለመክፈት ቢያንስ 18 ዓመት መሙላትና እነዚህን ደንቦች መቀበል ግዴታ ነው።</li>
+                    <li><strong>ያልተገደበ የ9-ቋንቋ AI ትርጉም:</strong> የቀጥታ ትርጉም ለሁሉም ተጠቃሚዎች ያለገደብና በነጻ ይሰራል። ትርጉሙ በAI ስለሚሰራ በህግ፣ በህክምና ወይም በፋይናንስ ጉዳዮች እንደ ኦፊሴላዊ የተረጋገጠ ትርጉም አይቆጠርም።</li>
+                    <li><strong>ነጻ የXP መዝናኛ ጨዋታዎች:</strong> ሁሉም ጨዋታዎችና የማህበረሰብ ክበቦች በ100% ነጻ XP ነጥብ ብቻ የሚሰሩ ናቸው — የገንዘብ ቁማር ወይም ሎተሪ አይደሉም።</li>
+                  </ul>
+                )}
+              </section>
             </div>
           )}
 
@@ -346,12 +369,12 @@ export const LegalPolicyModal: React.FC<LegalPolicyModalProps> = ({
                 </h3>
                 {showEn && (
                   <p className="text-slate-200 font-medium">
-                    Card, mobile-money, and crypto credentials are processed directly by licensed payment gateways (Chapa, Lemon Squeezy / Stripe, NOWPayments)—Oneworld never stores raw card numbers or bank PINs. You may update your profile at any time or request account data deletion via Contact Support.
+                    Card, mobile-money, and crypto credentials are processed directly by licensed payment gateways (Chapa, Lemon Squeezy / Stripe, NOWPayments)—Oneworld never stores raw card numbers or bank PINs. You may update your profile or permanently delete your account anytime directly in <strong>Profile → Edit Profile → Delete Account</strong>, or contact us via {ENV_CONFIG.SUPPORT_EMAIL}.
                   </p>
                 )}
                 {showAm && (
                   <p className="text-slate-300 font-medium border-t border-slate-800/80 pt-2">
-                    የባንክ ካርድ፣ የቴሌብር ወይም የክሪፕቶ ክፍያ መረጃዎች በቀጥታ በተፈቀደላቸው የክፍያ አጋሮች (Chapa፣ Lemon Squeezy / Stripe፣ NOWPayments) በኩል ብቻ ይከናወናሉ፤ Oneworld የካርድ ቁጥር ወይም የባንክ ሚስጥር ቁጥር አያከማችም። መረጃዎን በማንኛውም ጊዜ ማስተካከል ወይም እንዲሰረዝ መጠየቅ ይችላሉ።
+                    የባንክ ካርድ፣ የቴሌብር ወይም የክሪፕቶ ክፍያ መረጃዎች በቀጥታ በተፈቀደላቸው የክፍያ አጋሮች (Chapa፣ Lemon Squeezy / Stripe፣ NOWPayments) በኩል ብቻ ይከናወናሉ፤ Oneworld የካርድ ቁጥር ወይም የባንክ ሚስጥር ቁጥር አያከማችም። መረጃዎን በማንኛውም ጊዜ ማስተካከል ወይም በ<strong>ፕሮፋይል → መለያ ሰርዝ (Delete Account)</strong> በቋሚነት መሰረዝ ይችላሉ።
                   </p>
                 )}
               </section>
@@ -404,12 +427,12 @@ export const LegalPolicyModal: React.FC<LegalPolicyModalProps> = ({
                 </h3>
                 {showEn && (
                   <p className="text-slate-200 font-medium">
-                    Creators may request a payout once their earned gift balance reaches a minimum threshold of <strong>10,000 OWC ($10.00 USD / 1,200 ETB)</strong>. Verified payouts are processed via <strong>Telebirr</strong>, <strong>Ethiopian Bank Transfer</strong>, or <strong>Payoneer</strong> (standard reference rate: 1,000 OWC = $1.00 USD / 120 ETB).
+                    Creators may submit a payout request 24/7 once their earned gift balance reaches a minimum threshold of <strong>10,000 OWC ($10.00 USD / {Math.round(ENV_CONFIG.ETB_PER_USD * 10).toLocaleString()} ETB)</strong> (max 1 request and 500,000 OWC per 24h). All requests are <strong>verified and paid within 24 hours</strong> via <strong>Telebirr</strong>, <strong>Ethiopian Bank Transfer</strong>, or <strong>Payoneer</strong>. Promotional <strong>bonus coins</strong> included in coin packs may be gifted inside Oneworld, but do not convert into withdrawable creator cash.
                   </p>
                 )}
                 {showAm && (
                   <p className="text-slate-300 font-medium border-t border-slate-800/80 pt-2">
-                    ፈጣሪዎች ያጠራቀሙት የስጦታ ሳንቲም ቢያንስ <strong>10,000 OWC ($10.00 USD / 1,200 ETB)</strong> ሲደርስ በ<strong>Telebirr</strong>፣ በ<strong>ኢትዮጵያ ባንክ</strong> ወይም በ<strong>Payoneer</strong> ማውጣት ይችላሉ። (መደበኛ የምንዛሪ ተመን፦ 1,000 OWC = $1.00 USD / 120 ETB)።
+                    ፈጣሪዎች ያጠራቀሙት የስጦታ ሳንቲም ቢያንስ <strong>10,000 OWC ($10.00 USD / {Math.round(ENV_CONFIG.ETB_PER_USD * 10).toLocaleString()} ETB)</strong> ሲደርስ 24/7 ጥያቄ ማቅረብ ይችላሉ (በ24 ሰዓት 1 ጊዜ · ከፍተኛ 500,000 OWC)። ክፍያዎች <strong>በ24 ሰዓት ውስጥ ተረጋግጠው</strong> በ<strong>Telebirr</strong>፣ በ<strong>ኢትዮጵያ ባንክ</strong> ወይም በ<strong>Payoneer</strong> ይከፈላሉ። በፓኬጆች ውስጥ የሚሰጡ <strong>የቦነስ ሳንቲሞች</strong> ለስጦታ ያገለግላሉ፣ ነገር ግን ወደ ገንዘብ አይቀየሩም።
                   </p>
                 )}
               </section>
@@ -434,11 +457,11 @@ export const LegalPolicyModal: React.FC<LegalPolicyModalProps> = ({
                 </div>
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
                   <a
-                    href="mailto:support@oneworld.org?subject=Oneworld%20Support%20Request"
+                    href={`mailto:${ENV_CONFIG.SUPPORT_EMAIL}?subject=Oneworld%20Support%20Request`}
                     className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black transition shadow"
                   >
                     <Mail className="w-3.5 h-3.5" />
-                    <span>support@oneworld.org</span>
+                    <span>{ENV_CONFIG.SUPPORT_EMAIL}</span>
                     <ExternalLink className="w-3 h-3" />
                   </a>
                   <button

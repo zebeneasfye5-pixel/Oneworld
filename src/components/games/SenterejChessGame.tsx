@@ -308,29 +308,29 @@ export const SenterejChessGame: React.FC<SenterejChessGameProps> = ({ onEarnPriz
           )}
         </div>
 
-        {/* Right Col: Stakes, Prize Card, and Rules */}
+        {/* Right Col: XP Score & Rules */}
         <div className="space-y-4">
           <div className="p-5 rounded-2xl bg-gradient-to-br from-amber-950/40 to-slate-950 border border-amber-500/50 text-center space-y-2">
             <span className="text-[11px] font-bold text-amber-400 uppercase tracking-widest">
-              የውድድሩ የገንዘብ ሽልማት
+              የውድድሩ ነፃ የእውቀት ነጥብ
             </span>
             <div className="text-3xl font-black text-white">
-              {puzzle.prizeETB.toLocaleString()}{' '}
-              <span className="text-base text-amber-400 font-bold">ብር</span>
+              +{puzzle.prizeETB.toLocaleString()}{' '}
+              <span className="text-base text-amber-400 font-bold">XP</span>
             </div>
             <p className="text-[11px] text-slate-300">
-              ትክክለኛውን እርምጃ በመምረጥ ሽልማቱን ወዲያውኑ ወደ ባንክዎ ወይም ቴሌብር ያውጡ!
+              ትክክለኛውን እርምጃ በመምረጥ የሰንጠረዥ እውቅና ነጥብዎን (XP) ያሳድጉ! (ለመዝናኛ ብቻ · እውነተኛ ገንዘብ አይደለም)
             </p>
           </div>
 
           <div className="p-4 rounded-2xl bg-[#0a0d14] border border-slate-800 space-y-2.5 text-xs text-slate-300">
             <h5 className="font-bold text-white flex items-center gap-1.5">
               <Shield className="w-3.5 h-3.5 text-amber-400" />
-              የሰንጠረዥ ውድድር ህግና ደንብ
+              የሰንጠረዥ ጨዋታ ህግና ደንብ
             </h5>
             <ul className="space-y-1.5 list-disc list-inside text-[11px] text-slate-400">
-              <li>እያንዳንዱ ተወዳዳሪ በሰንጠረዥ ባህላዊ ወረራ እና በአለም አቀፍ ቼስ ህግ ይወዳደራል።</li>
-              <li>ያሸነፉት ገንዘብ ያለምንም ተቀናሽ ቀጥታ በቴሌብር ወይም በባንክ ይከፈላል።</li>
+              <li>እያንዳንዱ ተወዳዳሪ በሰንጠረዥ ባህላዊ ወረራ እና በአለም አቀፍ ቼስ ህግ ይጫወታል።</li>
+              <li>ይህ ጨዋታ 100% ነፃ ነው — ምንም እውነተኛ ገንዘብ፣ ውርርድ ወይም የባንክ ክፍያ የለውም።</li>
               <li>በቀን ውስጥ እስከ 20 ፈታኝ ዙሮችን መጫወት ይቻላል።</li>
             </ul>
           </div>

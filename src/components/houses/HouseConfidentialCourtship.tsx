@@ -40,7 +40,7 @@ export const HouseConfidentialCourtship: React.FC = () => {
       categoryLabel: 'የትዳርና የፍቅር ሚስጥር',
       profession: 'የሶፍትዌር መሃንዲስ',
       intent: 'ዘላቂ ጋብቻና ትዳር',
-      securityRating: 'E2EE Level-5'
+      securityRating: 'Preview · 18+'
     },
     {
       id: 'c-2',
@@ -48,17 +48,17 @@ export const HouseConfidentialCourtship: React.FC = () => {
       category: 'legal_consultation',
       categoryLabel: 'የህግና የንብረት ጉዳይ',
       profession: 'ከፍተኛ የህግ አማካሪ',
-      intent: 'ሚስጥራዊ የህግና የውል ምክክር',
-      securityRating: 'E2EE Level-5'
+      intent: 'የህግና የውል ምክክር',
+      securityRating: 'Preview · 18+'
     },
     {
       id: 'c-3',
       pseudonym: 'አለም አቀፍ ባለሀብት (Private Investor)',
       category: 'private_business',
-      categoryLabel: 'የንግድና ኢንቨስትመንት ሚስጥር',
+      categoryLabel: 'የንግድና ኢንቨስትመንት ውይይት',
       profession: 'የካፒታል ፈንድ መሪ',
       intent: 'ስልታዊ የንግድ ውህደትና ስምምነት',
-      securityRating: 'E2EE Level-5'
+      securityRating: 'Preview · 18+'
     }
   ]);
 
@@ -111,10 +111,10 @@ export const HouseConfidentialCourtship: React.FC = () => {
           </div>
           <div>
             <h2 className="text-lg font-black text-white flex items-center gap-2">
-              የሚስጥር ቤት (Confidential Sanctuary & Zero-Leakage Chamber)
+              የሚስጥር ቤት — የ1 ለ 1 የግል ውይይት ቅድመ-እይታ (Private 1-on-1 Preview · 18+)
             </h2>
             <p className="text-xs text-slate-300 mt-0.5">
-              ለትዳር ፈላጊዎች፣ ለግል ባለጉዳዮች፣ ለህግ አማካሪዎችና ለከፍተኛ የንግድ ድርድሮች የተዘጋጀ ፤ በአንድ ጊዜ ለ2 ሰዎች ብቻ የተፈቀደ የተከበረ ጓዳ
+              ለአዋቂዎች (18+) የተዘጋጀ የ1 ለ 1 የግል ውይይት ቅድመ-እይታ ጓዳ — ሚስጥራዊ የባንክ መረጃ ወይም የይለፍ ቃል በቻት በጭራሽ አያጋሩ።
             </p>
           </div>
         </div>
@@ -210,14 +210,15 @@ export const HouseConfidentialCourtship: React.FC = () => {
               <span className="text-[10px] text-emerald-400 font-bold">መስመር ላይ</span>
             </div>
 
-            {/* Security Guarantee Notice */}
+            {/* Honest Privacy & Anti-Scam Notice */}
             <div className="p-3 bg-purple-950/30 border border-purple-500/20 rounded-2xl text-[11px] text-purple-200/90 space-y-1">
-              <div className="flex items-center gap-1.5 font-bold text-purple-300">
-                <ShieldCheck className="w-4 h-4 text-emerald-400" />
-                <span>የምስጢራዊነት ዋስትና (Zero-Leakage):</span>
+              <div className="flex items-center gap-1.5 font-bold text-amber-300">
+                <AlertCircle className="w-4 h-4 text-amber-400" />
+                <span>የግላዊነትና የደህንነት ማሳሰቢያ (18+ Preview):</span>
               </div>
-              <p className="text-[10px] text-slate-400 leading-relaxed">
-                ንግግሮች በሶስተኛ ወገን አይቀዱም፤ የቪዲዮና ድምፅ ግንኙነቱ በቀጥታ ከእርስዎ ስልክ ወደ ሌላኛው ሰው (Peer-to-Peer E2EE) ብቻ ይፈሳል።
+              <p className="text-[10px] text-slate-300 leading-relaxed">
+                ይህ ክፍል የ1 ለ 1 ውይይት ቅድመ-እይታ (Simulation Preview) ነው፤ ሙሉ End-to-End Encryption (E2EE) የለውም።
+                የባንክ ቁጥር፣ የግል መታወቂያ ወይም ገንዘብ ለማይታወቁ ሰዎች አይላኩ።
               </p>
             </div>
           </div>

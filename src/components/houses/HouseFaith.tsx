@@ -50,11 +50,11 @@ export const HouseFaith: React.FC = () => {
       themeColor: 'amber',
       bgGradient: 'from-amber-950/60 via-slate-900 to-amber-950/30',
       borderAccent: 'border-amber-500/50',
-      leaderName: 'ሊቀ ማእምራን ቀሲስ ዘበነ ተክለማርያም',
-      leaderTitle: 'የነገረ መለኮት መምህርና የሃይማኖት አባት',
-      leaderAvatar: 'https://images.unsplash.com/photo-1544005313-94ddf0286df2?auto=format&fit=crop&w=300&q=80',
-      membersCount: 148500,
-      liveViewersCount: 3420,
+      leaderName: 'የኦርቶዶክስ ተዋሕዶ ውይይት አስተባባሪ',
+      leaderTitle: 'የማህበረሰብ መንፈሳዊ አስተባባሪ',
+      leaderAvatar: '',
+      membersCount: 0,
+      liveViewersCount: 0,
       currentServiceTitle: 'ስለ ቅድስና፣ ፍቅርና የትዕግስት በረከት በኦርቶዶክሳዊ አስተምህሮ',
       scriptureRef: '፩ኛ ቆሮንቶስ 13:4-8',
       scriptureText: '«ፍቅር ይታገሣል፥ ቸርነትንም ያደርጋል፤ ፍቅር አይቀናም፥ ፍቅር አይመካም፥ አይታበይም፤ የማይገባውን አያደርግም፥ የራሱንም አይፈልግም፥ አይበሳጭም፥ በደልንም አይቆጥርም፤ ከእውነት ጋር ደስ ይለዋል እንጂ ስለ ዓመፃ ደስ አይለውም፤ ሁሉን ይታገሣል፥ ሁሉን ያምናል፥ ሁሉን ተስፋ ያደርጋል፥ በሁሉ ይጸናል። ፍቅር ለዘወትር አይወድቅም።»',
@@ -62,9 +62,7 @@ export const HouseFaith: React.FC = () => {
       audioRecitationText: 'ፍቅር ይታገሳል፣ ቸርነትንም ያደርጋል። ፍቅር አይቀናም፣ ፍቅር አይመካም፣ አይታበይም። የማይገባውን አያደርግም፣ የራሱንም አይፈልግም፣ አይበሳጭም፣ በደልንም አይቆጥርም። ከእውነት ጋር ደስ ይለዋል እንጂ ስለ አመፃ ደስ አይለውም።',
       dailyHymnTitle: 'የማኅሌትና የምስጋና ዝማሬ (ያሬዳዊ ዜማ)',
       prayersList: [
-        { author: 'ዮሐንስ ተስፋዬ', intent: 'ለሀገራችን ኢትዮጵያና ለመላው አለም ሰላምና ፍቅር ይሁንልን', time: 'ከ 5 ደቂቃ በፊት', amens: 184 },
-        { author: 'ወለተ ማርያም', intent: 'በህመም ላይ ላሉ ወንድምና እህቶች ፈውስና ጤና እንዲሰጣቸው', time: 'ከ 12 ደቂቃ በፊት', amens: 240 },
-        { author: 'ቀሲስ አስራት', intent: 'ለተማሪዎችና ወጣቶች የመልካም ስነምግባር ጥበብ እንዲበዛላቸው', time: 'ከ 25 ደቂቃ በፊት', amens: 312 }
+        { author: 'የማህበረሰብ አባል', intent: 'ለሀገራችን ኢትዮጵያና ለመላው አለም ሰላምና ፍቅር ይሁንልን', time: 'ናሙና ጸሎት', amens: 0 }
       ]
     },
     {
@@ -75,11 +73,11 @@ export const HouseFaith: React.FC = () => {
       themeColor: 'emerald',
       bgGradient: 'from-emerald-950/60 via-slate-900 to-emerald-950/30',
       borderAccent: 'border-emerald-500/50',
-      leaderName: 'ሼክ ዶ/ር መሐመድ አል-አሚን',
-      leaderTitle: 'የቁርዓን ተፍሲርና የኢስላሚክ ሸሪዓ ተመራማሪ',
-      leaderAvatar: 'https://images.unsplash.com/photo-1506794778202-cad84cf45f1d?auto=format&fit=crop&w=300&q=80',
-      membersCount: 139200,
-      liveViewersCount: 2950,
+      leaderName: 'የቁርዓን ውይይት አስተባባሪ',
+      leaderTitle: 'የማህበረሰብ መንፈሳዊ አስተባባሪ',
+      leaderAvatar: '',
+      membersCount: 0,
+      liveViewersCount: 0,
       currentServiceTitle: 'የሰው ልጆች እኩልነት፣ ሰላም፣ ራህመትና ለድሆች አዛኝ መሆን በኢስላም',
       scriptureRef: 'ሱረቱ አን-ናሕል (16:90)',
       scriptureText: '«إِنَّ اللَّهَ يَأْمُرُ بِالْعَدْلِ وَالْإِحْسَانِ وَإِيتَاءِ ذِي الْقُرْبَىٰ وَيَنْهَىٰ عَنِ الْفَحْشَاءِ وَالْمُنكَرِ وَالْبَغْيِ ۚ يَعِظُكُمْ لَعَلَّكُمْ تَذَكَّرُونَ»\n\nትርጉም፡ «አላህ ፍትሕን፣ በጎ ሥራን፣ ለዝምድና ባለቤቶችም መስጠትን ያዛል፤ ከመጥፎ ነገርም፣ ከሚጠላም፣ ከመበደልም ይከለክላል፤ ትገሰጹ ዘንድ ይገስጻችኋል።»',
@@ -87,9 +85,7 @@ export const HouseFaith: React.FC = () => {
       audioRecitationText: 'አላህ ፍትህን፣ በጎ ስራን፣ ለዝምድና ባለቤቶችም መስጠትን ያዛል። ከመጥፎ ነገርም፣ ከሚጠላም፣ ከመበደልም ይከለክላል። ትገሰፁ ዘንድ ይገስጻችኋል።',
       dailyHymnTitle: 'የተጅዊድ የቁርዓን ንባብ እና ዚክር (Recitation & Dhikr)',
       prayersList: [
-        { author: 'አብዱራህማን ዑመር', intent: 'ለመላው የሰው ዘር ሰላም፣ መረጋጋትና የእዝነት በረከት ይወርድ ዘንድ (ዱዓ)', time: 'ከ 7 ደቂቃ በፊት', amens: 295 },
-        { author: 'ፋጢማ ሃሰን', intent: 'ለተቸገሩና ለስደተኞች አላህ እፎይታን እንዲሰጥ', time: 'ከ 15 ደቂቃ በፊት', amens: 360 },
-        { author: 'ቢላል ኑሩ', intent: 'ለቤተሰቦቻችንና ለልጆቻችን የቀናውን መንገድ እንዲመራቸው', time: 'ከ 30 ደቂቃ በፊት', amens: 410 }
+        { author: 'የማህበረሰብ አባል', intent: 'ለመላው የሰው ዘር ሰላም፣ መረጋጋትና የእዝነት በረከት ይወርድ ዘንድ (ዱዓ)', time: 'ናሙና ዱዓ', amens: 0 }
       ]
     },
     {
@@ -100,11 +96,11 @@ export const HouseFaith: React.FC = () => {
       themeColor: 'blue',
       bgGradient: 'from-blue-950/60 via-slate-900 to-indigo-950/30',
       borderAccent: 'border-blue-500/50',
-      leaderName: 'ፓስተር ዶ/ር ዳንኤል ከበደ',
-      leaderTitle: 'የወንጌል ሰባኪና የቤተሰብ ህይወት አማካሪ',
-      leaderAvatar: 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?auto=format&fit=crop&w=300&q=80',
-      membersCount: 112400,
-      liveViewersCount: 2210,
+      leaderName: 'የወንጌል ውይይት አስተባባሪ',
+      leaderTitle: 'የማህበረሰብ መንፈሳዊ አስተባባሪ',
+      leaderAvatar: '',
+      membersCount: 0,
+      liveViewersCount: 0,
       currentServiceTitle: 'በጸጋ የዳነ ህይወት፡ እምነት በተግባርና ማህበረሰብን በመልካም ስራ ማገልገል',
       scriptureRef: 'ማቴዎስ 5:14-16',
       scriptureText: '«እናንተ የዓለም ብርሃን ናችሁ፤ በተራራ ላይ ያለች ከተማ ልትሰወር አይቻላትም። መብራትንም አብርተው ከዕንቅብ በታች አይደለም እንጂ በቤት ላሉት ሁሉ እንዲያበራ በመቅረዝ ላይ ያኖሩታል። መልካሙን ሥራችሁን አይተው በሰማያት ያለውን አባታችሁን እንዲያከብሩ ብርሃናችሁ እንዲሁ በሰው ፊት ይብራ።»',
@@ -112,9 +108,7 @@ export const HouseFaith: React.FC = () => {
       audioRecitationText: 'እናንተ የአለም ብርሃን ናችሁ። በተራራ ላይ ያለች ከተማ ልትሰወር አይቻላትም። መልካሙን ስራችሁን አይተው በሰማያት ያለውን አባታችሁን እንዲያከብሩ ብርሃናችሁ እንዲሁ በሰው ፊት ይብራ።',
       dailyHymnTitle: 'የአምልኮና የምስጋና መዝሙር (Worship & Praise Hymns)',
       prayersList: [
-        { author: 'ሳሙኤል በቀለ', intent: 'ለሀገራችን ህዝብ መፈወስ፣ አንድነትና መንፈሳዊ መነቃቃት ጸሎት', time: 'ከ 8 ደቂቃ በፊት', amens: 198 },
-        { author: 'ሩት ታደሰ', intent: 'ስራ ለሚፈልጉ ወጣቶች የበረከት በር እንዲከፈትላቸው', time: 'ከ 18 ደቂቃ በፊት', amens: 275 },
-        { author: 'እያሱ ተፈራ', intent: 'በተለያዩ ፈተናዎች ውስጥ ላሉ ወገኖች የእግዚአብሔር ብርታት ይሁንላቸው', time: 'ከ 35 ደቂቃ በፊት', amens: 320 }
+        { author: 'የማህበረሰብ አባል', intent: 'ለሀገራችን ህዝብ ሰላምና አንድነት ጸሎት', time: 'ናሙና ጸሎት', amens: 0 }
       ]
     },
     {
@@ -125,11 +119,11 @@ export const HouseFaith: React.FC = () => {
       themeColor: 'purple',
       bgGradient: 'from-purple-950/60 via-slate-900 to-purple-950/30',
       borderAccent: 'border-purple-500/50',
-      leaderName: 'አባ ዮሴፍ ተክሌ (Father Joseph)',
-      leaderTitle: 'የካቶሊክ ቄስና የአለም አቀፍ የሰላም ውይይት አስተባባሪ',
-      leaderAvatar: 'https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?auto=format&fit=crop&w=300&q=80',
-      membersCount: 84300,
-      liveViewersCount: 1640,
+      leaderName: 'የሰላም ውይይት አስተባባሪ',
+      leaderTitle: 'የማህበረሰብ መንፈሳዊ አስተባባሪ',
+      leaderAvatar: '',
+      membersCount: 0,
+      liveViewersCount: 0,
       currentServiceTitle: 'የዓለም አቀፍ የሰው ልጆች ወንድማማችነት፣ ይቅርታና የጋራ ሰላም ግንባታ',
       scriptureRef: 'ሉቃስ 6:36-38',
       scriptureText: '«አባታችሁ ርኅሩኅ እንደ ሆነ ርኅሩሦች ሁኑ። አትፍረዱ አይፈረድባችሁምም፤ አትኰንኑ አትኰነኑምም። ይቅር በሉ ይቅርም ትባላላችሁ። ስጡ ይሰጣችሁማል፤ በምትሰፍሩበት መስፈሪያ ተመልሶ ይሰፈርላችኋልና።»',
@@ -137,9 +131,7 @@ export const HouseFaith: React.FC = () => {
       audioRecitationText: 'አባታችሁ ርህሩህ እንደሆነ ርህሩሆች ሁኑ። አትፍረዱ አይፈረድባችሁምም። ይቅር በሉ ይቅርም ትባላላችሁ። ስጡ ይሰጣችሁማል። በምትሰፍሩበት መስፈሪያ ተመልሶ ይሰፈርላችኋል።',
       dailyHymnTitle: 'የቅዳሴ ጸሎትና የመላዕክት ምስጋና (Gregorian & Ethiopian Liturgy)',
       prayersList: [
-        { author: 'በርናባስ ገብሬ', intent: 'በዓለም ዙሪያ በጦርነትና ረሃብ ለሚሰቃዩ ህፃናትና እናቶች ሰላም', time: 'ከ 10 ደቂቃ በፊት', amens: 160 },
-        { author: 'ቴሬዛ ክፍሌ', intent: 'በአረጋውያንና አቅመ ደካሞች ላይ የእግዚአብሔር እዝነት እንዲበዛ', time: 'ከ 22 ደቂቃ በፊት', amens: 215 },
-        { author: 'ማርቆስ ወልዴ', intent: 'የተለያዩ እምነቶች ተከባብረው በሰላም አብረው እንዲኖሩ', time: 'ከ 40 ደቂቃ በፊት', amens: 290 }
+        { author: 'የማህበረሰብ አባል', intent: 'በዓለም ዙሪያ ለሰላምና ለፍቅር ጸሎት', time: 'ናሙና ጸሎት', amens: 0 }
       ]
     }
   ];
@@ -240,7 +232,7 @@ export const HouseFaith: React.FC = () => {
               <div className="flex items-center justify-between">
                 <span className="text-3xl filter drop-shadow">{chamber.symbol}</span>
                 <span className="text-[10px] text-amber-400 font-mono font-bold bg-amber-500/10 px-2 py-0.5 rounded-full border border-amber-500/20">
-                  {chamber.membersCount.toLocaleString()} አባላት
+                  ክፍት አዳራሽ
                 </span>
               </div>
 
@@ -255,8 +247,7 @@ export const HouseFaith: React.FC = () => {
 
               <div className="flex items-center justify-between pt-2 border-t border-slate-800/80 text-[11px]">
                 <span className="text-emerald-400 font-bold flex items-center gap-1">
-                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" />
-                  {chamber.liveViewersCount.toLocaleString()} በቀጥታ
+                  መከባበርና ሰላም
                 </span>
                 <span className="text-slate-400 text-[10px]">{isActive ? '✓ የተመረጠ አዳራሽ' : 'ወደ አዳራሽ ግባ →'}</span>
               </div>
@@ -305,10 +296,9 @@ export const HouseFaith: React.FC = () => {
           {/* Left Column (7 cols): Live Broadcast Video Pulpit */}
           <div className="lg:col-span-7 space-y-4">
             <div className="relative rounded-3xl overflow-hidden bg-black aspect-video border-2 border-slate-800 shadow-2xl flex flex-col justify-between p-4 group">
-              <div 
-                className="absolute inset-0 bg-cover bg-center opacity-85 transition-transform duration-700 group-hover:scale-105"
-                style={{ backgroundImage: `url('${selectedChamber.leaderAvatar}')` }}
-              />
+              <div className={`absolute inset-0 bg-gradient-to-br ${selectedChamber.bgGradient} flex items-center justify-center`}>
+                <span className="text-8xl opacity-25 select-none">{selectedChamber.symbol}</span>
+              </div>
               <div className="absolute inset-0 bg-gradient-to-t from-black via-black/40 to-black/60" />
 
               {/* Stream Top Floating Meta */}
@@ -317,9 +307,9 @@ export const HouseFaith: React.FC = () => {
                   <Sparkles className="w-3.5 h-3.5" />
                   {selectedChamber.dailyHymnTitle}
                 </span>
-                <span className="bg-red-600/90 text-white font-black text-xs px-3 py-1 rounded-full flex items-center gap-1">
+                <span className="bg-emerald-950/90 text-emerald-300 border border-emerald-500/40 font-black text-xs px-3 py-1 rounded-full flex items-center gap-1">
                   <Users className="w-3 h-3" />
-                  {selectedChamber.liveViewersCount.toLocaleString()} ተሳታፊዎች
+                  የማህበረሰብ መድረክ
                 </span>
               </div>
 

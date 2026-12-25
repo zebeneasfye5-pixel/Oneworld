@@ -33,21 +33,21 @@ export const QirshCoinGame: React.FC<QirshCoinGameProps> = ({ onEarnPrize }) => 
       if (totalDeviation < 10) {
         score = 100;
         reward = 300;
-        message = '🎯 ድንቅ ኢላማ! ሳንቲሟ በትክክል ማዕከሉ ላይ አረፈች (Jackpot 300 ብር)!';
+        message = '🎯 ድንቅ ኢላማ! ሳንቲሟ በትክክል ማዕከሉ ላይ አረፈች (+300 ነፃ XP)!';
         try {
           confetti({ particleCount: 100, spread: 80, origin: { y: 0.6 } });
         } catch {}
       } else if (totalDeviation < 25) {
         score = 75;
         reward = 120;
-        message = '✨ በጣም ጥሩ ውርወራ! ወደ ማዕከሉ እጅግ ተጠግተዋል (120 ብር አሸነፉ)!';
+        message = '✨ በጣም ጥሩ ውርወራ! ወደ ማዕከሉ እጅግ ተጠግተዋል (+120 ነፃ XP)!';
         try {
           confetti({ particleCount: 50, spread: 60, origin: { y: 0.6 } });
         } catch {}
       } else if (totalDeviation < 45) {
         score = 50;
         reward = 40;
-        message = '👍 ጥሩ ሙከራ! ሳንቲሟ በውጪው ክብ ውስጥ አረፈች (40 ብር)!';
+        message = '👍 ጥሩ ሙከራ! ሳንቲሟ በውጪው ክብ ውስጥ አረፈች (+40 ነፃ XP)!';
       } else {
         score = 20;
         reward = 0;
@@ -57,7 +57,7 @@ export const QirshCoinGame: React.FC<QirshCoinGameProps> = ({ onEarnPrize }) => 
       setLastResult({ score, reward, message });
       if (reward > 0) {
         setTotalWon((prev) => prev + reward);
-        onEarnPrize(reward, `የባህላዊ ቅርሽ ጨዋታ (${reward} ብር)`);
+        onEarnPrize(reward, `የባህላዊ ቅርሽ መዝናኛ (+${reward} XP)`);
       }
       setTossHistory((prev) => [message, ...prev.slice(0, 4)]);
     }, 900);
@@ -80,8 +80,8 @@ export const QirshCoinGame: React.FC<QirshCoinGameProps> = ({ onEarnPrize }) => 
           </div>
         </div>
         <div className="text-right">
-          <span className="text-xs text-white font-medium">የተጠራቀመ ድል</span>
-          <p className="text-base font-black text-amber-400">{totalWon.toLocaleString()} ብር</p>
+          <span className="text-xs text-white font-medium">የተጠራቀመ XP</span>
+          <p className="text-base font-black text-amber-400">{totalWon.toLocaleString()} XP</p>
         </div>
       </div>
 
@@ -107,7 +107,7 @@ export const QirshCoinGame: React.FC<QirshCoinGameProps> = ({ onEarnPrize }) => 
 
         {/* Labels */}
         <span className="absolute top-3 left-3 text-[11px] text-white font-bold bg-slate-900/80 px-2.5 py-1 rounded-lg border border-slate-800">
-          ማዕከል፡ 300 ብር · መካከለኛ፡ 120 ብር · ውጪ፡ 40 ብር
+          ማዕከል፡ 300 XP · መካከለኛ፡ 120 XP · ውጪ፡ 40 XP (ነፃ)
         </span>
       </div>
 

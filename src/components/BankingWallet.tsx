@@ -102,12 +102,12 @@ export const VIP_PLANS: VipMembershipPlan[] = [
     periodLabelEn: 'Forever Free',
     periodLabelAm: 'ሁልጊዜ ነጻ',
     featuresEn: [
-      '15 mins/day live voice translation',
+      'Unlimited live voice translation (9 languages)',
       'Full access to all 16 public houses',
       'Send & receive live OWC gifts'
     ],
     featuresAm: [
-      'በቀን 15 ደቂቃ የቀጥታ የድምፅ ትርጉም',
+      'ያልተገደበ የ9-ቋንቋ ቀጥታ የድምፅ ትርጉም',
       'ሁሉንም 16 የጋራ ቤቶች የመጠቀም መብት',
       'የቀጥታ OWC ስጦታዎችን መላክና መቀበል'
     ]
@@ -154,6 +154,7 @@ export const VIP_PLANS: VipMembershipPlan[] = [
 
 interface BankingWalletProps {
   balanceOWC: number;
+  bonusOWC?: number;
   earnedGiftOWC: number;
   vipTier: VipTier;
   vipExpiresAt?: string | null;
@@ -197,6 +198,7 @@ type WalletTab = 'topup' | 'vip' | 'withdraw' | 'history';
 
 export const BankingWallet: React.FC<BankingWalletProps> = ({
   balanceOWC,
+  bonusOWC = 0,
   earnedGiftOWC,
   vipTier,
   vipExpiresAt,
@@ -274,6 +276,14 @@ export const BankingWallet: React.FC<BankingWalletProps> = ({
   const [isProcessingCheckout, setIsProcessingCheckout] = useState<boolean>(false);
   const [externalCheckoutLink, setExternalCheckoutLink] = useState<{ url: string; label: string; reference: string } | null>(null);
   const [pendingPaypalOrder, setPendingPaypalOrder] = useState<{ orderId: string; approveUrl: string | null } | null>(null);
+  const [p2pInfo, setP2pInfo] = useState<{
+    configured: boolean;
+    cbeAccount: string;
+    cbeName: string;
+    telebirrPhone: string;
+    telebirrName: string;
+    supportEmail?: string;
+  } | null>(null);
 
   useEffect(() => {
     setExternalCheckoutLink(null);
@@ -286,6 +296,26 @@ export const BankingWallet: React.FC<BankingWalletProps> = ({
       setSelectedGateway('lemonsqueezy');
     }
   }, [userRegion, checkoutItem]);
+
+  useEffect(() => {
+    if (!checkoutItem || userRegion !== 'ET') return;
+    let cancelled = false;
+    const token = getStoredSessionToken();
+    const headers: Record<string, string> = {};
+    if (token) headers.Authorization = `Bearer ${token}`;
+    fetch(getApiUrl('/api/wallet/p2p-instructions'), {
+      credentials: 'include',
+      headers
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!cancelled && data) setP2pInfo(data);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [checkoutItem, userRegion]);
 
   // Referral Binding State
   const [refCodeInput, setRefCodeInput] = useState<string>('');
@@ -325,12 +355,12 @@ export const BankingWallet: React.FC<BankingWalletProps> = ({
     }, 5000);
   };
 
-  // Rate: 1,000 OWC = $1.00 USD / 120 ETB
+  // Rate: 1,000 OWC = $1.00 USD / dynamic ETB per USD
   const formatConverted = (coins: number, currency: WalletCurrency = displayCurrency) => {
     if (currency === 'USD') {
       return `$${(coins / 1000).toFixed(2)} USD`;
     }
-    return `${Math.round(coins * 0.12).toLocaleString()} ETB (ብር)`;
+    return `${Math.round(coins * ENV_CONFIG.ETB_PER_OWC).toLocaleString()} ETB (ብር)`;
   };
 
   const formatPackagePrice = (priceETB: number, priceUSD: number) => {
@@ -708,7 +738,7 @@ export const BankingWallet: React.FC<BankingWalletProps> = ({
         const data = await res.json().catch(() => null);
         if (res.ok && data?.wallet) {
           onWalletSynced?.(data.wallet);
-          serverMeta = data?.meta;
+          serverMeta = { ...(data?.meta || {}), status: data?.status || 'pending_review' };
           syncedServer = true;
         } else if (res.status === 400 || res.status === 403 || res.status === 409 || res.status === 429) {
           notify(`⚠️ ${data?.error || 'Withdrawal rejected'}`);
@@ -747,6 +777,7 @@ export const BankingWallet: React.FC<BankingWalletProps> = ({
           ? 'Ethiopian Bank Transfer'
           : 'Payoneer';
 
+      const isPendingReview = !serverMeta || serverMeta?.status === 'pending_review';
       const newTx: TransactionRecord = {
         id: `PAY-${Date.now().toString().slice(-6)}`,
         date: isAm ? 'አሁን (Just now)' : 'Just now',
@@ -754,7 +785,7 @@ export const BankingWallet: React.FC<BankingWalletProps> = ({
         descriptionAm: `Creator Payout (${methodLabel}: ${payoutAccount.trim()}) — ${hostPct}% Host: ${hostCoins.toLocaleString()} OWC${coHostCoins > 0 ? ` + ${usedCoHostPct}% Co-Host: ${coHostCoins.toLocaleString()} OWC` : ''} / ${effectiveTier.platformPercent}% Fee: ${platformCoins.toLocaleString()} OWC`,
         amount: -coinsToWithdraw,
         currency: displayCurrency,
-        status: 'የተጠናቀቀ (Completed)',
+        status: isPendingReview ? 'በሂደት ላይ (Processing)' : 'የተጠናቀቀ (Completed)',
         netAmount: hostCoins
       };
       setTransactions((prev) => [newTx, ...prev]);
@@ -762,8 +793,8 @@ export const BankingWallet: React.FC<BankingWalletProps> = ({
       confetti({ particleCount: 55, spread: 60, origin: { y: 0.6 } });
       notify(
         isAm
-          ? `✅ የ${hostCoins.toLocaleString()} OWC (${hostPct}% ድርሻ = ${formatConverted(hostCoins)}) ወደ ${methodLabel}${coHostCoins > 0 ? ` እና +${coHostCoins.toLocaleString()} OWC ለCo-Host` : ''} ተልኳል!`
-          : `✅ ${hostCoins.toLocaleString()} OWC (${hostPct}% share = ${formatConverted(hostCoins)}) submitted to ${methodLabel}${coHostCoins > 0 ? ` + ${coHostCoins.toLocaleString()} OWC to Co-Host` : ''}!`
+          ? `⏳ የ${hostCoins.toLocaleString()} OWC (${hostPct}% ድርሻ = ${formatConverted(hostCoins)}) የማውጣት ጥያቄዎ ተመዝግቧል። በ24 ሰዓት ውስጥ ተረጋግጦ ወደ ${methodLabel} ይከፈላል።`
+          : `⏳ Payout request for ${hostCoins.toLocaleString()} OWC (${hostPct}% = ${formatConverted(hostCoins)}) queued. Verified & paid to ${methodLabel} within 24 hours.`
       );
     } finally {
       setIsProcessingWithdraw(false);
@@ -899,6 +930,13 @@ export const BankingWallet: React.FC<BankingWalletProps> = ({
             <p className="text-[11px] text-slate-400 mt-1 font-semibold">
               Oneworld Coins · ≈ {formatConverted(balanceOWC)}
             </p>
+            {bonusOWC > 0 && (
+              <p className="text-[10px] text-amber-300/90 mt-0.5 font-semibold">
+                {isAm
+                  ? `ቦነስ: ${bonusOWC.toLocaleString()} OWC (ለስጦታ ብቻ — ወደ ገንዘብ አይቀየርም)`
+                  : `Bonus: ${bonusOWC.toLocaleString()} OWC (giftable, non-withdrawable)`}
+              </p>
+            )}
           </div>
           <button
             type="button"
@@ -957,8 +995,8 @@ export const BankingWallet: React.FC<BankingWalletProps> = ({
             <p className="text-[11px] text-slate-400 mt-1">
               {vipTier === 'free'
                 ? isAm
-                  ? '15 ደቂቃ/ቀን የቀጥታ የድምፅ ትርጉም'
-                  : '15 mins/day live voice translation'
+                  ? 'ያልተገደበ የ9-ቋንቋ ቀጥታ ትርጉም'
+                  : 'Unlimited live 9-language translation'
                 : vipExpiresAt
                 ? `${isAm ? 'ያልተገደበ · እስከ' : 'Unlimited · Active thru'} ${new Date(vipExpiresAt).toLocaleDateString()}`
                 : isAm
@@ -1074,8 +1112,8 @@ export const BankingWallet: React.FC<BankingWalletProps> = ({
               </h3>
               <p className="text-xs text-slate-400 mt-0.5">
                 {isAm
-                  ? '1,000 OWC = $1.00 USD / 120 ETB · በChapa (ቴሌብር/CBE)፣ Stripe/Lemon Squeezy ወይም Crypto ወዲያው ይግዙ'
-                  : '1,000 OWC = $1.00 USD / 120 ETB · Instant checkout via Chapa, International Cards, or Crypto'}
+                  ? `1,000 OWC = $1.00 USD / ${ENV_CONFIG.ETB_PER_USD} ETB · የቦነስ ሳንቲሞች ለስጦታ ያገለግላሉ ግን በፈጣሪ ገቢ ማውጫ ወደ ገንዘብ አይቀየሩም።`
+                  : `1,000 OWC = $1.00 USD / ${ENV_CONFIG.ETB_PER_USD} ETB · Promotional bonus coins can be gifted in-app and are non-withdrawable.`}
               </p>
             </div>
             <div className="text-[11px] font-bold text-amber-300 bg-amber-950/40 border border-amber-500/30 px-3 py-1.5 rounded-xl w-fit">
@@ -1477,13 +1515,13 @@ export const BankingWallet: React.FC<BankingWalletProps> = ({
               </div>
               <div className="px-3 py-2 rounded-xl bg-emerald-950/40 border border-emerald-500/30 text-[11px] font-bold text-emerald-300">
                 {isAm
-                  ? '24/7 በፈለጉት ሰዓት ማውጣት ይቻላል (Anytime Instant Payout · Min 10,000 OWC · Max 1x / 24h)'
-                  : 'Anytime Instant Payout (24/7 · Min 10,000 OWC · Max 1x / 24h · Max 500,000 OWC/day)'}
+                  ? '24/7 ጥያቄ ያቅርቡ · በ24 ሰዓት ውስጥ ተረጋግጦ ይከፈላል (Min 10,000 OWC · Max 1x/24h · Max 500,000 OWC/24h)'
+                  : '24/7 Request Anytime · Verified & Paid within 24h (Min 10,000 OWC · Max 1x/24h · Max 500,000 OWC/24h)'}
               </div>
               <p className="text-[11px] text-slate-400 leading-relaxed">
                 {isAm
-                  ? '10,000 OWC የሞሉ ፈጣሪዎች በሳምንቱ ውስጥ በማንኛውም ቀንና ሰዓት ወዲያውኑ ማውጣት ይችላሉ። ለደህንነት ሲባል በ24 ሰዓት 1 ጊዜ እና ከፍተኛ 500,000 OWC ገደብ ተተግብሯል።'
-                  : 'Creators reaching 10,000 OWC can withdraw anytime, any day. Daily safety limits: 1 withdrawal and up to 500,000 OWC per 24 hours.'}
+                  ? '10,000 OWC የሞሉ ፈጣሪዎች በሳምንቱ ውስጥ በማንኛውም ሰዓት ጥያቄ ማቅረብ ይችላሉ፤ ክፍያው ለደህንነት ሲባል በ24 ሰዓት ውስጥ ተረጋግጦ ይከፈላል። (በ24 ሰዓት 1 ጊዜ · ከፍተኛ 500,000 OWC)'
+                  : 'Creators reaching 10,000 OWC may submit payout requests anytime 24/7. Requests are verified and paid within 24 hours (max 1x / 24h, up to 500,000 OWC/day).'}
               </p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <select
@@ -1941,7 +1979,11 @@ export const BankingWallet: React.FC<BankingWalletProps> = ({
                             {isAm ? 'ቀጥተኛ የባንክ / ቴሌብር ዝውውር (Direct P2P)' : 'Direct P2P (Telebirr / CBE Transfer)'}
                           </div>
                           <div className="text-[10px] text-slate-400">
-                            CBE: {ENV_CONFIG.CBE_ACCOUNT_NUMBER} ({ENV_CONFIG.FOUNDER_NAME_AM}) · የSMS/FT Reference ያስገቡ
+                            {p2pInfo?.configured
+                              ? `${p2pInfo.cbeAccount ? `CBE: ${p2pInfo.cbeAccount} (${p2pInfo.cbeName})` : ''}${p2pInfo.cbeAccount && p2pInfo.telebirrPhone ? ' · ' : ''}${p2pInfo.telebirrPhone ? `Telebirr: ${p2pInfo.telebirrPhone}` : ''}`
+                              : isAm
+                              ? `የባንክ/ቴሌብር መረጃ ከድጋፍ (${p2pInfo?.supportEmail || ENV_CONFIG.SUPPORT_EMAIL}) ያግኙ`
+                              : `Contact support (${p2pInfo?.supportEmail || ENV_CONFIG.SUPPORT_EMAIL}) for active P2P details`}
                           </div>
                         </div>
                       </div>
@@ -1955,8 +1997,8 @@ export const BankingWallet: React.FC<BankingWalletProps> = ({
                         <div className="flex flex-wrap gap-1.5">
                           {(
                             [
-                              { id: 'telebirr_p2p', label: 'Telebirr P2P' },
-                              { id: 'cbe_p2p', label: `CBE (${ENV_CONFIG.CBE_ACCOUNT_NUMBER})` },
+                              { id: 'telebirr_p2p', label: p2pInfo?.telebirrPhone ? `Telebirr (${p2pInfo.telebirrPhone})` : 'Telebirr P2P' },
+                              { id: 'cbe_p2p', label: p2pInfo?.cbeAccount ? `CBE (${p2pInfo.cbeAccount})` : 'CBE Transfer' },
                               { id: 'bank_p2p', label: 'Other Bank' }
                             ] as const
                           ).map((m) => (

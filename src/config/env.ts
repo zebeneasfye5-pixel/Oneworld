@@ -26,15 +26,16 @@ function normalizeWsBase(rawWs?: string, rawBackend?: string): string {
 
 // Environment configuration with safe fallbacks
 export const ENV_CONFIG = {
-  CBE_ACCOUNT_NUMBER: (import.meta.env.VITE_CBE_ACCOUNT_NUMBER as string) || '1000167413618',
+  CBE_ACCOUNT_NUMBER: (import.meta.env.VITE_CBE_ACCOUNT_NUMBER as string) || '',
+  SUPPORT_EMAIL: (import.meta.env.VITE_SUPPORT_EMAIL as string) || 'support@oneworld.org',
   FOUNDER_NAME_AM: 'ዘበነ አስፍዬ',
   FOUNDER_NAME_EN: 'Zebene Asfye',
-  CHAPA_PUBLIC_KEY: (import.meta.env.VITE_CHAPA_PUBLIC_KEY as string) || 'CHAPUBK_TEST_OW_SECURE',
+  CHAPA_PUBLIC_KEY: (import.meta.env.VITE_CHAPA_PUBLIC_KEY as string) || '',
   CHAPA_API_URL: (import.meta.env.VITE_CHAPA_API_URL as string) || 'https://api.chapa.co/v1',
   LEMONSQUEEZY_STORE_URL: (import.meta.env.VITE_LEMONSQUEEZY_STORE_URL as string) || '',
   OWC_PER_USD: 1000,
-  ETB_PER_USD: 120,
-  ETB_PER_OWC: 0.12,
+  ETB_PER_USD: Number(import.meta.env.VITE_ETB_PER_USD) || 120,
+  ETB_PER_OWC: (Number(import.meta.env.VITE_ETB_PER_USD) || 120) / 1000,
   BACKEND_URL: normalizeHttpBase(import.meta.env.VITE_BACKEND_URL as string),
   WS_URL: (import.meta.env.VITE_WS_URL as string) || ''
 };
